@@ -15,6 +15,7 @@ Run inside the UE editor, or headless:
 Re-running reimports and rebuilds everything. Set MIXAMO_DIR in the environment to override the input folder.
 """
 import os
+import stat
 
 import unreal
 
@@ -68,7 +69,7 @@ CLIPS = {
 }
 
 # Mixamo "Soccer Game Pack" file name -> (group, action). Same clips as CLIPS are left out: jog forward/backward,
-# jog strafe left/right, soccer penalty kick, goalkeeper idle, soccer tackle;
+# jog strafe left/right, soccer penalty kick, goalkeeper idle; "soccer tackle (2)" is the same clip as "Soccer Tackle";
 # "goalkeeper idle (2)" is the same clip as "Goalkeeper Idle (1)".
 SOCCER_CLIPS = {
     "jog forward diagonal": ("Locomotion", "JogDiag"),
@@ -112,14 +113,14 @@ SOCCER_CLIPS = {
     "goalkeeper scoop": ("Goalkeeper", "GK_Scoop"),
     "goalkeeper sidestep": ("Goalkeeper", "GK_Sidestep"),
     "goalkeeper sidestep (2)": ("Goalkeeper", "GK_Sidestep2"),
-    "soccer tackle (2)": ("Combat", "SlideTackle2"),
+    "soccer tackle": ("Combat", "SlideTackle2"),
     "soccer tackle (3)": ("Combat", "SlideTackle3"),
     "soccer trip": ("Combat", "Trip"),
     "fallen idle": ("Combat", "FallenIdle"),
     "standing up": ("Combat", "StandUp"),
 }
 SOCCER_SKIP = {"X Bot", "jog forward", "jog backward", "jog strafe left", "jog strafe right", "soccer penalty kick",
-               "goalkeeper idle", "goalkeeper idle (2)", "soccer tackle"}
+               "goalkeeper idle", "goalkeeper idle (2)", "soccer tackle (2)"}
 
 # The downloads are not "In Place": travel is baked onto root. Loops play in place via Force Root Lock (the
 # character movement drives them); every other clip keeps root motion for montages and Motion Warping.
@@ -234,17 +235,20 @@ def retarget(rtg, src_mesh, tgt_mesh, anims, char, group):
     return [unreal.load_asset(str(o.package_name)) for o in unreal.IKRetargetBatchOperation.run_batch_retarget(inputs)]
 
 
-def track(anim, bones):
+def track(anim, bones, mesh):
+    """World positions per frame. The mesh matters: without it bone lengths come from the shared skeleton's
+    reference pose (human-sized legs), not from the Cat's or Duck's body."""
     end = anim.get_play_length()
     opts = unreal.AnimPoseEvaluationOptions()
+    opts.optional_skeletal_mesh = mesh
     poses = [POSE.get_anim_pose_at_time(anim, min(i / FPS, end), opts) for i in range(int(end * FPS) + 1)]
     return [[POSE.get_bone_pose(p, b, WORLD).translation for p in poses] for b in bones]
 
 
-def planted_frames(src_anim):
+def planted_frames(src_anim, src_mesh):
     """Frames where each source toe is on the floor (within 3 cm of its lowest point) and nearly still."""
     out = []
-    for pts in track(src_anim, ["lefttoebase", "righttoebase"]):
+    for pts in track(src_anim, ["lefttoebase", "righttoebase"], src_mesh):
         floor = min(p.z for p in pts)
         out.append([i for i in range(len(pts) - 1) if pts[i].z < floor + 3 and hspeed(pts[i], pts[i + 1]) < 20])
     return out
@@ -254,12 +258,12 @@ def hspeed(a, b):
     return ((b.x - a.x) ** 2 + (b.y - a.y) ** 2) ** 0.5 * FPS
 
 
-def foot_slide(anim, planted):
+def foot_slide(anim, planted, mesh):
     """(travel speed, foot speed along travel, foot speed) on the frames where the source foot is planted.
 
     Root motion is included in component space, so a planted foot should read ~0 whatever the travel.
     """
-    left, right, root = track(anim, ["ball_l", "ball_r", "root"])
+    left, right, root = track(anim, ["ball_l", "ball_r", "root"], mesh)
     dx, dy = root[-1].x - root[0].x, root[-1].y - root[0].y
     dist = max(1e-3, (dx * dx + dy * dy) ** 0.5)
     along, slide = [], []
@@ -271,7 +275,19 @@ def foot_slide(anim, planted):
     return dist / anim.get_play_length(), sum(along) / n, sum(slide) / n
 
 
+def make_outputs_writable():
+    """Git LFS marks lockable .uasset files read-only after commit. Unreal then cannot overwrite them and saves
+    new "<name>1" copies instead, so clear the flag on this script's own outputs (owner folders, see the README)."""
+    root = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir())
+    for folder in ("Animations/Mixamo", "Retarget/Mixamo"):
+        for dirpath, _dirs, files in os.walk(os.path.join(root, folder)):
+            for f in files:
+                path = os.path.join(dirpath, f)
+                os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)
+
+
 def main():
+    make_outputs_writable()
     char_fbx = os.path.join(MIXAMO_DIR, CHARACTER_FBX)
     if not os.path.isfile(char_fbx):
         raise RuntimeError("Missing %s: download X Bot from Mixamo once 'With Skin' (T-pose) into %s" % (CHARACTER_FBX, MIXAMO_DIR))
@@ -300,7 +316,7 @@ def main():
             raw[action] = (group, anims[0])
         else:
             unreal.log_error("MIXAMO no animation imported from " + path)
-    planted = {a: planted_frames(anim) for a, (g, anim) in raw.items() if a in LOOPS}
+    planted = {a: planted_frames(anim, xbot) for a, (g, anim) in raw.items() if a in LOOPS}
 
     ik_src = build_rig("IK_Mixamo", xbot, with_ik=False)
     EAL.save_loaded_asset(ik_src)
@@ -317,9 +333,9 @@ def main():
         # Scale the pelvis until the planted foot stops moving along the travel direction on the calibration clip.
         cal_group, cal_anim = raw[CALIBRATION_CLIP]
         scale = 1.0
-        for _ in range(2):
+        for _ in range(3):
             set_pelvis_scale(rc, scale)
-            speed, along, _slide = foot_slide(retarget(rtg, xbot, mesh, [cal_anim], char, cal_group)[0], planted[CALIBRATION_CLIP])
+            speed, along, _slide = foot_slide(retarget(rtg, xbot, mesh, [cal_anim], char, cal_group)[0], planted[CALIBRATION_CLIP], mesh)
             scale *= 1.0 - along / speed
         set_pelvis_scale(rc, scale)
         unreal.log("MIXAMO %s pelvis scale_horizontal=%.3f" % (char, scale))
@@ -333,15 +349,15 @@ def main():
                 anim.set_editor_property("enable_root_motion", not loop)
                 anim.set_editor_property("force_root_lock", loop)
                 EAL.save_loaded_asset(anim)
-                report(anim, loop, planted.get(action))
+                report(anim, loop, planted.get(action), mesh)
 
 
-def report(anim, loop, planted):
-    left, right, root = track(anim, ["ball_l", "ball_r", "root"])
+def report(anim, loop, planted, mesh):
+    left, right, root = track(anim, ["ball_l", "ball_r", "root"], mesh)
     line = "MIXAMO out %-26s %s %5.2fs root_z=%4.1f toe_floor=%4.1f/%4.1f" % (
         anim.get_name(), "loop" if loop else "act ", anim.get_play_length(), root[0].z, min(p.z for p in left), min(p.z for p in right))
     if planted and any(planted):
-        speed, _along, slide = foot_slide(anim, planted)
+        speed, _along, slide = foot_slide(anim, planted, mesh)
         line += " speed=%4.0fcm/s slide=%3.0fcm/s" % (speed, slide)
         if speed > 20:  # a percentage of ~0 travel means nothing
             line += " (%2.0f%% of speed)" % (100 * slide / speed)
