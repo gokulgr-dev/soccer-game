@@ -1,0 +1,36 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/GameModeBase.h"
+#include "SoccerTypes.h"
+#include "SoccerGameMode.generated.h"
+
+class ASoccerGameState;
+
+UCLASS()
+class SOCCERGAME_API ASoccerGameMode : public AGameModeBase
+{
+	GENERATED_BODY()
+
+public:
+	ASoccerGameMode();
+
+	/** Length of one half in seconds (2 x 3 min match). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer", meta = (ClampMin = "1"))
+	float HalfLengthSeconds = 180.f;
+
+	UFUNCTION(BlueprintCallable, Category = "Soccer")
+	void OnGoalScored(ETeam Team, FVector Location);
+
+	virtual void StartPlay() override;
+
+	/** Console / F9 in PIE: fires every GameState event once so UI, crowd and audio can test their bindings. */
+	UFUNCTION(Exec)
+	void SoccerDebugEvents();
+
+protected:
+	ASoccerGameState* GetSoccerState() const;
+	void TickMatchClock();
+
+	FTimerHandle ClockTimer;
+};
