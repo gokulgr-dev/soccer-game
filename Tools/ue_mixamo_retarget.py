@@ -30,6 +30,7 @@ CHARACTERS = {  # the body meshes BP_Cat_MH1 and BP_Duck_MH use
     "Duck": "/Game/MetaHumans/Duck_MH/Body/SKM_Duck_MH_BodyMesh",
 }
 CALIBRATION_CLIP = "Jog"
+FOOT_LIFT = {"Cat": 1.0}  # body-mesh units (x2.2 in game for the Cat) added to the foot IK goals (Cat toes sank ~2 cm below the floor in game)
 
 # Mixamo download name -> (group, action).
 CLIPS = {
@@ -52,6 +53,7 @@ CLIPS = {
     "Shoulder Hit And Fall": ("Combat", "ShoulderHitFall"),
     "Flying Kick": ("Combat", "FlyingKick"),
     "Hit Reaction": ("Combat", "HitFront"),
+    "Getting Hit": ("Combat", "HitBack"),
     "Dying Backwards": ("Combat", "FallBack"),
     "Getting Up": ("Combat", "GetUp"),
     "Writhing In Pain": ("Combat", "WrithingInPain"),
@@ -61,6 +63,7 @@ CLIPS = {
     "Sad Walk": ("Referee", "WalkOff"),
     "Sitting Idle": ("Crowd", "SitIdle"),
     "Sitting Clap": ("Crowd", "SitClap"),
+    "Sitting Angry": ("Crowd", "SitAngry"),
     "Cheering": ("Crowd", "StandCheer"),
     "Cheering (1)": ("Crowd", "StandCheer2"),
     "Victory": ("Celebrations", "Victory"),
@@ -125,7 +128,7 @@ SOCCER_SKIP = {"X Bot", "jog forward", "jog backward", "jog strafe left", "jog s
 # The downloads are not "In Place": travel is baked onto root. Loops play in place via Force Root Lock (the
 # character movement drives them); every other clip keeps root motion for montages and Motion Warping.
 LOOPS = {"Idle", "Walk", "Jog", "Sprint", "StrafeL", "StrafeR", "JogBack", "Dribble", "GK_Idle", "GK_Idle2",
-         "WrithingInPain", "Argue", "WalkOff", "SitIdle", "SitClap", "StandCheer", "StandCheer2",
+         "WrithingInPain", "Argue", "WalkOff", "SitIdle", "SitClap", "SitAngry", "StandCheer", "StandCheer2",
          "JogDiag", "JogDiag2", "JogBackDiag", "JogBackDiag2", "OffensiveIdle", "FallenIdle"}
 
 # Only the arms need aligning (Mixamo T-pose vs MetaHuman A-pose). Aligning the legs rotates the Cat's splayed
@@ -210,6 +213,17 @@ def build_retargeter(char, src_rig, src_mesh, tgt_rig, tgt_mesh):
     s.root_motion_source = unreal.RootMotionSource.GENERATE_FROM_TARGET_PELVIS
     s.root_height_source = unreal.RootMotionHeightSource.SNAP_TO_GROUND
     root_op.set_settings(s)
+    lift = FOOT_LIFT.get(char, 0.0)
+    if lift:  # the Cat's toes land ~1 unit under its rest height: raise the foot goals
+        goals_op = rc.get_op_controller(rc.get_index_of_op_by_name("Retarget IK Goals"))
+        s = goals_op.get_settings()
+        chains = list(s.chains_to_retarget)
+        legs = [c for c in chains if str(c.target_chain_name) in ("LeftLeg", "RightLeg")]
+        assert len(legs) == 2, "leg IK chains not found: %s" % [str(c.target_chain_name) for c in chains]
+        for c in legs:
+            c.static_offset = unreal.Vector(0, 0, lift)  # component space, so straight up
+        s.chains_to_retarget = chains
+        goals_op.set_settings(s)
     unreal.log("MIXAMO RTG_Mixamo_to_%s ops: %s" % (char, [str(rc.get_op_name(i)) for i in range(rc.get_num_retarget_ops())]))
     return rtg, rc
 
@@ -275,6 +289,234 @@ def foot_slide(anim, planted, mesh):
     return dist / anim.get_play_length(), sum(along) / n, sum(slide) / n
 
 
+def calibrate_loop(rtg, rc, src_mesh, tgt_mesh, src_anim, char, group, planted, base):
+    """Stride varies per clip, so one pelvis scale leaves some along-travel slide on the others. Re-solve it for
+    each moving loop, keep the clip, then restore the shared scale (saved on the retargeter for future clips)."""
+    scale = base
+    anim = retarget(rtg, src_mesh, tgt_mesh, [src_anim], char, group)[0]
+    for _ in range(2):
+        speed, along, _slide = foot_slide(anim, planted, tgt_mesh)
+        if speed < 20:  # standing loop: nothing to match
+            break
+        scale *= 1.0 - along / speed
+        set_pelvis_scale(rc, scale)
+        anim = retarget(rtg, src_mesh, tgt_mesh, [src_anim], char, group)[0]
+    set_pelvis_scale(rc, base)
+    if scale != base:
+        unreal.log("MIXAMO %s scale_horizontal=%.3f" % (anim.get_name(), scale))
+    return anim
+
+
+# --- Cat hand clearance -------------------------------------------------------------------------------------
+# The Cat's arms (about 18 units of reach from a shoulder at x +-8, z 38, in body-mesh units) are shorter than its head
+# is wide (x +-13, z 40-74), so Mixamo's arms-up poses (Victory, cheers, catches) end with the hands inside the head.
+# Per frame, a hand inside the head volume is moved to the nearest reachable point outside it (sideways, in front of
+# the face, or under the chin, which is where claps end up) and the arm is re-solved with two-bone IK in its own
+# elbow plane. Only arm rotations are rewritten; frames that are already clear stay untouched.
+HEADS = {"Cat": "/Game/Cat_Mdl/2N/head_lod0"}
+HAND_MARGIN = 6.0  # local units added to the head radii: the hand mesh reaches past the wrist bone
+LOCAL = unreal.AnimPoseSpaces.LOCAL
+
+
+def _v(p):
+    return (p.x, p.y, p.z)
+
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _add(a, b):
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def _mul(a, s):
+    return (a[0] * s, a[1] * s, a[2] * s)
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _len(a):
+    return _dot(a, a) ** 0.5
+
+
+def _norm(a):
+    n = _len(a)
+    return _mul(a, 1.0 / n) if n > 1e-9 else (0.0, 0.0, 0.0)
+
+
+def _q(q):  # unreal.Quat -> (x, y, z, w)
+    return (q.x, q.y, q.z, q.w)
+
+
+def _qmul(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz)
+
+
+def _qinv(q):
+    return (-q[0], -q[1], -q[2], q[3])
+
+
+def _qrot(q, v):
+    return _qmul(_qmul(q, (v[0], v[1], v[2], 0.0)), _qinv(q))[:3]
+
+
+def _qbetween(a, b):
+    """Shortest rotation taking direction a to direction b."""
+    a, b = _norm(a), _norm(b)
+    c, d = _cross(a, b), _dot(a, b)
+    if d < -0.9999:  # opposite: any perpendicular axis
+        axis = _norm(_cross(a, (1.0, 0.0, 0.0)) if abs(a[0]) < 0.9 else _cross(a, (0.0, 1.0, 0.0)))
+        return (axis[0], axis[1], axis[2], 0.0)
+    q = (c[0], c[1], c[2], 1.0 + d)
+    n = _dot(q[:3], q[:3]) + q[3] * q[3]
+    return _mul(q[:3], n ** -0.5) + (q[3] * n ** -0.5,)
+
+
+def head_volume(head_mesh, body_mesh):
+    """Head ellipsoid (centre, radii) in the Body's reference component space, and the head bone's reference
+    transform there, so the volume can follow the head per frame. The AABB half-extents are used as radii, so the
+    ellipsoid misses the box corners (above the ears); HAND_MARGIN covers that."""
+    b = head_mesh.get_imported_bounds()
+    radii = (b.box_extent.x + HAND_MARGIN, b.box_extent.y + HAND_MARGIN, b.box_extent.z + HAND_MARGIN)
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    a = eas.spawn_actor_from_class(unreal.SkeletalMeshActor, unreal.Vector(0, 0, 0))
+    a.skeletal_mesh_component.set_skinned_asset_and_update(body_mesh)
+    head_ref = a.skeletal_mesh_component.get_socket_transform("head", unreal.RelativeTransformSpace.RTS_COMPONENT)
+    a.destroy_actor()
+    return _v(b.origin), radii, head_ref
+
+
+def push_out(p, centre, radii, side):
+    """Exits for p (in head-reference space) onto the ellipsoid surface, as (distance moved, point): sideways on its
+    own side, forward (+y, in front of the face) or down (under the chin). Empty when p is already outside."""
+    q = [(p[i] - centre[i]) / radii[i] for i in range(3)]
+    if q[0] ** 2 + q[1] ** 2 + q[2] ** 2 >= 1.0:
+        return []
+    out = []
+    for axis, sign in ((0, side), (1, 1.0), (2, -1.0)):
+        rest = sum(q[i] ** 2 for i in range(3) if i != axis)
+        t = list(q)
+        t[axis] = sign * max(0.0, 1.0 - rest) ** 0.5
+        out.append((abs(t[axis] - q[axis]) * radii[axis], tuple(centre[i] + t[i] * radii[i] for i in range(3))))
+    return out
+
+
+def clear_hands_from_head(anim, mesh, volume):
+    """Rewrite the arm rotations of the frames where a hand is inside the head volume. Returns frames fixed."""
+    centre, radii, head_ref = volume
+    n = unreal.AnimationLibrary.get_num_frames(anim) + 1
+    end = anim.get_play_length()
+    opts = unreal.AnimPoseEvaluationOptions()
+    opts.optional_skeletal_mesh = mesh
+    sides = {"l": 1.0, "r": -1.0}  # Body component space: +x is the Cat's left
+    chains = {s: ["clavicle_" + s, "upperarm_" + s, "lowerarm_" + s, "hand_" + s] for s in sides}
+    keys = {b: [] for c in chains.values() for b in c[1:]}
+    fixed = set()
+    # Pass 1: per frame and side, the bone transforms and each exit's target and cost (least movement, but an exit
+    # the arm can't reach costs 3x its shortfall, since the hand stops short).
+    frames = []
+    for i in range(n):
+        pose = POSE.get_anim_pose_at_time(anim, min(i * end / max(1, n - 1), end), opts)
+        head = POSE.get_bone_pose(pose, "head", WORLD)
+        to_ref = unreal.MathLibrary.compose_transforms(unreal.MathLibrary.invert_transform(head), head_ref)  # comp -> head-ref space
+        from_ref = unreal.MathLibrary.invert_transform(to_ref)
+        frame = {}
+        for s, (cla, upa, lra, hnd) in chains.items():
+            cs = {b: POSE.get_bone_pose(pose, b, WORLD) for b in (cla, upa, lra, hnd)}
+            loc = {b: POSE.get_bone_pose(pose, b, LOCAL) for b in (upa, lra, hnd)}
+            S, E, H = _v(cs[upa].translation), _v(cs[lra].translation), _v(cs[hnd].translation)
+            reach = _len(_sub(E, S)) + _len(_sub(H, E))
+            exits = []
+            for moved, pt in push_out(_v(to_ref.transform_location(cs[hnd].translation)), centre, radii, sides[s]):
+                t = _v(from_ref.transform_location(unreal.Vector(*pt)))
+                exits.append((moved + 3 * max(0.0, _len(_sub(t, S)) - reach), t))
+            frame[s] = (cs, loc, exits)
+        frames.append(frame)
+    # One exit per run of in-head frames, so the hand slides along the head instead of popping between exits.
+    choice = {}
+    for s in chains:
+        i = 0
+        while i < n:
+            if not frames[i][s][2]:
+                i += 1
+                continue
+            j = i
+            while j < n and frames[j][s][2]:
+                j += 1
+            best = min(range(3), key=lambda k: sum(frames[f][s][2][k][0] for f in range(i, j)))
+            for f in range(i, j):
+                choice[(f, s)] = best
+            i = j
+    # Pass 2: re-solve the arms and write every frame's local rotations.
+    poles = {}  # side -> elbow direction used on the previous frame of the current run
+    for i in range(n):
+        for s, (cla, upa, lra, hnd) in chains.items():
+            cs, loc, exits = frames[i][s]
+            S, E, H = _v(cs[upa].translation), _v(cs[lra].translation), _v(cs[hnd].translation)
+            r_up, r_lo, r_hd = _q(cs[upa].rotation), _q(cs[lra].rotation), _q(cs[hnd].rotation)
+            if exits:
+                a, b = _len(_sub(E, S)), _len(_sub(H, E))
+                T = exits[choice[(i, s)]][1]
+                d = min(max(_len(_sub(T, S)), abs(a - b) + 1e-3), a + b - 1e-3)
+                u = _norm(_sub(T, S))
+                raw = _sub(E, S)
+                raw = _sub(raw, _mul(u, _dot(raw, u)))
+                # A nearly straight arm has no stable bend plane: lean on the previous frame's elbow direction in
+                # proportion to how straight the arm is, so the elbow turns smoothly instead of flipping.
+                w = min(1.0, _len(raw) / (0.3 * a))
+                prev = poles.get(s, (0.0, -1.0, -0.5))  # first frame of a run, straight arm: elbow back and down
+                pole = _add(_mul(prev, 1.0 - w), _mul(_norm(raw), w))
+                pole = _norm(_sub(pole, _mul(u, _dot(pole, u))))
+                if _len(pole) < 0.5:  # prev lies along the new arm direction
+                    pole = _norm(_sub((0.0, -1.0, -0.5), _mul(u, _dot((0.0, -1.0, -0.5), u))))
+                poles[s] = pole
+                cos_a = (a * a + d * d - b * b) / (2 * a * d)
+                E2 = _add(S, _mul(_add(_mul(u, cos_a), _mul(pole, max(0.0, 1 - cos_a * cos_a) ** 0.5)), a))
+                T2 = _add(S, _mul(u, d))
+                d1 = _qbetween(_sub(E, S), _sub(E2, S))
+                d2 = _qbetween(_qrot(d1, _sub(H, E)), _sub(T2, E2))
+                r_up, r_lo = _qmul(d1, r_up), _qmul(d2, _qmul(d1, r_lo))  # hand keeps its component orientation
+                fixed.add(i)
+            else:
+                poles.pop(s, None)  # a new run starts from its own elbow direction
+            parent = _q(cs[cla].rotation)
+            for bone, rot, par in ((upa, r_up, parent), (lra, r_lo, r_up), (hnd, r_hd, r_lo)):
+                lq = _qmul(_qinv(par), rot)
+                keys[bone].append((loc[bone].translation, unreal.Quat(*lq), loc[bone].scale3d))
+    if fixed:
+        ctl = anim.controller
+        for bone, k in keys.items():
+            ctl.set_bone_track_keys(bone, [x[0] for x in k], [x[1] for x in k], [x[2] for x in k])
+    return len(fixed)
+
+
+def hands_in_head(anim, mesh, volume):
+    """Frames where a hand or middle finger is inside the head itself (radii without the margin)."""
+    centre, radii, head_ref = volume
+    radii = [r - HAND_MARGIN for r in radii]
+    n = unreal.AnimationLibrary.get_num_frames(anim) + 1
+    end = anim.get_play_length()
+    opts = unreal.AnimPoseEvaluationOptions()
+    opts.optional_skeletal_mesh = mesh
+    count = 0
+    for i in range(n):
+        pose = POSE.get_anim_pose_at_time(anim, min(i * end / max(1, n - 1), end), opts)
+        to_ref = unreal.MathLibrary.compose_transforms(unreal.MathLibrary.invert_transform(POSE.get_bone_pose(pose, "head", WORLD)), head_ref)
+        pts = [_v(to_ref.transform_location(POSE.get_bone_pose(pose, b + s, WORLD).translation)) for s in ("_l", "_r") for b in ("hand", "middle_02")]
+        count += any(sum(((p[k] - centre[k]) / radii[k]) ** 2 for k in range(3)) < 1.0 for p in pts)
+    return count
+
+
 def make_outputs_writable():
     """Git LFS marks lockable .uasset files read-only after commit. Unreal then cannot overwrite them and saves
     new "<name>1" copies instead, so clear the flag on this script's own outputs (owner folders, see the README)."""
@@ -326,6 +568,7 @@ def main():
 
     for char, mesh_path in CHARACTERS.items():
         mesh = unreal.load_asset(mesh_path)
+        volume = head_volume(unreal.load_asset(HEADS[char]), mesh) if char in HEADS else None
         ik_tgt = build_rig("IK_" + char, mesh, with_ik=True)
         rtg, rc = build_retargeter(char, ik_src, xbot, ik_tgt, mesh)
 
@@ -346,21 +589,31 @@ def main():
             for anim in retarget(rtg, xbot, mesh, anims, char, group):
                 action = anim.get_name()[len("AS_%s_" % char):]
                 loop = action in LOOPS
+                if loop and planted.get(action) and any(planted[action]):
+                    anim = calibrate_loop(rtg, rc, xbot, mesh, raw[action][1], char, group, planted[action], scale)
+                if volume:
+                    fixed = clear_hands_from_head(anim, mesh, volume)
+                    if fixed:
+                        unreal.log("MIXAMO %s hands moved out of the head on %d frames" % (anim.get_name(), fixed))
                 anim.set_editor_property("enable_root_motion", not loop)
                 anim.set_editor_property("force_root_lock", loop)
                 EAL.save_loaded_asset(anim)
-                report(anim, loop, planted.get(action), mesh)
+                report(anim, loop, planted.get(action), mesh, volume)
 
 
-def report(anim, loop, planted, mesh):
+def report(anim, loop, planted, mesh, volume=None):
     left, right, root = track(anim, ["ball_l", "ball_r", "root"], mesh)
     line = "MIXAMO out %-26s %s %5.2fs root_z=%4.1f toe_floor=%4.1f/%4.1f" % (
         anim.get_name(), "loop" if loop else "act ", anim.get_play_length(), root[0].z, min(p.z for p in left), min(p.z for p in right))
     if planted and any(planted):
-        speed, _along, slide = foot_slide(anim, planted, mesh)
-        line += " speed=%4.0fcm/s slide=%3.0fcm/s" % (speed, slide)
+        speed, along, slide = foot_slide(anim, planted, mesh)
+        line += " speed=%4.0fcm/s slide=%3.0fcm/s along=%+4.1fcm/s" % (speed, slide, along)
         if speed > 20:  # a percentage of ~0 travel means nothing
             line += " (%2.0f%% of speed)" % (100 * slide / speed)
+    if volume:
+        inside = hands_in_head(anim, mesh, volume)
+        if inside:
+            line += " HANDS_IN_HEAD=%d frames" % inside
     unreal.log(line)
 
 
