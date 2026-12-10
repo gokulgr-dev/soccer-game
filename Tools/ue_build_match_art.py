@@ -1,6 +1,3 @@
-# PIE L_Match_Art, 2026-12-10, editor window 1280x720, stat fps on.
-# First 4.106s: 33 frames, 8.04 fps.
-# After 6s of play: 43 frames in 4.067s, 10.57 fps, worst frame 125.0 ms.
 """P1: pitch, goals, stands, ball mesh, and afternoon lighting in L_Match_Art only.
 
 Run inside the Unreal Editor (Python remote execution or -run=pythonscript).
@@ -8,7 +5,6 @@ Does not save L_Match, Showcase, or Test_SH04, and does not touch C++ or Config.
 """
 import math
 import os
-import stat
 import struct
 import traceback
 import zlib
@@ -30,6 +26,11 @@ GOAL_INNER_W = 732.0
 GOAL_INNER_H = 244.0
 POST = 12.0
 BALL_RADIUS = 11.0  # 22 cm diameter
+GROUND_SIZE = 1000000.0  # 10 km, so the ground edge sits below the horizon from every seat (SEN-140 #1)
+PITCH_TEX_W, PITCH_TEX_H = 4096, 2048  # power of two, so the pitch texture gets mips (SEN-140 #4)
+SUN_LUX = 10.0
+EXPOSURE_EV100 = 2.5  # fixed exposure for SUN_LUX; the project has r.DefaultFeature.AutoExposure=False
+LAMP_EMISSIVE = 2.0  # daytime floodlights: a faint glow, not a light source (SEN-140 #2)
 
 REPORT_PATH = os.path.join(unreal.Paths.project_saved_dir(), "P1BuildReport.txt")
 SRC_DIR = os.path.join(unreal.Paths.project_saved_dir(), "P1Source")
@@ -138,10 +139,10 @@ def paint_circle(rgb, width, height, cx, cy, radius, color, sx, sy, filled=False
 
 
 def build_pitch_texture(path):
-    # 5 cm per texel. 12 cm lines cover at least two texels.
-    sx = sy = 5.0
-    width = int(PITCH_LEN / sx)
-    height = int(PITCH_WID / sy)
+    # About 2.6 x 3.3 cm per texel, so 12 cm lines cover at least three texels.
+    width, height = PITCH_TEX_W, PITCH_TEX_H
+    sx = PITCH_LEN / width
+    sy = PITCH_WID / height
     grass_a = bytes((28, 92, 36))
     grass_b = bytes((46, 122, 52))
     white = bytes((236, 236, 228))
@@ -253,6 +254,7 @@ def import_texture(png_path, dest_dir, asset_name):
     setp(tex, "srgb", True)
     setp(tex, "address_x", unreal.TextureAddress.TA_CLAMP)
     setp(tex, "address_y", unreal.TextureAddress.TA_CLAMP)
+    setp(tex, "mip_gen_settings", unreal.TextureMipGenSettings.TMGS_FROM_TEXTURE_GROUP)
     log("imported %s" % asset_path)
     return tex
 
@@ -343,7 +345,7 @@ def finish_material(mat):
     unreal.MaterialEditingLibrary.layout_material_expressions(mat)
 
 
-def make_constant_material(name, folder, color, roughness, *, translucent=False, emissive=None, two_sided=False):
+def make_constant_material(name, folder, color, roughness, *, translucent=False, emissive=None, emissive_scale=40.0, two_sided=False):
     mat = make_material(name, folder)
     if translucent:
         setp(mat, "blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
@@ -359,7 +361,7 @@ def make_constant_material(name, folder, color, roughness, *, translucent=False,
         connect_property(opacity, unreal.MaterialProperty.MP_OPACITY)
     if emissive is not None:
         emit_color = color_expr(mat, emissive, -500, 360)
-        scale = const_expr(mat, 40.0, -500, 520)
+        scale = const_expr(mat, emissive_scale, -500, 520)
         mul = unreal.MaterialEditingLibrary.create_material_expression(mat, unreal.MaterialExpressionMultiply, -200, 420)
         connect(emit_color, "", mul, ["A"])
         connect(scale, "", mul, ["B"])
@@ -551,7 +553,7 @@ def build_primitive_mesh(asset_path, kind):
     if kind == "pitch":
         append_box(mesh, (0.0, 0.0, 0.0), (PITCH_LEN, PITCH_WID, PITCH_THICK))
     elif kind == "ground":
-        append_box(mesh, (0.0, 0.0, 0.0), (18000.0, 14000.0, 40.0))
+        append_box(mesh, (0.0, 0.0, 0.0), (GROUND_SIZE, GROUND_SIZE, 40.0))
     elif kind == "stand":
         append_box(mesh, (0.0, 0.0, 0.0), (200.0, 80.0, 50.0), origin="Base")
     elif kind == "net":
@@ -616,8 +618,11 @@ def clear_art_level():
         log("dirty map package: " + name)
         if name.endswith("/L_Match") or name.endswith("/Showcase") or name.endswith("/Test_SH04"):
             fail("refusing to continue while %s is dirty" % name)
-    if not les.load_level(ART_LEVEL):
-        fail("load_level failed for " + ART_LEVEL)
+    world = editor_world()
+    # Reloading the open level can't GC the old world if Python still holds its actors: a fatal editor crash.
+    if not (world and world.get_path_name().startswith(ART_LEVEL + ".")):
+        if not les.load_level(ART_LEVEL):
+            fail("load_level failed for " + ART_LEVEL)
     assert_art_level()
     keep = {"WorldSettings", "Brush", "DefaultPhysicsVolume", "WorldDataLayers", "Landscape"}
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
@@ -625,9 +630,8 @@ def clear_art_level():
         if actor.get_class().get_name() in keep:
             continue
         eas.destroy_actor(actor)
-    les.save_current_level()
     assert_art_level()
-    log("cleared L_Match_Art")
+    log("cleared L_Match_Art (not saved until the rebuild finishes)")
 
 
 def place_level(meshes, materials):
@@ -644,7 +648,8 @@ def place_level(meshes, materials):
         net_x = x - 14.0 if x < 0.0 else x + 14.0
         net = spawn(unreal.StaticMeshActor, (net_x, 0.0, GOAL_INNER_H * 0.5), (0.0, yaw, 0.0), label.replace("Goal", "GoalNet"))
         net.static_mesh_component.set_static_mesh(meshes["net"])
-        net.static_mesh_component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+        # A profile, not set_collision_enabled: the BlockAll profile re-applies on load (SEN-140 #5).
+        net.static_mesh_component.set_collision_profile_name("NoCollision")
 
     place_stands(meshes["stand"])
     place_floods(meshes["flood"], meshes["lamp"])
@@ -656,7 +661,7 @@ def place_level(meshes, materials):
 def place_stands(stand_mesh):
     actor = spawn(unreal.StaticMeshActor, (0.0, 0.0, 0.0), label="Stands")
     actor.static_mesh_component.set_visibility(False)
-    actor.static_mesh_component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+    actor.static_mesh_component.set_collision_profile_name("NoCollision")
     subsystem = unreal.get_engine_subsystem(unreal.SubobjectDataSubsystem)
     gathered = subsystem.k2_gather_subobject_data_for_instance(actor)
     handles = gathered[0] if isinstance(gathered, tuple) else gathered
@@ -709,25 +714,13 @@ def place_floods(pole_mesh, lamp_mesh):
         lamp_loc = (x + world_lamp.x, y + world_lamp.y, world_lamp.z)
         lamp = spawn(unreal.StaticMeshActor, lamp_loc, (0.0, yaw_look.yaw, 0.0), "FloodlightLamp_%d" % index)
         lamp.static_mesh_component.set_static_mesh(lamp_mesh)
-        lamp.static_mesh_component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
-        aim = unreal.MathLibrary.find_look_at_rotation(unreal.Vector(*lamp_loc), unreal.Vector(0.0, 0.0, 0.0))
-        spot = spawn(unreal.SpotLight, lamp_loc, (aim.pitch, aim.yaw, aim.roll), "FloodSpot_%d" % index)
-        light = spot.get_component_by_class(unreal.SpotLightComponent)
-        setp(light, "intensity_units", unreal.LightUnits.CANDELAS)
-        setp(light, "intensity", 80000.0)
-        setp(light, "inner_cone_angle", 12.0)
-        setp(light, "outer_cone_angle", 38.0)
-        setp(light, "attenuation_radius", 18000.0)
-        setp(light, "use_temperature", True)
-        setp(light, "temperature", 5200.0)
-        setp(light, "cast_shadows", True)
-        setp(light, "mobility", unreal.ComponentMobility.MOVABLE)
+        lamp.static_mesh_component.set_collision_profile_name("NoCollision")
 
 
 def place_lighting(cloud_material):
     sun = spawn(unreal.DirectionalLight, (0.0, 0.0, 800.0), (-35.0, 40.0, 0.0), "Sun")
     light = sun.get_component_by_class(unreal.DirectionalLightComponent)
-    setp(light, "intensity", 10.0)
+    setp(light, "intensity", SUN_LUX)
     setp(light, "mobility", unreal.ComponentMobility.MOVABLE)
     setp(light, "atmosphere_sun_light", True)
     setp(light, "use_temperature", True)
@@ -740,14 +733,15 @@ def place_lighting(cloud_material):
     sky = spawn(unreal.SkyLight, (0.0, 0.0, 400.0), label="SkyLight")
     sky_light = sky.get_component_by_class(unreal.SkyLightComponent)
     setp(sky_light, "mobility", unreal.ComponentMobility.MOVABLE)
-    setp(sky_light, "real_time_capture", True)
-    try:
-        sky_light.recapture_sky()
-    except Exception as exc:
-        log("skylight recapture: %s" % exc)
+    setp(sky_light, "real_time_capture", False)  # captured once; real-time capture cost fps (SEN-140 #3)
 
     clouds = spawn(unreal.VolumetricCloud, (0.0, 0.0, 0.0), label="VolumetricClouds")
     cloud_comp = clouds.get_component_by_class(unreal.VolumetricCloudComponent)
+    # Full-rate clouds cost ~20 ms in PIE; quarter sample counts measured 37 -> 20 ms (SEN-140 #3).
+    for name in ("view_sample_count_scale", "shadow_view_sample_count_scale",
+                 "reflection_view_sample_count_scale_value", "shadow_reflection_view_sample_count_scale_value"):
+        setp(cloud_comp, name, 0.25)
+    setp(cloud_comp, "tracing_max_distance", 20.0)  # km
     if cloud_material and cloud_comp:
         try:
             setp(cloud_comp, "material", cloud_material)
@@ -758,6 +752,13 @@ def place_lighting(cloud_material):
     except Exception as exc:
         log("cloud ground albedo: %s" % exc)
 
+    fog = spawn(unreal.ExponentialHeightFog, (0.0, 0.0, 0.0), label="HeightFog")
+    fog_comp = fog.get_component_by_class(unreal.ExponentialHeightFogComponent)
+    setp(fog_comp, "fog_density", 0.03)
+    setp(fog_comp, "fog_inscattering_luminance", unreal.LinearColor(0.55, 0.62, 0.70, 1.0))  # horizon haze, not the default navy
+    setp(fog_comp, "fog_height_falloff", 0.2)
+    setp(fog_comp, "start_distance", 15000.0)  # keeps the pitch and stands clear, hazes the horizon
+
     volume = spawn(unreal.PostProcessVolume, (0.0, 0.0, 200.0), label="MatchPostProcess")
     setp(volume, "unbound", True)
     settings = volume.get_editor_property("settings")
@@ -765,11 +766,17 @@ def place_lighting(cloud_material):
     setp(settings, "bloom_intensity", 0.3)
     setp(settings, "override_bloom_threshold", True)
     setp(settings, "bloom_threshold", 1.0)
+    setp(settings, "override_auto_exposure_method", True)
+    setp(settings, "auto_exposure_method", unreal.AutoExposureMethod.AEM_HISTOGRAM)
     setp(settings, "override_auto_exposure_min_brightness", True)
-    setp(settings, "auto_exposure_min_brightness", 1.0)
+    setp(settings, "auto_exposure_min_brightness", EXPOSURE_EV100)
     setp(settings, "override_auto_exposure_max_brightness", True)
-    setp(settings, "auto_exposure_max_brightness", 1.0)
+    setp(settings, "auto_exposure_max_brightness", EXPOSURE_EV100)
     setp(volume, "settings", settings)
+    try:
+        sky_light.recapture_sky()  # after clouds and fog exist, so the one capture includes them
+    except Exception as exc:
+        log("skylight recapture: %s" % exc)
 
 
 def prepare_clouds():
@@ -807,8 +814,7 @@ def save_created(paths):
     assert_art_level()
     map_file = os.path.join(unreal.Paths.project_dir(), "Content", "Maps", "L_Match_Art.umap")
     if os.path.exists(map_file) and not os.access(map_file, os.W_OK):
-        os.chmod(map_file, stat.S_IWRITE | stat.S_IREAD)
-        log("cleared read-only flag on L_Match_Art.umap")
+        fail("L_Match_Art.umap is read-only: run git lfs lock Content/Maps/L_Match_Art.umap first")
     for path in paths:
         if unreal.EditorAssetLibrary.does_asset_exist(path):
             if not unreal.EditorAssetLibrary.save_asset(path, only_if_is_dirty=False):
@@ -846,7 +852,7 @@ def validate(goals):
     if triggers:
         fail("unexpected gameplay actors: %s" % triggers)
     by_label = {actor.get_actor_label(): actor for actor in eas.get_all_level_actors()}
-    for required in ("Pitch", "Goal_NegX", "Goal_PosX", "Stands", "Sun", "SkyAtmosphere", "SkyLight", "VolumetricClouds", "MatchPostProcess"):
+    for required in ("Pitch", "Goal_NegX", "Goal_PosX", "Stands", "Sun", "SkyAtmosphere", "SkyLight", "VolumetricClouds", "HeightFog", "MatchPostProcess"):
         if required not in by_label:
             fail("missing actor " + required)
     log("Pitch bounds " + bounds_text(by_label["Pitch"]))
@@ -860,9 +866,19 @@ def validate(goals):
     for label in ("GoalNet_NegX", "GoalNet_PosX"):
         comp = by_label[label].static_mesh_component
         enabled = comp.get_collision_enabled()
-        log("%s collision %s" % (label, enabled))
-        if enabled != unreal.CollisionEnabled.NO_COLLISION:
+        profile = str(comp.get_collision_profile_name())
+        log("%s collision %s profile %s" % (label, enabled, profile))
+        if enabled != unreal.CollisionEnabled.NO_COLLISION or profile != "NoCollision":
             fail(label + " must not collide")
+    spots = [a.get_actor_label() for a in eas.get_all_level_actors() if isinstance(a, unreal.SpotLight)]
+    if spots:
+        fail("floodlights must be meshes only, found spotlights %s" % spots)
+    pitch_tex = unreal.EditorAssetLibrary.load_asset(PITCH_DIR + "/T_Pitch_Albedo")
+    size = (pitch_tex.blueprint_get_size_x(), pitch_tex.blueprint_get_size_y())
+    mips = str(pitch_tex.get_editor_property("mip_gen_settings"))
+    log("T_Pitch_Albedo %dx%d mips %s" % (size[0], size[1], mips))
+    if size != (PITCH_TEX_W, PITCH_TEX_H) or "NO_MIPMAPS" in mips.upper():
+        fail("T_Pitch_Albedo must be %dx%d with mips" % (PITCH_TEX_W, PITCH_TEX_H))
     ball = unreal.EditorAssetLibrary.load_asset(BALL_DIR + "/SM_Ball")
     ball_bounds = ball.get_bounds()
     log("SM_Ball bounds origin=%s extent=%s" % (ball_bounds.origin, ball_bounds.box_extent))
@@ -927,13 +943,13 @@ def main():
 
     m_pitch = make_pitch_material(pitch_tex)
     mi_pitch = make_instance("MI_Pitch", PITCH_DIR, m_pitch)
-    m_ground = make_constant_material("M_Ground", STADIUM_DIR, (0.16, 0.14, 0.11), 0.92)
+    m_ground = make_constant_material("M_Ground", STADIUM_DIR, (0.06, 0.09, 0.04), 0.95)
     m_goal = make_constant_material("M_Goal", STADIUM_DIR, (0.92, 0.92, 0.90), 0.38)
     mi_goal = make_instance("MI_Goal", STADIUM_DIR, m_goal)
     m_net = make_constant_material("M_Net", STADIUM_DIR, (0.85, 0.85, 0.82), 0.6, translucent=True)
     m_concrete = make_constant_material("M_Concrete", STADIUM_DIR, (0.42, 0.42, 0.40), 0.88)
     m_flood = make_constant_material("M_Floodlight", STADIUM_DIR, (0.03, 0.03, 0.035), 0.45)
-    m_lamp = make_constant_material("M_FloodlightLamp", STADIUM_DIR, (0.05, 0.05, 0.05), 0.3, emissive=(1.0, 0.94, 0.78))
+    m_lamp = make_constant_material("M_FloodlightLamp", STADIUM_DIR, (0.05, 0.05, 0.05), 0.3, emissive=(1.0, 0.94, 0.78), emissive_scale=LAMP_EMISSIVE)
     m_ball = make_ball_material(ball_tex)
     mi_ball = make_instance("MI_Ball", BALL_DIR, m_ball)
 
