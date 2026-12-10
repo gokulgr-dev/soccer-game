@@ -28,6 +28,14 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugEvents();
 
+	/** F5 / F6 in PIE: plays "Barge" or "Celebrate" on every SoccerCharacter (SEN-100). */
+	UFUNCTION(Exec)
+	void SoccerDebugMontage(const FString& Which);
+
+	/** F7 in PIE: toggles every SoccerCharacter running a circle, alternating jog and sprint (SEN-100). */
+	UFUNCTION(Exec)
+	void SoccerDebugRun();
+
 protected:
 	ASoccerGameState* GetSoccerState() const;
 	void TickMatchClock();

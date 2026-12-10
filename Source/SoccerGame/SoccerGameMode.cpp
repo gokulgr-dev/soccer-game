@@ -1,5 +1,7 @@
 #include "SoccerGameMode.h"
 #include "SoccerGameState.h"
+#include "SoccerCharacter.h"
+#include "EngineUtils.h"
 #include "TimerManager.h"
 #include "Engine/World.h"
 
@@ -64,5 +66,26 @@ void ASoccerGameMode::SoccerDebugEvents()
 	if (ASoccerGameState* GS = GetSoccerState())
 	{
 		GS->FireDebugEvents();
+	}
+}
+
+void ASoccerGameMode::SoccerDebugMontage(const FString& Which)
+{
+	const bool bBarge = Which.Equals(TEXT("Barge"), ESearchCase::IgnoreCase);
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		UAnimMontage* Montage = bBarge ? It->BargeMontage : It->CelebrationMontage;
+		const float Length = It->PlaySoccerMontage(Montage);
+		UE_LOG(LogTemp, Display, TEXT("SoccerDebugMontage %s on %s: %s"), *Which, *It->GetName(),
+			Length > 0.f ? *FString::Printf(TEXT("%.2fs"), Length) : TEXT("FAILED (no montage set or wrong slot)"));
+	}
+}
+
+void ASoccerGameMode::SoccerDebugRun()
+{
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		It->SetDebugRun(!It->IsDebugRunning());
+		UE_LOG(LogTemp, Display, TEXT("SoccerDebugRun %s: %s"), *It->GetName(), It->IsDebugRunning() ? TEXT("on") : TEXT("off"));
 	}
 }
