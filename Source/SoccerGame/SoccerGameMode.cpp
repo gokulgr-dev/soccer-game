@@ -1,6 +1,8 @@
 #include "SoccerGameMode.h"
 #include "SoccerGameState.h"
 #include "SoccerCharacter.h"
+#include "SoccerBall.h"
+#include "SoccerPlayerController.h"
 #include "EngineUtils.h"
 #include "UnrealClient.h"
 #include "TimerManager.h"
@@ -9,6 +11,34 @@
 ASoccerGameMode::ASoccerGameMode()
 {
 	GameStateClass = ASoccerGameState::StaticClass();
+	PlayerControllerClass = ASoccerPlayerController::StaticClass();
+}
+
+void ASoccerGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
+{
+	TActorIterator<ASoccerBall> Ball(GetWorld());
+	ASoccerCharacter* Pick = nullptr;
+	if (Ball && NewPlayer)
+	{
+		// shortcut: single player, always the Cats. Team choice comes with the menu flow.
+		float Best = TNumericLimits<float>::Max();
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+		{
+			const float Dist = FVector::DistSquared2D(It->GetActorLocation(), Ball->GetActorLocation());
+			if (It->Team == ETeam::Cat && Dist < Best)
+			{
+				Best = Dist;
+				Pick = *It;
+			}
+		}
+	}
+	if (!Pick)
+	{
+		Super::HandleStartingNewPlayer_Implementation(NewPlayer);
+		return;
+	}
+	NewPlayer->Possess(Pick);
+	UE_LOG(LogTemp, Display, TEXT("SoccerGameMode: player controls %s"), *Pick->GetName());
 }
 
 ASoccerGameState* ASoccerGameMode::GetSoccerState() const

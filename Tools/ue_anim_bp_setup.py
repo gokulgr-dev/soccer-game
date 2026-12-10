@@ -12,6 +12,7 @@ What it does
   the baked travel (the loops play in place through Force Root Lock). The Cat's x2.2 mesh scale is included.
 - AM_<Char>_Barge (Mixamo SlideTackle, see BARGE_STAND_IN) and AM_<Char>_Celebration (Mixamo Victory) on the FullBody slot with
   Inertialization blends. Stand-ins until Asmita's SEN-101 clips.
+- SEN-106: AM_<Char>_Pass (Mixamo Pass, UpperBody slot) and AM_<Char>_Shot (Mixamo Shot, FullBody), also stand-ins.
 - ABP_SoccerPlayer: parent USoccerAnimInstance, skeleton metahuman_base_skel.
 - BP_<Char>_Player: a copy of BP_Cat_MH1 / BP_Duck_MH reparented to ASoccerCharacter, so every socket, the Face
   AnimClass, HeadAnchor and the Cat's x2.2 Root stay as built. Body runs ABP_SoccerPlayer; Root sits at the
@@ -41,7 +42,12 @@ CHARS = {
 # Barge stand-in until SEN-101: a clean Mixamo one-shot with root motion. The Maya SH04 clips can't be used: they are
 # cinematic shot animation in shot space (travel and scene offset on the pelvis, root at 0; the Duck's first 26 frames
 # lie 46 m away), so as a montage the mesh leaves its capsule.
-BARGE_STAND_IN = "/Game/Animations/Mixamo/Combat/AS_%s_SlideTackle"
+MIXAMO = "/Game/Animations/Mixamo"
+BARGE_STAND_IN = MIXAMO + "/Combat/AS_%s_SlideTackle"
+# SEN-106 stand-ins until SEN-101: Mixamo pass and shot. Swap: delete the AM_*_Pass / AM_*_Shot .uasset (editor closed),
+# point these at the new clips and rerun.
+PASS_STAND_IN = MIXAMO + "/Ball/AS_%s_Pass"
+SHOT_STAND_IN = MIXAMO + "/Ball/AS_%s_Shot"
 MOVING = ["Walk", "Jog", "Sprint", "StrafeL", "StrafeR", "JogBack", "JogDiag", "JogDiag2", "JogBackDiag", "JogBackDiag2"]
 GAMEPLAY_REFERENCE = "Duck"  # both teams move at the Duck's natural speeds; the Cat's play rate makes up the difference
 
@@ -115,7 +121,7 @@ def build_blend_space(char, cfg, mesh):
     return bs, speeds
 
 
-def build_montage(name, source):
+def build_montage(name, source, slot="FullBody"):
     seq = unreal.load_asset(source)
     f = unreal.AnimMontageFactory()
     f.set_editor_property("source_animation", seq)
@@ -128,10 +134,10 @@ def build_montage(name, source):
         "%s plays another clip: delete it (editor closed) and rerun" % full
     tracks = m.get_editor_property("slot_anim_tracks")
     track = tracks[0]  # array items are copies: edit, then write the item and the array back
-    track.set_editor_property("slot_name", "FullBody")
+    track.set_editor_property("slot_name", slot)
     tracks[0] = track
     m.set_editor_property("slot_anim_tracks", tracks)
-    assert str(m.get_editor_property("slot_anim_tracks")[0].slot_name) == "FullBody", name
+    assert str(m.get_editor_property("slot_anim_tracks")[0].slot_name) == slot, name
     m.set_editor_property("blend_mode_in", unreal.MontageBlendMode.INERTIALIZATION)
     m.set_editor_property("blend_mode_out", unreal.MontageBlendMode.INERTIALIZATION)
     save(m)
@@ -157,7 +163,7 @@ def template(bp, name):
     raise RuntimeError("%s has no component %s" % (bp.get_name(), name))
 
 
-def build_player(char, cfg, abp, bs, scale, barge, celebration):
+def build_player(char, cfg, abp, bs, scale, montages):
     path = "%s/Player/BP_%s_Player" % (OUT, char)
     bp = unreal.load_asset(path) if EAL.does_asset_exist(path) else EAL.duplicate_asset(cfg["bp"], path)
     if not isinstance(unreal.get_default_object(bp.generated_class()), unreal.SoccerCharacter):
@@ -175,9 +181,11 @@ def build_player(char, cfg, abp, bs, scale, barge, celebration):
     cdo.set_editor_property("team", cfg["team"])
     cdo.set_editor_property("locomotion_blend_space", bs)
     cdo.set_editor_property("anim_speed_scale", scale)
-    cdo.set_editor_property("barge_montage", barge)
-    cdo.set_editor_property("celebration_montage", celebration)
+    for prop, montage in montages.items():
+        cdo.set_editor_property(prop, montage)
     unreal.BlueprintEditorLibrary.compile_blueprint(bp)
+    for prop, montage in montages.items():
+        assert cdo.get_editor_property(prop) == montage, "%s.%s not set" % (path, prop)
     save(bp)
     unreal.log("SEN100 %s ready: AnimSpeedScale=%.2f" % (path, scale))
 
@@ -187,16 +195,21 @@ def main():
     built = {}
     for char, cfg in CHARS.items():
         bs, speeds = build_blend_space(char, cfg, unreal.load_asset(cfg["mesh"]))
-        barge = build_montage("AM_%s_Barge" % char, BARGE_STAND_IN % char)
-        celebration = build_montage("AM_%s_Celebration" % char, "/Game/Animations/Mixamo/Celebrations/AS_%s_Victory" % char)
-        built[char] = (bs, speeds, barge, celebration)
+        montages = {
+            "barge_montage": build_montage("AM_%s_Barge" % char, BARGE_STAND_IN % char),
+            "celebration_montage": build_montage("AM_%s_Celebration" % char, "%s/Celebrations/AS_%s_Victory" % (MIXAMO, char)),
+            # SEN-106. Pass on UpperBody so the legs keep running; shot on FullBody.
+            "pass_montage": build_montage("AM_%s_Pass" % char, PASS_STAND_IN % char, "UpperBody"),
+            "shot_montage": build_montage("AM_%s_Shot" % char, SHOT_STAND_IN % char),
+        }
+        built[char] = (bs, speeds, montages)
 
     ref = built[GAMEPLAY_REFERENCE][1]
     for char, cfg in CHARS.items():
-        bs, speeds, barge, celebration = built[char]
+        bs, speeds, montages = built[char]
         # Average of jog and sprint ratios: the gaits the match spends its time in.
         scale = (ref["Jog"] / speeds["Jog"] + ref["Sprint"] / speeds["Sprint"]) / 2.0
-        build_player(char, cfg, abp, bs, scale, barge, celebration)
+        build_player(char, cfg, abp, bs, scale, montages)
 
 
 main()

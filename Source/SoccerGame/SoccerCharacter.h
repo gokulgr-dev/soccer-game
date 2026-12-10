@@ -7,6 +7,9 @@
 
 class UAnimMontage;
 class UBlendSpace;
+class UDecalComponent;
+class ASoccerBall;
+class ASoccerGoal;
 
 /*
  * Base for BP_Cat_Player and BP_Duck_Player (SEN-100), which are BP_Cat_MH1 / BP_Duck_MH reparented here
@@ -54,6 +57,126 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
 	TObjectPtr<UAnimMontage> CelebrationMontage;
 
+	// shortcut: Mixamo Pass / Shot stand-ins until SEN-101. Pass plays on the UpperBody slot (legs keep running), Shot on FullBody.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
+	TObjectPtr<UAnimMontage> PassMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
+	TObjectPtr<UAnimMontage> ShotMontage;
+
+	/** Ring under the player-controlled character; hidden on everyone else. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer")
+	TObjectPtr<UDecalComponent> SelectionRing;
+
+	// ---- Movement (SEN-106). Same values for both teams. ----
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Movement", meta = (ClampMin = "0"))
+	float RunSpeed = 260.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Movement", meta = (ClampMin = "0"))
+	float SprintSpeed = 408.f;
+
+	/** Stamina per second spent sprinting; it comes back at StaminaRegen per second otherwise. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Movement", meta = (ClampMin = "0"))
+	float SprintStaminaDrain = 15.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Movement", meta = (ClampMin = "0"))
+	float StaminaRegen = 10.f;
+
+	// ---- Ball actions (SEN-106). The AI (SEN-107) calls the same functions. ----
+	/** Pass, shot and tackle only touch the ball within this distance (cm), or while dribbling it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float BallReach = 120.f;
+
+	/** Pass aim assist: a teammate counts when dot(aim, direction to them) is above this. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "-1", ClampMax = "1"))
+	float PassAssistMinDot = 0.7f;
+
+	/** Ground pass speed = PassBaseSpeed + PassSpeedPerCm * distance, clamped to PassSpeedRange (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float PassBaseSpeed = 450.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float PassSpeedPerCm = 0.85f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball")
+	FVector2f PassSpeedRange = FVector2f(700.f, 2600.f);
+
+	/** No teammate in the aim cone: pass as if to someone this far along the aim (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float BlindPassDistance = 1200.f;
+
+	/** Horizontal shot speed at no charge and at full charge (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball")
+	FVector2f ShotSpeedRange = FVector2f(1400.f, 3200.f);
+
+	/** Height the shot aims for at the goal line: low at no charge, under the bar (244 cm) at full charge. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball")
+	FVector2f ShotHeightRange = FVector2f(20.f, 190.f);
+
+	/** Shots aim this far either side of the goal centre (the mouth is 732 cm wide). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float ShotCornerOffset = 300.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float TackleLungeSpeed = 900.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float TackleCooldown = 1.f;
+
+	/** For this long after the lunge starts, an opponent's ball within BallReach comes loose. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float TackleWindow = 0.35f;
+
+	/** Speed (cm/s) the ball is knocked forward when a tackle wins it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float TackleKnockSpeed = 450.f;
+
+	/** After stamina runs out, sprint comes back only above this fraction of MaxStamina (no on/off flicker at 0). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Movement", meta = (ClampMin = "0", ClampMax = "1"))
+	float SprintRecoverFraction = 0.25f;
+
+	UFUNCTION(BlueprintCallable, Category = "Soccer")
+	void SetSprinting(bool bSprint);
+
+	UFUNCTION(BlueprintPure, Category = "Soccer")
+	bool IsSprinting() const { return bWantsSprint && !bExhausted; }
+
+	/** True if this character may kick the ball now: they dribble it, or it is free and within BallReach. */
+	UFUNCTION(BlueprintPure, Category = "Soccer")
+	bool CanKick(const ASoccerBall* Ball) const;
+
+	/** Passes to the teammate nearest AimDir (aim assist), else along AimDir. False if the ball is out of reach. */
+	UFUNCTION(BlueprintCallable, Category = "Soccer")
+	bool Pass(FVector AimDir);
+
+	/** Shoots at the goal this team attacks, at the corner nearest AimDir. Charge 0..1 sets speed and height. */
+	UFUNCTION(BlueprintCallable, Category = "Soccer")
+	bool Shoot(float Charge, FVector AimDir);
+
+	/** Standing tackle: a short lunge; an opponent's ball within reach during it comes loose. False while cooling down. */
+	UFUNCTION(BlueprintCallable, Category = "Soccer")
+	bool Tackle();
+
+	UFUNCTION(BlueprintPure, Category = "Soccer")
+	bool HasBall() const;
+
+	/** The ball in this world (cached), or null. */
+	UFUNCTION(BlueprintPure, Category = "Soccer")
+	ASoccerBall* GetBall() const;
+
+	/** The goal this character's team shoots at, or null. */
+	UFUNCTION(BlueprintPure, Category = "Soccer")
+	ASoccerGoal* GetAttackedGoal() const;
+
+	// Pure maths, static so the automation tests can check them without a world.
+	/** Index of the candidate with the best dot(AimDir, direction From -> candidate) above MinDot, or INDEX_NONE. */
+	static int32 ChoosePassTarget(const FVector& From, const FVector& AimDir, const TArray<FVector>& Candidates, float MinDot);
+	/** Clamp(Base + PerCm * Distance, Range.X, Range.Y). */
+	static float ComputePassSpeed(float Distance, float Base, float PerCm, const FVector2f& Range);
+	/** Launch velocity from BallLocation to the goal corner (GoalCentre +-CornerOffset in Y) nearest AimDir, ignoring drag. */
+	static FVector ComputeShotVelocity(const FVector& BallLocation, const FVector& GoalCentre, const FVector& AimDir, float Charge,
+		float CornerOffset, const FVector2f& SpeedRange, const FVector2f& HeightRange, float Gravity);
+
 	/** The MetaHuman "Body" component if the Blueprint has one, else CharacterMesh0. */
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	USkeletalMeshComponent* GetBodyMesh() const;
@@ -66,14 +189,24 @@ public:
 	 * Debug only, so locomotion can be checked before SEN-106 input exists. SoccerDebugRun: runs in a circle,
 	 * 4 s jog then 4 s sprint. SoccerDebugDemo: 8 s of that, then barge, then celebration, repeating every 16 s.
 	 */
-	void SetDebugRun(bool bEnable, bool bWithMontages = false) { bDebugRun = bEnable; bDebugMontages = bWithMontages; DebugRunTime = 0.f; }
+	void SetDebugRun(bool bEnable, bool bWithMontages = false);
 	bool IsDebugRunning() const { return bDebugRun; }
 
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void PossessedBy(AController* NewController) override;
+	virtual void UnPossessed() override;
 
 private:
+	void UpdateMaxWalkSpeed();
+
+	bool bWantsSprint = false;
+	bool bExhausted = false;
+	float TackleReadyTime = 0.f;
+	float TackleWindowEnd = 0.f;
+	mutable TWeakObjectPtr<ASoccerBall> CachedBall;
+
 	bool bDebugRun = false;
 	bool bDebugMontages = false;
 	float DebugRunTime = 0.f;
