@@ -24,6 +24,9 @@ public:
 
 	virtual void StartPlay() override;
 
+	/** With a ball in the level, the human player takes the Cat nearest it; otherwise (test maps) the engine default pawn. */
+	virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
+
 	/** Console / F9 in PIE: fires every GameState event once so UI, crowd and audio can test their bindings. */
 	UFUNCTION(Exec)
 	void SoccerDebugEvents();

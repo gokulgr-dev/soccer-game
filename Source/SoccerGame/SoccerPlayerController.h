@@ -1,0 +1,136 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/PlayerController.h"
+#include "SoccerPlayerController.generated.h"
+
+class ACameraActor;
+class ASoccerCharacter;
+class UInputAction;
+class UInputMappingContext;
+struct FInputActionValue;
+
+/*
+ * SEN-106: the human player. Enhanced Input (IMC_Soccer, keyboard and gamepad) drives the possessed ASoccerCharacter's
+ * shared actions (Pass, Shoot, Tackle, SetSprinting), and a side-on broadcast camera follows play.
+ *
+ *   Move        WASD / left stick       relative to the camera: up = away from it
+ *   Sprint      Shift / RT (hold)
+ *   Pass        E / A
+ *   Shoot       Space / B (hold to charge, 0-1 s)
+ *   Tackle      Q / X
+ *   Aggressive  F / Y                   Phase 3 (SEN-112); bound but only logs for now
+ *   Switch      Tab / LB                to the teammate nearest the ball
+ *
+ * shortcut: the camera is a stand-in for SEN-115's broadcast camera; replace FollowCamera there.
+ */
+UCLASS()
+class SOCCERGAME_API ASoccerPlayerController : public APlayerController
+{
+	GENERATED_BODY()
+
+public:
+	ASoccerPlayerController();
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputMappingContext> MappingContext;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> MoveAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> SprintAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> PassAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> ShootAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> TackleAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> AggressiveTackleAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> SwitchAction;
+
+	/** Holding Shoot this long (s) gives full power. */
+	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0.05"))
+	float ShootChargeTime = 1.f;
+
+	/** Camera position relative to the point it watches: out past the +Y touchline and up, so screen right is +X. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera")
+	FVector CameraOffset = FVector(0.f, 2600.f, 1500.f);
+
+	/** The camera watches the player's X, and their Y scaled by this (keeps the pitch's width steady in view). */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0", ClampMax = "1"))
+	float CameraFollowY = 0.5f;
+
+	/** The watched point stays within this |X| (cm), so the camera stops near the goal lines. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0"))
+	float CameraMaxX = 3800.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0"))
+	float CameraLag = 4.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "5", ClampMax = "170"))
+	float CameraFOV = 55.f;
+
+	/** Possesses the teammate nearest the ball (not the current player). False if there is none. */
+	UFUNCTION(BlueprintCallable, Category = "Soccer")
+	bool SwitchPlayer();
+
+	/** Stick direction in world space (camera relative), or the player's facing when the stick is idle. */
+	UFUNCTION(BlueprintPure, Category = "Soccer")
+	FVector GetAimDirection() const;
+
+	/**
+	 * Console / Home key: plays the whole control set hands-free in L_Match (run to the ball, dribble, pass, switch, shoot,
+	 * then tackle the Duck), logging every step. "SoccerDebugControls shots" also saves a screenshot every 0.5 s.
+	 */
+	UFUNCTION(Exec)
+	void SoccerDebugControls(const FString& Option = TEXT(""));
+
+	/** The candidate nearest Target, skipping Exclude. INDEX_NONE if none. Static for the automation test. */
+	static int32 ChooseNearest(const FVector& Target, const TArray<FVector>& Candidates, int32 Exclude);
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void SetupInputComponent() override;
+	virtual void OnPossess(APawn* InPawn) override;
+	virtual void PlayerTick(float DeltaTime) override;
+
+private:
+	void OnMove(const FInputActionValue& Value);
+	void OnMoveStopped(const FInputActionValue& Value);
+	void OnSprintStarted(const FInputActionValue& Value);
+	void OnSprintStopped(const FInputActionValue& Value);
+	void OnPass(const FInputActionValue& Value);
+	void OnShootStarted(const FInputActionValue& Value);
+	void OnShootReleased(const FInputActionValue& Value);
+	void OnTackle(const FInputActionValue& Value);
+	void OnAggressiveTackle(const FInputActionValue& Value);
+	void OnSwitch(const FInputActionValue& Value);
+
+	ASoccerCharacter* GetSoccerPawn() const;
+	FVector CameraFocus() const;
+	void UpdateCamera(float DeltaTime, bool bSnap);
+	void TickDebugControls(float DeltaTime);
+
+	UPROPERTY(Transient)
+	TObjectPtr<ACameraActor> FollowCamera;
+
+	FVector2D MoveInput = FVector2D::ZeroVector;
+	float ShootPressTime = -1.f;
+
+	// SoccerDebugControls
+	bool bDebugControls = false;
+	bool bDebugShots = false;
+	float DebugTime = 0.f;
+	float DebugShotClock = 0.f;
+	int32 DebugStep = 0;
+	int32 DebugShotIndex = 0;
+	TWeakObjectPtr<ASoccerCharacter> DebugOpponent;
+};
