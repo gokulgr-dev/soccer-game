@@ -28,7 +28,7 @@ Anyone can read or reference it. Adding new files in your own folder is always s
 | `Content/Gameplay/**`, `Content/Input/**` | `Content/UI/**` |
 | `Content/Animations/Mixamo/**`, `Content/Retarget/Mixamo/**` | `Content/Animations/Maya/**`, `Content/Imported/Maya/**`, `Content/Retarget/*AS*` |
 | `Content/Maps/L_Match.umap` (persistent level, gameplay actors) | `Content/Maps/L_Match_Art.umap` (art sublevel) |
-| `Tools/ue_mixamo_*.py`, `Tools/ue_setup_levels.py` | `Tools/maya_export.py`, `Tools/ue_import_maya.py`, `Tools/ue_retarget_setup.py`, `Exports/**` |
+| `Tools/ue_mixamo_*.py`, `Tools/ue_setup_levels.py`, `Tools/ue_anim_bp_setup.py` | `Tools/maya_export.py`, `Tools/ue_import_maya.py`, `Tools/ue_retarget_setup.py`, `Exports/**` |
 | | `Content/Audio/**`, `Content/Crowd/**` |
 
 ### Editing someone else's file
