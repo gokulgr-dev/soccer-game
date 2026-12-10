@@ -36,9 +36,18 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugRun();
 
+	/**
+	 * F8 / -ExecCmds: loops run, barge, celebration on every SoccerCharacter, for watching all of SEN-100 hands-free.
+	 * "SoccerDebugDemo shots" also saves a game screenshot every second to Saved/Screenshots (for review without a person).
+	 */
+	UFUNCTION(Exec)
+	void SoccerDebugDemo(const FString& Option = TEXT(""));
+
 protected:
 	ASoccerGameState* GetSoccerState() const;
 	void TickMatchClock();
 
 	FTimerHandle ClockTimer;
+	FTimerHandle DebugShotTimer;
+	int32 DebugShotIndex = 0;
 };

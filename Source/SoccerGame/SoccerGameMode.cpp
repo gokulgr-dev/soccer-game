@@ -2,6 +2,7 @@
 #include "SoccerGameState.h"
 #include "SoccerCharacter.h"
 #include "EngineUtils.h"
+#include "UnrealClient.h"
 #include "TimerManager.h"
 #include "Engine/World.h"
 
@@ -87,5 +88,26 @@ void ASoccerGameMode::SoccerDebugRun()
 	{
 		It->SetDebugRun(!It->IsDebugRunning());
 		UE_LOG(LogTemp, Display, TEXT("SoccerDebugRun %s: %s"), *It->GetName(), It->IsDebugRunning() ? TEXT("on") : TEXT("off"));
+	}
+}
+
+void ASoccerGameMode::SoccerDebugDemo(const FString& Option)
+{
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		It->SetDebugRun(!It->IsDebugRunning(), true);
+		UE_LOG(LogTemp, Display, TEXT("SoccerDebugDemo %s: %s"), *It->GetName(), It->IsDebugRunning() ? TEXT("on") : TEXT("off"));
+	}
+	if (Option.Equals(TEXT("shots"), ESearchCase::IgnoreCase))
+	{
+		DebugShotIndex = 0;
+		GetWorldTimerManager().SetTimer(DebugShotTimer, [this]()
+		{
+			FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("SEN100_%02d"), DebugShotIndex++), false, false);
+			if (DebugShotIndex >= 34) // two 16 s demo loops
+			{
+				GetWorldTimerManager().ClearTimer(DebugShotTimer);
+			}
+		}, 1.f, true, 0.5f);
 	}
 }

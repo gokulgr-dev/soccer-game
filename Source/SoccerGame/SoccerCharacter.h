@@ -9,11 +9,12 @@ class UAnimMontage;
 class UBlendSpace;
 
 /*
- * Base for BP_Cat_Player and BP_Duck_Player (SEN-100).
- * Mesh (CharacterMesh0) is the MetaHuman Body and runs ABP_SoccerPlayer. Every other skeletal part
- * (clothes, fur, tail) follows it by Leader Pose, set up in OnConstruction. Parts are skipped when they
- * run their own AnimClass (the Face uses ABP_Face, which copies the pose from Body) or carry the tag
- * "NoLeaderPose" (parts rigged to a different skeleton, like the Cat's face fur).
+ * Base for BP_Cat_Player and BP_Duck_Player (SEN-100), which are BP_Cat_MH1 / BP_Duck_MH reparented here
+ * so their MetaHuman component tree (sockets, HeadAnchor, the Cat's x2.2 Root) stays exactly as built.
+ * The animated mesh is therefore the "Body" component, not CharacterMesh0: use GetBodyMesh().
+ * Body runs ABP_SoccerPlayer. Skeletal parts attached directly to Body follow it by Leader Pose
+ * (OnConstruction), unless the construction script already set a leader, the part runs its own AnimClass
+ * (the Face copies Body's pose in ABP_Face), or it is tagged "NoLeaderPose".
  */
 UCLASS()
 class SOCCERGAME_API ASoccerCharacter : public ACharacter
@@ -46,19 +47,26 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation", meta = (ClampMin = "0.1"))
 	float AnimSpeedScale = 1.f;
 
-	// shortcut: stand-ins until Asmita's SEN-101 Maya clips land (barge = SH04, celebration = Mixamo Victory).
+	// shortcut: Mixamo stand-ins until the SEN-101 Maya clips land (barge = SlideTackle, celebration = Victory).
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
 	TObjectPtr<UAnimMontage> BargeMontage;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
 	TObjectPtr<UAnimMontage> CelebrationMontage;
 
+	/** The MetaHuman "Body" component if the Blueprint has one, else CharacterMesh0. */
+	UFUNCTION(BlueprintPure, Category = "Soccer")
+	USkeletalMeshComponent* GetBodyMesh() const;
+
 	/** Plays a montage on the body mesh; the other parts follow through Leader Pose. Returns the length, 0 on failure. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	float PlaySoccerMontage(UAnimMontage* Montage, float PlayRate = 1.f, FName Section = NAME_None);
 
-	/** Debug only (SoccerDebugRun): runs in a circle, alternating jog and sprint, so locomotion can be checked before SEN-106 input exists. */
-	void SetDebugRun(bool bEnable) { bDebugRun = bEnable; DebugRunTime = 0.f; }
+	/**
+	 * Debug only, so locomotion can be checked before SEN-106 input exists. SoccerDebugRun: runs in a circle,
+	 * 4 s jog then 4 s sprint. SoccerDebugDemo: 8 s of that, then barge, then celebration, repeating every 16 s.
+	 */
+	void SetDebugRun(bool bEnable, bool bWithMontages = false) { bDebugRun = bEnable; bDebugMontages = bWithMontages; DebugRunTime = 0.f; }
 	bool IsDebugRunning() const { return bDebugRun; }
 
 	virtual void OnConstruction(const FTransform& Transform) override;
@@ -67,5 +75,6 @@ public:
 
 private:
 	bool bDebugRun = false;
+	bool bDebugMontages = false;
 	float DebugRunTime = 0.f;
 };
