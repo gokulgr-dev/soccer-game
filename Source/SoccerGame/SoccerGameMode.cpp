@@ -84,30 +84,36 @@ void ASoccerGameMode::SoccerDebugMontage(const FString& Which)
 
 void ASoccerGameMode::SoccerDebugRun()
 {
+	// One target for everyone (from the first character), so mixed states all switch the same way.
+	TActorIterator<ASoccerCharacter> First(GetWorld());
+	const bool bOn = !(First && First->IsDebugRunning());
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		It->SetDebugRun(!It->IsDebugRunning());
-		UE_LOG(LogTemp, Display, TEXT("SoccerDebugRun %s: %s"), *It->GetName(), It->IsDebugRunning() ? TEXT("on") : TEXT("off"));
+		It->SetDebugRun(bOn);
+		UE_LOG(LogTemp, Display, TEXT("SoccerDebugRun %s: %s"), *It->GetName(), bOn ? TEXT("on") : TEXT("off"));
 	}
 }
 
 void ASoccerGameMode::SoccerDebugDemo(const FString& Option)
 {
+	bDebugDemoOn = !bDebugDemoOn; // one target for everyone, so switching from F7's run turns the demo on for all
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		It->SetDebugRun(!It->IsDebugRunning(), true);
-		UE_LOG(LogTemp, Display, TEXT("SoccerDebugDemo %s: %s"), *It->GetName(), It->IsDebugRunning() ? TEXT("on") : TEXT("off"));
+		It->SetDebugRun(bDebugDemoOn, true);
+		UE_LOG(LogTemp, Display, TEXT("SoccerDebugDemo %s: %s"), *It->GetName(), bDebugDemoOn ? TEXT("on") : TEXT("off"));
 	}
-	if (Option.Equals(TEXT("shots"), ESearchCase::IgnoreCase))
+	GetWorldTimerManager().ClearTimer(DebugShotTimer);
+	if (bDebugDemoOn && Option.Equals(TEXT("shots"), ESearchCase::IgnoreCase))
 	{
 		DebugShotIndex = 0;
-		GetWorldTimerManager().SetTimer(DebugShotTimer, [this]()
+		// Weak lambda: dropped with the GameMode on a map change instead of calling into a freed object.
+		GetWorldTimerManager().SetTimer(DebugShotTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
 		{
 			FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("SEN100_%02d"), DebugShotIndex++), false, false);
 			if (DebugShotIndex >= 34) // two 16 s demo loops
 			{
 				GetWorldTimerManager().ClearTimer(DebugShotTimer);
 			}
-		}, 1.f, true, 0.5f);
+		}), 1.f, true, 0.5f);
 	}
 }

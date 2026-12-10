@@ -7,7 +7,8 @@ void USoccerAnimInstance::MapLocomotionSpeed(float InGroundSpeed, float AnimSpee
 {
 	const float Scale = FMath::Max(AnimSpeedScale, 0.1f);
 	OutAnimSpeed = InGroundSpeed / Scale;
-	OutPlayRate = Scale;
+	// Full rate from a walk up; standing still stays at 1x so an idle Cat doesn't fidget 1.5x fast.
+	OutPlayRate = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 50.f), FVector2f(1.f, Scale), OutAnimSpeed);
 }
 
 void USoccerAnimInstance::NativeInitializeAnimation()

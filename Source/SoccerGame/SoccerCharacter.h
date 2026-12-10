@@ -13,7 +13,7 @@ class UBlendSpace;
  * so their MetaHuman component tree (sockets, HeadAnchor, the Cat's x2.2 Root) stays exactly as built.
  * The animated mesh is therefore the "Body" component, not CharacterMesh0: use GetBodyMesh().
  * Body runs ABP_SoccerPlayer. Skeletal parts attached directly to Body follow it by Leader Pose
- * (OnConstruction), unless the construction script already set a leader, the part runs its own AnimClass
+ * (OnConstruction; the BP construction script runs after and may re-set it), unless the template already has a leader, the part runs its own AnimClass
  * (the Face copies Body's pose in ABP_Face), or it is tagged "NoLeaderPose".
  */
 UCLASS()

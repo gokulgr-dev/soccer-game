@@ -21,6 +21,9 @@ bool FSoccerAnimSpeedMappingTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("Cat feet cover capsule speed"), AnimSpeed * PlayRate, 178.f, 0.01f);
 
 	// Guard: a zero scale must not divide by zero.
+	USoccerAnimInstance::MapLocomotionSpeed(0.f, 1.5f, AnimSpeed, PlayRate);
+	TestEqual(TEXT("Standing Cat idles at 1x"), PlayRate, 1.f);
+
 	USoccerAnimInstance::MapLocomotionSpeed(100.f, 0.f, AnimSpeed, PlayRate);
 	TestTrue(TEXT("Zero scale stays finite"), FMath::IsFinite(AnimSpeed) && PlayRate > 0.f);
 	return true;
