@@ -446,14 +446,10 @@ def origin_mode(name):
 def trace_flag(name):
     enum = unreal.CollisionTraceFlag
     folded = name.replace("CTF_", "")
-    candidates = (
-        name,
-        name.upper(),
-        "CTF_" + folded.upper(),
-        folded.upper(),
-        "CTF_USE_SIMPLE_AS_COMPLEX",
-        "USE_SIMPLE_AS_COMPLEX",
-    )
+    # "UseComplexAsSimple" -> "USE_COMPLEX_AS_SIMPLE", the Python enum spelling. No fallback to another flag: an
+    # unknown name must fail, not quietly pick the opposite setting (SEN-106: that made the pitch walk-through).
+    snake = "".join("_" + c if c.isupper() and i else c for i, c in enumerate(folded)).upper()
+    candidates = (name, name.upper(), "CTF_" + snake, snake)
     for candidate in candidates:
         if hasattr(enum, candidate):
             return getattr(enum, candidate)
@@ -586,7 +582,13 @@ def build_primitive_mesh(asset_path, kind):
     else:
         fail("unknown mesh kind " + kind)
     collide = kind not in ("net", "lamp")
-    return create_static_mesh(mesh, asset_path, collide)
+    static_mesh = create_static_mesh(mesh, asset_path, collide)
+    if collide and kind != "ball":
+        # GeometryScript makes triangle collision only. Character sweeps and physics bodies collide with simple shapes,
+        # so without this players and the ball fall through the pitch (SEN-106). The ball mesh is simulated, which
+        # complex-as-simple can't do: it needs a sphere when it replaces the engine sphere.
+        set_trace_flag(static_mesh, trace_flag("CTF_UseComplexAsSimple"))
+    return static_mesh
 
 
 def spawn(cls, location, rotation=(0.0, 0.0, 0.0), label=""):
