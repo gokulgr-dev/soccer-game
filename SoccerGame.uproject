@@ -13,6 +13,8 @@
 		{ "Name": "StateTree", "Enabled": true },
 		{ "Name": "GameplayStateTree", "Enabled": true },
 		{ "Name": "MetaHumanCharacter", "Enabled": true },
-		{ "Name": "MetaHumanRuntime", "Enabled": true }
+		{ "Name": "MetaHumanRuntime", "Enabled": true },
+		{ "Name": "ModelContextProtocol", "Enabled": true },
+		{ "Name": "AllToolsets", "Enabled": true }
 	]
 }
