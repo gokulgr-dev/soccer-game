@@ -16,6 +16,12 @@
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Engine/World.h"
+#include "RenderTimer.h"
+#include "DynamicRHI.h"
+#include "Misc/App.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "HAL/IConsoleManager.h"
 
 ASoccerGameMode::ASoccerGameMode()
 {
@@ -488,6 +494,86 @@ void ASoccerGameMode::SoccerDebugAIMatch()
 	AITimeTicks = 0;
 	GetWorldTimerManager().SetTimer(AIMatchTimer, this, &ASoccerGameMode::ReportAIMatch, 5.f, true);
 	UE_LOG(LogTemp, Display, TEXT("SoccerDebugAIMatch: started, all characters on AI"));
+}
+
+void ASoccerGameMode::SoccerDebugPerf(const FString& Seconds)
+{
+	const float Duration = FMath::Max(1.f, FCString::Atof(*Seconds));
+	constexpr float WarmUp = 8.f; // shaders, streaming and the first kickoff settle before sampling
+	FCoreDelegates::OnEndFrame.Remove(PerfFrameHandle); // a second call must not leave the first sampler registered
+	PerfFrameMs.Reset(); PerfGameMs.Reset(); PerfRenderMs.Reset(); PerfGpuMs.Reset();
+	// One GPU pass breakdown into the log, taken before sampling starts so its hitch stays out of the numbers.
+	FTimerHandle ProfileTimer;
+	GetWorldTimerManager().SetTimer(ProfileTimer, FTimerDelegate::CreateWeakLambda(this, [this]() { GEngine->Exec(GetWorld(), TEXT("ProfileGPU")); }), WarmUp - 3.f, false);
+	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf: warming up %.0f s, then sampling %.0f s"), WarmUp, Duration);
+	GetWorldTimerManager().SetTimer(PerfTimer, FTimerDelegate::CreateWeakLambda(this, [this, Duration]()
+	{
+		PerfFrameHandle = FCoreDelegates::OnEndFrame.AddUObject(this, &ASoccerGameMode::SamplePerfFrame);
+		GetWorldTimerManager().SetTimer(PerfTimer, this, &ASoccerGameMode::FinishPerf, Duration, false);
+	}), WarmUp, false);
+}
+
+void ASoccerGameMode::SoccerDebugClip(const FString& Seconds)
+{
+	ClipFrames = FMath::RoundToInt(FCString::Atof(*Seconds) * 20.f); // matches -fps=20
+	ClipFrame = 0;
+	FCoreDelegates::OnEndFrame.Remove(ClipHandle);
+	ClipHandle = FCoreDelegates::OnEndFrame.AddWeakLambda(this, [this]()
+	{
+		if (ClipFrame >= ClipFrames)
+		{
+			FCoreDelegates::OnEndFrame.Remove(ClipHandle);
+			FPlatformMisc::RequestExit(false);
+			return;
+		}
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("PERFCLIP_%04d"), ClipFrame++), false, false);
+	});
+}
+
+void ASoccerGameMode::SamplePerfFrame()
+{
+	PerfFrameMs.Add(FApp::GetDeltaTime() * 1000.0);
+	PerfGameMs.Add(FPlatformTime::ToMilliseconds(GGameThreadTime));
+	PerfRenderMs.Add(FPlatformTime::ToMilliseconds(GRenderThreadTime));
+	PerfGpuMs.Add(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
+}
+
+void ASoccerGameMode::FinishPerf()
+{
+	FCoreDelegates::OnEndFrame.Remove(PerfFrameHandle);
+	auto Report = [](const TCHAR* Name, TArray<float>& Ms)
+	{
+		if (Ms.IsEmpty())
+		{
+			return;
+		}
+		Ms.Sort();
+		double Sum = 0;
+		for (float V : Ms) { Sum += V; }
+		const float P99 = Ms[FMath::Min(Ms.Num() - 1, FMath::FloorToInt(Ms.Num() * 0.99f))];
+		UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf %-7s avg %6.2f ms  p99 %6.2f ms  worst %6.2f ms"), Name, Sum / Ms.Num(), P99, Ms.Last());
+	};
+	FIntPoint View = FIntPoint::ZeroValue;
+	if (GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport)
+	{
+		View = GEngine->GameViewport->Viewport->GetSizeXY();
+	}
+	const IConsoleVariable* SP = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage"));
+	const float Scale = SP && SP->GetFloat() > 0.f ? SP->GetFloat() / 100.f : 1.f; // 0 means unset
+	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf viewport %dx%d at %.0f%% = %.2f Mpx rendered (1080p = 2.07)"),
+		View.X, View.Y, Scale * 100.f, View.X * View.Y * Scale * Scale / 1e6);
+	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf RESULT %d frames"), PerfFrameMs.Num());
+	Report(TEXT("frame"), PerfFrameMs);
+	Report(TEXT("game"), PerfGameMs);
+	Report(TEXT("render"), PerfRenderMs);
+	Report(TEXT("gpu"), PerfGpuMs);
+	if (!PerfFrameMs.IsEmpty())
+	{
+		double Sum = 0;
+		for (float V : PerfFrameMs) { Sum += V; }
+		UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf avg fps %.1f"), 1000.0 * PerfFrameMs.Num() / Sum);
+	}
+	FPlatformMisc::RequestExit(false);
 }
 
 void ASoccerGameMode::OnAIMatchEvent(EMatchEvent Event, FVector Location)
