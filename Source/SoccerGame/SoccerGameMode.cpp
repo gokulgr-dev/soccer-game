@@ -500,11 +500,14 @@ void ASoccerGameMode::SoccerDebugPerf(const FString& Seconds)
 {
 	const float Duration = FMath::Max(1.f, FCString::Atof(*Seconds));
 	constexpr float WarmUp = 8.f; // shaders, streaming and the first kickoff settle before sampling
+	FCoreDelegates::OnEndFrame.Remove(PerfFrameHandle); // a second call must not leave the first sampler registered
 	PerfFrameMs.Reset(); PerfGameMs.Reset(); PerfRenderMs.Reset(); PerfGpuMs.Reset();
+	// One GPU pass breakdown into the log, taken before sampling starts so its hitch stays out of the numbers.
+	FTimerHandle ProfileTimer;
+	GetWorldTimerManager().SetTimer(ProfileTimer, FTimerDelegate::CreateWeakLambda(this, [this]() { GEngine->Exec(GetWorld(), TEXT("ProfileGPU")); }), WarmUp - 3.f, false);
 	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf: warming up %.0f s, then sampling %.0f s"), WarmUp, Duration);
 	GetWorldTimerManager().SetTimer(PerfTimer, FTimerDelegate::CreateWeakLambda(this, [this, Duration]()
 	{
-		GEngine->Exec(GetWorld(), TEXT("ProfileGPU")); // one GPU pass breakdown into the log, taken mid-match
 		PerfFrameHandle = FCoreDelegates::OnEndFrame.AddUObject(this, &ASoccerGameMode::SamplePerfFrame);
 		GetWorldTimerManager().SetTimer(PerfTimer, this, &ASoccerGameMode::FinishPerf, Duration, false);
 	}), WarmUp, false);
@@ -514,6 +517,7 @@ void ASoccerGameMode::SoccerDebugClip(const FString& Seconds)
 {
 	ClipFrames = FMath::RoundToInt(FCString::Atof(*Seconds) * 20.f); // matches -fps=20
 	ClipFrame = 0;
+	FCoreDelegates::OnEndFrame.Remove(ClipHandle);
 	ClipHandle = FCoreDelegates::OnEndFrame.AddWeakLambda(this, [this]()
 	{
 		if (ClipFrame >= ClipFrames)
@@ -555,7 +559,7 @@ void ASoccerGameMode::FinishPerf()
 		View = GEngine->GameViewport->Viewport->GetSizeXY();
 	}
 	const IConsoleVariable* SP = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage"));
-	const float Scale = SP ? SP->GetFloat() / 100.f : 1.f;
+	const float Scale = SP && SP->GetFloat() > 0.f ? SP->GetFloat() / 100.f : 1.f; // 0 means unset
 	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf viewport %dx%d at %.0f%% = %.2f Mpx rendered (1080p = 2.07)"),
 		View.X, View.Y, Scale * 100.f, View.X * View.Y * Scale * Scale / 1e6);
 	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf RESULT %d frames"), PerfFrameMs.Num());
