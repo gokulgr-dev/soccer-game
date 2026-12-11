@@ -124,7 +124,26 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugAIMatch();
 
+	/**
+	 * -ExecCmds (SEN-109): after a short warm-up, samples frame, game, render and GPU time for this many seconds,
+	 * logs avg / 1% low / worst, then quits. Use with SoccerDebugAIMatch on a real (non -nullrhi) -game run.
+	 */
+	UFUNCTION(Exec)
+	void SoccerDebugPerf(const FString& Seconds = TEXT("30"));
+
+	/** -ExecCmds with -benchmark -fps=20: saves one screenshot per frame for this many seconds (PERFCLIP_nnnn), then quits. */
+	UFUNCTION(Exec)
+	void SoccerDebugClip(const FString& Seconds = TEXT("20"));
+
 protected:
+	int32 ClipFrames = 0, ClipFrame = 0;
+	FDelegateHandle ClipHandle;
+	FTimerHandle PerfTimer;
+	FDelegateHandle PerfFrameHandle;
+	TArray<float> PerfFrameMs, PerfGameMs, PerfRenderMs, PerfGpuMs;
+	void SamplePerfFrame();
+	void FinishPerf();
+
 	UFUNCTION()
 	void OnAIMatchEvent(EMatchEvent Event, FVector Location);
 	UFUNCTION()
