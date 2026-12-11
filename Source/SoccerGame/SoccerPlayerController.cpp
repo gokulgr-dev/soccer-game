@@ -259,7 +259,9 @@ bool ASoccerPlayerController::SwitchPlayer()
 FVector ASoccerPlayerController::CameraFocus() const
 {
 	const APawn* P = GetPawn();
-	const FVector L = P ? P->GetActorLocation() : FVector::ZeroVector;
+	// No pawn (AI-only match): watch the ball.
+	const TActorIterator<ASoccerBall> Ball(GetWorld());
+	const FVector L = P ? P->GetActorLocation() : Ball ? Ball->GetActorLocation() : FVector::ZeroVector;
 	return FVector(FMath::Clamp(L.X, -CameraMaxX, CameraMaxX), L.Y * CameraFollowY, 0.f);
 }
 
