@@ -1,0 +1,363 @@
+#include "SoccerCharacter.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/DecalComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
+#include "SoccerBall.h"
+#include "SoccerGoal.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogSoccerPlayer, Log, All);
+
+ASoccerCharacter::ASoccerCharacter()
+{
+	PrimaryActorTick.bCanEverTick = true;
+
+	// Same capsule and speeds for both teams; only the look differs (SEN-98 audit).
+	GetCapsuleComponent()->InitCapsuleSize(34.f, 90.f);
+	GetMesh()->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -90.f), FRotator(0.f, -90.f, 0.f));
+
+	bUseControllerRotationYaw = false;
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	Move->bOrientRotationToMovement = true;
+	Move->RotationRate = FRotator(0.f, 720.f, 0.f);
+	Move->MaxWalkSpeed = RunSpeed;
+	Move->MaxAcceleration = 1500.f;
+
+	// Decals project along their X axis: pitch -90 points it down at the grass under the capsule.
+	SelectionRing = CreateDefaultSubobject<UDecalComponent>(TEXT("SelectionRing"));
+	SelectionRing->SetupAttachment(GetCapsuleComponent());
+	SelectionRing->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -90.f), FRotator(-90.f, 0.f, 0.f));
+	SelectionRing->DecalSize = FVector(40.f, 75.f, 75.f);
+	SelectionRing->SetVisibility(false);
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Ring(TEXT("/Game/Gameplay/M_PlayerRing.M_PlayerRing"));
+	if (Ring.Succeeded())
+	{
+		SelectionRing->SetDecalMaterial(Ring.Object);
+	}
+}
+
+void ASoccerCharacter::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+
+	USkeletalMeshComponent* Body = GetBodyMesh();
+	// MetaHuman parts default to OnlyTickPoseWhenRendered. The body drives gameplay (root-motion montages must
+	// finish off-screen), so it always ticks its pose; bones still refresh only when rendered.
+	Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPose;
+	TArray<USkeletalMeshComponent*> Parts;
+	GetComponents(Parts);
+	for (USkeletalMeshComponent* Part : Parts)
+	{
+		Part->SetReceivesDecals(false); // the selection ring belongs on the grass, not on the player's shins
+		if (Part != Body && Part->GetAnimClass() && Part->GetAttachParent() == Body)
+		{
+			// The Face copies Body's pose in its own ABP. With its own bounds it can go stale off-screen and then never
+			// count as rendered again (a faceless player once it runs back into view); Body's bounds keep it in step.
+			Part->bUseAttachParentBound = true;
+		}
+		// Only parts skinned to Body's skeleton hang directly off Body; the Cat's face fur hangs off HeadAnchor instead.
+		if (Part == Body || Part->GetAttachParent() != Body || Part->LeaderPoseComponent.IsValid()
+			|| Part->GetAnimClass() || Part->ComponentHasTag(TEXT("NoLeaderPose")))
+		{
+			continue;
+		}
+		Part->SetLeaderPoseComponent(Body);
+	}
+}
+
+USkeletalMeshComponent* ASoccerCharacter::GetBodyMesh() const
+{
+	TArray<USkeletalMeshComponent*> Parts;
+	GetComponents(Parts);
+	for (USkeletalMeshComponent* Part : Parts)
+	{
+		if (Part->GetFName() == TEXT("Body"))
+		{
+			return Part;
+		}
+	}
+	return GetMesh();
+}
+
+void ASoccerCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+	Stamina = MaxStamina;
+	UpdateMaxWalkSpeed();
+}
+
+void ASoccerCharacter::PossessedBy(AController* NewController)
+{
+	Super::PossessedBy(NewController);
+	SelectionRing->SetVisibility(NewController && NewController->IsPlayerController());
+}
+
+void ASoccerCharacter::UnPossessed()
+{
+	Super::UnPossessed();
+	SelectionRing->SetVisibility(false);
+	SetSprinting(false); // a released Shift must not leave the old player sprinting forever
+}
+
+void ASoccerCharacter::SetSprinting(bool bSprint)
+{
+	bWantsSprint = bSprint;
+	UpdateMaxWalkSpeed();
+}
+
+void ASoccerCharacter::UpdateMaxWalkSpeed()
+{
+	GetCharacterMovement()->MaxWalkSpeed = IsSprinting() ? SprintSpeed : RunSpeed;
+}
+
+void ASoccerCharacter::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	const bool bMoving = GetVelocity().Size2D() > 50.f;
+	if (bDebugRun)
+	{
+		Stamina = MaxStamina; // the SEN-100 locomotion check must always reach a real sprint
+	}
+	Stamina = IsSprinting() && bMoving
+		? FMath::Max(0.f, Stamina - SprintStaminaDrain * DeltaSeconds)
+		: FMath::Min(MaxStamina, Stamina + StaminaRegen * DeltaSeconds);
+	// Hysteresis: empty stamina stops the sprint until it has recovered a bit, instead of flickering at 0.
+	if (Stamina <= 0.f)
+	{
+		bExhausted = true;
+	}
+	else if (bExhausted && Stamina >= SprintRecoverFraction * MaxStamina)
+	{
+		bExhausted = false;
+	}
+	UpdateMaxWalkSpeed();
+
+	// Standing tackle: the first frame inside the window that an opponent's ball is within reach knocks it loose.
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Now < TackleWindowEnd)
+	{
+		ASoccerBall* Ball = GetBall();
+		if (Ball && Ball->Dribbler && Ball->Dribbler->Team != Team
+			&& FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach)
+		{
+			ASoccerCharacter* Victim = Ball->Dribbler;
+			UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s wins the ball from %s"), *GetName(), *Victim->GetName());
+			// The victim is the one locked out of an instant re-pickup; the lunging tackler can collect it.
+			Ball->Kick(GetActorForwardVector() * TackleKnockSpeed, Victim);
+			TackleWindowEnd = 0.f;
+		}
+	}
+
+	if (!bDebugRun)
+	{
+		return;
+	}
+	const float Before = FMath::Fmod(DebugRunTime, 16.f);
+	DebugRunTime += DeltaSeconds;
+	const float Phase = FMath::Fmod(DebugRunTime, 16.f);
+	if (bDebugMontages && Phase >= 8.f)
+	{
+		// Stand still for the montages: barge at 8 s, celebration at 11 s.
+		if (Before < 8.f) { PlaySoccerMontage(BargeMontage); }
+		if (Before < 11.f && Phase >= 11.f) { PlaySoccerMontage(CelebrationMontage); }
+		return;
+	}
+	// Tight circles at 90 deg/s (radius ~1 m jogging, ~2.6 m sprinting) so a fixed camera keeps them in frame; 4 s jog, then 4 s sprint.
+	const float Yaw = FMath::DegreesToRadians(90.f + DebugRunTime * 90.f);
+	const bool bSprintPhase = FMath::Fmod(DebugRunTime, 8.f) >= 4.f;
+	SetSprinting(bSprintPhase);
+	const float Scale = bSprintPhase ? 1.f : 178.f / FMath::Max(RunSpeed, 1.f); // 178 = Duck jog clip speed
+	AddMovementInput(FVector(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f), Scale);
+}
+
+float ASoccerCharacter::PlaySoccerMontage(UAnimMontage* Montage, float PlayRate, FName Section)
+{
+	// shortcut: no queueing or priority; a new montage interrupts the current one. Upgrade when combat (SEN-112) needs layering.
+	// shortcut: montage root motion is extracted on Body but CharacterMovement reads CharacterMesh0, so it never moves the
+	// capsule (moves play in place). Fix for SEN-112: move the MetaHuman parts under CharacterMesh0 and animate that.
+	USkeletalMeshComponent* Body = GetBodyMesh();
+	UAnimInstance* Anim = Body ? Body->GetAnimInstance() : nullptr;
+	if (!Montage || !Anim)
+	{
+		return 0.f;
+	}
+	const float Length = Anim->Montage_Play(Montage, PlayRate);
+	if (Length > 0.f && Section != NAME_None)
+	{
+		Anim->Montage_JumpToSection(Section, Montage);
+	}
+	return Length;
+}
+
+ASoccerBall* ASoccerCharacter::GetBall() const
+{
+	if (!CachedBall.IsValid())
+	{
+		TActorIterator<ASoccerBall> It(GetWorld());
+		CachedBall = It ? *It : nullptr;
+	}
+	return CachedBall.Get();
+}
+
+bool ASoccerCharacter::HasBall() const
+{
+	const ASoccerBall* Ball = GetBall();
+	return Ball && Ball->Dribbler == this;
+}
+
+bool ASoccerCharacter::CanKick(const ASoccerBall* Ball) const
+{
+	// An opponent's ball can only be won by a tackle (with its cooldown), not by passing it away from them.
+	return Ball && (Ball->Dribbler == this
+		|| (!Ball->Dribbler && FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach));
+}
+
+void ASoccerCharacter::SetDebugRun(bool bEnable, bool bWithMontages)
+{
+	bDebugRun = bEnable;
+	bDebugMontages = bWithMontages;
+	DebugRunTime = 0.f;
+	if (!bEnable)
+	{
+		SetSprinting(false); // stopping mid-sprint must not leave the player sprinting without Shift
+	}
+}
+
+ASoccerGoal* ASoccerCharacter::GetAttackedGoal() const
+{
+	for (TActorIterator<ASoccerGoal> It(GetWorld()); It; ++It)
+	{
+		if (It->ScoringTeam == Team)
+		{
+			return *It;
+		}
+	}
+	return nullptr;
+}
+
+bool ASoccerCharacter::Pass(FVector AimDir)
+{
+	ASoccerBall* Ball = GetBall();
+	if (!CanKick(Ball))
+	{
+		return false;
+	}
+	AimDir = AimDir.GetSafeNormal2D();
+	if (AimDir.IsNearlyZero())
+	{
+		AimDir = GetActorForwardVector();
+	}
+
+	TArray<ASoccerCharacter*> Mates;
+	TArray<FVector> MateLocations;
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		if (*It != this && It->Team == Team)
+		{
+			Mates.Add(*It);
+			MateLocations.Add(It->GetActorLocation());
+		}
+	}
+	const FVector From = Ball->GetActorLocation();
+	const int32 Pick = ChoosePassTarget(From, AimDir, MateLocations, PassAssistMinDot);
+	FVector Target = From + AimDir * BlindPassDistance;
+	if (Mates.IsValidIndex(Pick))
+	{
+		// Lead a running teammate by roughly the ball's travel time.
+		const float Travel = FVector::Dist2D(From, MateLocations[Pick])
+			/ ComputePassSpeed(FVector::Dist2D(From, MateLocations[Pick]), PassBaseSpeed, PassSpeedPerCm, PassSpeedRange);
+		Target = MateLocations[Pick] + Mates[Pick]->GetVelocity() * Travel;
+	}
+	const float Distance = FVector::Dist2D(From, Target);
+	const FVector Velocity = (Target - From).GetSafeNormal2D() * ComputePassSpeed(Distance, PassBaseSpeed, PassSpeedPerCm, PassSpeedRange);
+	Ball->Kick(Velocity, this);
+	const float Length = PlaySoccerMontage(PassMontage);
+	UE_LOG(LogSoccerPlayer, Display, TEXT("Pass: %s -> %s, %.0f cm/s over %.0f cm, montage %.2fs"), *GetName(),
+		Mates.IsValidIndex(Pick) ? *Mates[Pick]->GetName() : TEXT("space"), Velocity.Size(), Distance, Length);
+	return true;
+}
+
+bool ASoccerCharacter::Shoot(float Charge, FVector AimDir)
+{
+	ASoccerBall* Ball = GetBall();
+	const ASoccerGoal* Goal = GetAttackedGoal();
+	if (!Goal || !CanKick(Ball))
+	{
+		return false;
+	}
+	if (AimDir.IsNearlyZero())
+	{
+		AimDir = GetActorForwardVector();
+	}
+	const float Gravity = -GetWorld()->GetGravityZ();
+	const FVector Velocity = ComputeShotVelocity(Ball->GetActorLocation(), Goal->GetActorLocation(), AimDir, Charge,
+		ShotCornerOffset, ShotSpeedRange, ShotHeightRange, Gravity);
+	Ball->Kick(Velocity, this);
+	const float Length = PlaySoccerMontage(ShotMontage);
+	UE_LOG(LogSoccerPlayer, Display, TEXT("Shot: %s charge %.2f, %.0f cm/s, montage %.2fs"), *GetName(), Charge, Velocity.Size(), Length);
+	return true;
+}
+
+bool ASoccerCharacter::Tackle()
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Now < TackleReadyTime)
+	{
+		return false;
+	}
+	TackleReadyTime = Now + TackleCooldown;
+	TackleWindowEnd = Now + TackleWindow;
+	// shortcut: lunge from code because montage root motion doesn't move the capsule yet (see PlaySoccerMontage).
+	LaunchCharacter(GetActorForwardVector() * TackleLungeSpeed, true, false);
+	const float Length = PlaySoccerMontage(BargeMontage);
+	UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s lunges, montage %.2fs"), *GetName(), Length);
+	return true;
+}
+
+int32 ASoccerCharacter::ChoosePassTarget(const FVector& From, const FVector& AimDir, const TArray<FVector>& Candidates, float MinDot)
+{
+	const FVector Aim = AimDir.GetSafeNormal2D();
+	int32 Best = INDEX_NONE;
+	float BestDot = MinDot;
+	for (int32 i = 0; i < Candidates.Num(); ++i)
+	{
+		const float Dot = FVector::DotProduct(Aim, (Candidates[i] - From).GetSafeNormal2D());
+		if (Dot > BestDot)
+		{
+			BestDot = Dot;
+			Best = i;
+		}
+	}
+	return Best;
+}
+
+float ASoccerCharacter::ComputePassSpeed(float Distance, float Base, float PerCm, const FVector2f& Range)
+{
+	return FMath::Clamp(Base + PerCm * Distance, Range.X, Range.Y);
+}
+
+FVector ASoccerCharacter::ComputeShotVelocity(const FVector& BallLocation, const FVector& GoalCentre, const FVector& AimDir, float Charge,
+	float CornerOffset, const FVector2f& SpeedRange, const FVector2f& HeightRange, float Gravity)
+{
+	Charge = FMath::Clamp(Charge, 0.f, 1.f);
+	const FVector Aim = AimDir.GetSafeNormal2D();
+	// Goals sit on the X axis, so their posts are either side in Y: pick the corner the aim points closest to.
+	const FVector Left = GoalCentre + FVector(0.f, -CornerOffset, 0.f);
+	const FVector Right = GoalCentre + FVector(0.f, CornerOffset, 0.f);
+	const float DotLeft = FVector::DotProduct(Aim, (Left - BallLocation).GetSafeNormal2D());
+	const float DotRight = FVector::DotProduct(Aim, (Right - BallLocation).GetSafeNormal2D());
+	FVector Target = DotRight > DotLeft ? Right : Left;
+	Target.Z = FMath::Lerp(HeightRange.X, HeightRange.Y, Charge);
+
+	const float Speed = FMath::Lerp(SpeedRange.X, SpeedRange.Y, Charge);
+	const FVector Flat = (Target - BallLocation) * FVector(1.f, 1.f, 0.f);
+	const float Time = FMath::Max(Flat.Size() / FMath::Max(Speed, 1.f), 0.05f);
+	// Ballistic: reach Target.Z after Time seconds under gravity. Capped so a weak shot from far out lands short and
+	// rolls on, instead of turning into a lob.
+	const float Vz = FMath::Clamp((Target.Z - BallLocation.Z) / Time + 0.5f * Gravity * Time, 0.f, 0.35f * Speed);
+	return Flat.GetSafeNormal() * Speed + FVector(0.f, 0.f, Vz);
+}
