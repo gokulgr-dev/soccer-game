@@ -5,8 +5,3 @@ DerivedDataCache/
 Exports/
 .vs/
 *.sln
-todo.md
-
-# Local-only anim reel stage and render setup (not part of the game)
-Content/Maps/AnimReel.umap
-Content/Cinematics/

@@ -7,7 +7,7 @@ public class SoccerGame : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new[] {
 			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput",
-			"AnimGraphRuntime", "AIModule", "GameplayTasks", "StateTreeModule", "GameplayStateTreeModule", "MotionWarping", "UMG"
+			"AIModule", "StateTreeModule", "GameplayStateTreeModule", "MotionWarping", "UMG"
 		});
 	}
 }
