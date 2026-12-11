@@ -8,6 +8,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "SoccerBall.h"
 #include "SoccerGoal.h"
+#include "SoccerGameState.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerPlayer, Log, All);
 
@@ -148,7 +149,12 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 			UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s wins the ball from %s"), *GetName(), *Victim->GetName());
 			// The victim is the one locked out of an instant re-pickup; the lunging tackler can collect it.
 			Ball->Kick(GetActorForwardVector() * TackleKnockSpeed, Victim);
+			Ball->LastToucher = this; // the tackler won it, so an out-of-bounds knock-on gives it to the other team
 			TackleWindowEnd = 0.f;
+			if (ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>())
+			{
+				GS->BroadcastMatchEvent(EMatchEvent::BigHit, Ball->GetActorLocation());
+			}
 		}
 	}
 

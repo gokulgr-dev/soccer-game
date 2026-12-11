@@ -10,6 +10,12 @@ namespace SoccerPitch
 {
 	constexpr float HalfLength = 5250.f;
 	constexpr float HalfWidth = 3400.f;
+	/** Goal mouth (7.32 m x 2.44 m, the ASoccerGoal trigger) and the Z the ball rests at on the grass (22 cm ball). */
+	constexpr float GoalHalfWidth = 366.f;
+	constexpr float GoalHeight = 244.f;
+	constexpr float BallRestZ = 11.f;
+	/** The centre spot is the world origin (the pitch is centred on it). */
+	inline const FVector CentreSpot = FVector(0.f, 0.f, BallRestZ);
 }
 
 /** One spot in a formation, written for a team that defends the -X goal and attacks +X (Ducks are mirrored). */

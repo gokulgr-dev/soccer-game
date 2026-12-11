@@ -71,7 +71,8 @@ void ASoccerAIController::Tick(float DeltaSeconds)
 
 float ASoccerAIController::AttackSign(const ASoccerCharacter& Me) const
 {
-	return Me.Team == ETeam::Cat ? 1.f : -1.f;
+	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
+	return GS ? GS->GetAttackSign(Me.Team) : (Me.Team == ETeam::Cat ? 1.f : -1.f); // the ends swap at half time
 }
 
 void ASoccerAIController::Decide(ASoccerCharacter& Me)

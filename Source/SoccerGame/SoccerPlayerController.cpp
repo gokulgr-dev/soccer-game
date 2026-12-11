@@ -12,6 +12,7 @@
 #include "AI/SoccerAIController.h"
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
+#include "SoccerGameState.h"
 #include "SoccerGoal.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerInput, Log, All);
@@ -142,10 +143,17 @@ FVector ASoccerPlayerController::GetAimDirection() const
 	return (M.GetUnitAxis(EAxis::X) * MoveInput.Y + M.GetUnitAxis(EAxis::Y) * MoveInput.X).GetSafeNormal2D();
 }
 
+bool ASoccerPlayerController::IsPlayAllowed() const
+{
+	// Test maps without a soccer game state keep their controls.
+	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
+	return !GS || GS->MatchPhase == EMatchPhase::Playing;
+}
+
 void ASoccerPlayerController::OnMove(const FInputActionValue& Value)
 {
 	MoveInput = Value.Get<FVector2D>();
-	if (APawn* P = GetPawn())
+	if (APawn* P = IsPlayAllowed() ? GetPawn() : nullptr) // frozen for kickoff, goal celebration, half time and full time
 	{
 		P->AddMovementInput(GetAimDirection(), FMath::Min(MoveInput.Size(), 1.f));
 	}
@@ -158,17 +166,19 @@ void ASoccerPlayerController::OnMoveStopped(const FInputActionValue&)
 
 void ASoccerPlayerController::OnSprintStarted(const FInputActionValue&)
 {
-	if (ASoccerCharacter* C = GetSoccerPawn()) { C->SetSprinting(true); }
+	bSprintHeld = true;
+	if (ASoccerCharacter* C = IsPlayAllowed() ? GetSoccerPawn() : nullptr) { C->SetSprinting(true); }
 }
 
 void ASoccerPlayerController::OnSprintStopped(const FInputActionValue&)
 {
+	bSprintHeld = false;
 	if (ASoccerCharacter* C = GetSoccerPawn()) { C->SetSprinting(false); }
 }
 
 void ASoccerPlayerController::OnPass(const FInputActionValue&)
 {
-	if (ASoccerCharacter* C = GetSoccerPawn()) { C->Pass(GetAimDirection()); }
+	if (ASoccerCharacter* C = IsPlayAllowed() ? GetSoccerPawn() : nullptr) { C->Pass(GetAimDirection()); }
 }
 
 void ASoccerPlayerController::OnShootStarted(const FInputActionValue&)
@@ -183,6 +193,11 @@ void ASoccerPlayerController::OnShootReleased(const FInputActionValue&)
 	{
 		return;
 	}
+	if (!IsPlayAllowed())
+	{
+		ShootPressTime = -1.f;
+		return;
+	}
 	const float Charge = FMath::Clamp((GetWorld()->GetTimeSeconds() - ShootPressTime) / ShootChargeTime, 0.f, 1.f);
 	ShootPressTime = -1.f;
 	C->Shoot(Charge, GetAimDirection());
@@ -190,7 +205,7 @@ void ASoccerPlayerController::OnShootReleased(const FInputActionValue&)
 
 void ASoccerPlayerController::OnTackle(const FInputActionValue&)
 {
-	if (ASoccerCharacter* C = GetSoccerPawn()) { C->Tackle(); }
+	if (ASoccerCharacter* C = IsPlayAllowed() ? GetSoccerPawn() : nullptr) { C->Tackle(); }
 }
 
 void ASoccerPlayerController::OnAggressiveTackle(const FInputActionValue&)
@@ -282,6 +297,13 @@ void ASoccerPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
 	UpdateCamera(DeltaTime, false);
+	// Shift held through a goal freeze: the freeze cleared sprint and no new key press will come, so restore it on resume.
+	const bool bAllowed = IsPlayAllowed();
+	if (bAllowed && !bWasPlayAllowed && bSprintHeld)
+	{
+		if (ASoccerCharacter* C = GetSoccerPawn()) { C->SetSprinting(true); }
+	}
+	bWasPlayAllowed = bAllowed;
 	if (bDebugControls)
 	{
 		TickDebugControls(DeltaTime);
