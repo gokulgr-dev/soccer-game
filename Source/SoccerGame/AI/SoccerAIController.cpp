@@ -7,6 +7,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
 
 ASoccerAIController::ASoccerAIController()
 {
@@ -38,6 +39,10 @@ EAIState ASoccerAIController::ChooseState(const FAIContext& C)
 	if (C.bNearestToBall)
 	{
 		return EAIState::ChaseBall;
+	}
+	if (C.bSecondNearest)
+	{
+		return EAIState::Cover;
 	}
 	return C.Role == EFormationRole::Defender ? EAIState::Mark : EAIState::ReturnToPosition;
 }
@@ -95,21 +100,22 @@ void ASoccerAIController::Decide(ASoccerCharacter& Me)
 	C.bFoeCarrierInTackleRange = Carrier.IsValid() && Carrier->Team != Me.Team
 		&& FVector::Dist2D(Carrier->GetActorLocation(), Me.GetActorLocation()) <= TackleRange;
 
-	C.bNearestToBall = bPlaying && Me.FormationRole != EFormationRole::Keeper;
-	if (C.bNearestToBall)
+	if (bPlaying && Me.FormationRole != EFormationRole::Keeper)
 	{
 		const FVector BallLoc = Ball->GetActorLocation();
 		const float MyDist = FVector::DistSquared2D(Me.GetActorLocation(), BallLoc);
+		int32 Ahead = 0; // team-mates who rank closer to the ball than me
 		for (const TWeakObjectPtr<ASoccerCharacter>& Mate : Mates)
 		{
 			// Only AI-run outfielders compete: the keeper stays home and a player-run mate chases by hand.
 			if (Mate.IsValid() && Mate->FormationRole != EFormationRole::Keeper && Cast<ASoccerAIController>(Mate->GetController())
 				&& !WinsChase(MyDist, Me.GetName(), FVector::DistSquared2D(Mate->GetActorLocation(), BallLoc), Mate->GetName()))
 			{
-				C.bNearestToBall = false;
-				break;
+				++Ahead;
 			}
 		}
+		C.bNearestToBall = Ahead == 0;
+		C.bSecondNearest = Ahead == 1;
 	}
 
 	State = ChooseState(C);
@@ -117,10 +123,10 @@ void ASoccerAIController::Decide(ASoccerCharacter& Me)
 
 FVector ASoccerAIController::HoldTarget(const ASoccerCharacter& Me) const
 {
-	// While playing, slide the formation a third of the way toward the ball so the team moves as one block.
+	// While playing, slide the formation part of the way toward the ball so the team moves as one block, not onto the ball.
 	if (bPlaying && Ball.IsValid())
 	{
-		return Me.HomeLocation + FVector((Ball->GetActorLocation().X - Me.HomeLocation.X) * 0.35f, 0.f, 0.f);
+		return Me.HomeLocation + FVector((Ball->GetActorLocation().X - Me.HomeLocation.X) * HoldBallPull, 0.f, 0.f);
 	}
 	return Me.HomeLocation;
 }
@@ -143,6 +149,11 @@ void ASoccerAIController::SteerTo(ASoccerCharacter& Me, FVector Target, bool bSp
 
 void ASoccerAIController::Act(ASoccerCharacter& Me)
 {
+	if (bDiveLocked && GetWorld()->GetTimeSeconds() >= DiveBusyUntil)
+	{
+		bDiveLocked = false; // here and not in ActKeeper, so a keeper that left the Keeper state mid-dive still turns freely again
+		Me.GetCharacterMovement()->bOrientRotationToMovement = true;
+	}
 	switch (State)
 	{
 	case EAIState::ReturnToPosition:
@@ -187,6 +198,15 @@ void ASoccerAIController::Act(ASoccerCharacter& Me)
 		}
 		break;
 	}
+	case EAIState::Cover:
+		if (Ball.IsValid())
+		{
+			// Ball-side of my own goal, CoverBehind back from the ball: a second line the chaser can lose the ball to.
+			const FVector BallLoc = Ball->GetActorLocation();
+			const FVector OwnGoal(-AttackSign(Me) * SoccerPitch::HalfLength, 0.f, 0.f);
+			SteerTo(Me, BallLoc + (OwnGoal - BallLoc).GetSafeNormal2D() * CoverBehind, true, 100.f);
+		}
+		break;
 	case EAIState::Carry:
 		ActCarry(Me);
 		break;
@@ -316,11 +336,27 @@ void ASoccerAIController::ActKeeper(ASoccerCharacter& Me)
 	}
 
 	const float Gap = TargetY - Me.GetActorLocation().Y;
-	if (bShot && FMath::Abs(Gap) > 120.f && Now >= DiveReadyTime)
+	if (bDiveLocked)
 	{
-		// shortcut: a launch with no dive clip yet. The Mixamo GK_DiveSave sequences need montages (follow-up).
-		Me.LaunchCharacter(FVector(0.f, FMath::Sign(Gap) * DiveSpeed, 0.f), true, false);
-		DiveReadyTime = Now + 1.5f;
+		// Mid-dive: the clip plays in place, so don't walk off while the keeper is on the ground.
+	}
+	else if (bShot && FMath::Abs(Gap) > 120.f && Now >= DiveReadyTime)
+	{
+		// shortcut: the clip plays in place (montage root motion doesn't move the capsule, SEN-112), so the sideways move is still a launch.
+		const FVector DiveDir(0.f, FMath::Sign(Gap), 0.f);
+		// The keeper turns to face its movement, so "left/right of the body" is only defined once it faces the pitch. Face it, and stay that way until the clip ends.
+		Me.SetActorRotation(FRotator(0.f, AttackSign(Me) > 0.f ? 0.f : 180.f, 0.f));
+		const bool bRight = DiveDir.Y * AttackSign(Me) > 0.f; // facing +X, right is +Y; facing -X, right is -Y
+		Me.LaunchCharacter(DiveDir * DiveSpeed, true, false);
+		const float Length = Me.PlaySoccerMontage(bRight ? Me.DiveRightMontage : Me.DiveLeftMontage, DiveMontageRate) / DiveMontageRate; // Montage_Play returns the unscaled length
+		DiveReadyTime = Now + FMath::Max(Length, 1.5f); // no montage set: the old 1.5 s cooldown
+		if (Length > 0.f)
+		{
+			bDiveLocked = true;
+			DiveBusyUntil = Now + Length;
+			Me.GetCharacterMovement()->bOrientRotationToMovement = false;
+		}
+		UE_LOG(LogTemp, Display, TEXT("AIMatch: %s dives %s, clip %.2fs"), *Me.GetName(), bRight ? TEXT("right") : TEXT("left"), Length);
 	}
 	else
 	{

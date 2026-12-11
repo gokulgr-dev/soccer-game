@@ -9,6 +9,7 @@
 #include "InputMappingContext.h"
 #include "UnrealClient.h"
 #include "UObject/ConstructorHelpers.h"
+#include "AI/SoccerAIController.h"
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
 #include "SoccerGoal.h"
@@ -289,13 +290,40 @@ void ASoccerPlayerController::PlayerTick(float DeltaTime)
 
 void ASoccerPlayerController::SoccerDebugControls(const FString& Option)
 {
-	bDebugControls = !bDebugControls;
+	if (bDebugControls)
+	{
+		EndDebugControls(); // toggled off by hand: put the AI back
+		UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugControls off"));
+		return;
+	}
+	bDebugControls = true;
+	SetDebugAIEnabled(false);
 	bDebugShots = Option.Equals(TEXT("shots"), ESearchCase::IgnoreCase);
 	DebugTime = 0.f;
 	DebugShotClock = 0.f;
 	DebugStep = 0;
 	DebugShotIndex = 0;
-	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugControls %s"), bDebugControls ? TEXT("on") : TEXT("off"));
+	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugControls on (AI switched off for the other characters)"));
+}
+
+void ASoccerPlayerController::SetDebugAIEnabled(bool bEnabled) const
+{
+	// Tick off, not unpossessed: a pawn with no controller doesn't run character movement, and the script drives the Duck by hand.
+	// SwitchPlayer hands the same (parked) controller to the old player, so none is spawned mid-script.
+	for (TActorIterator<ASoccerAIController> It(GetWorld()); It; ++It)
+	{
+		It->SetActorTickEnabled(bEnabled);
+		if (ASoccerCharacter* Parked = bEnabled ? nullptr : Cast<ASoccerCharacter>(It->GetPawn()))
+		{
+			Parked->SetSprinting(false);
+		}
+	}
+}
+
+void ASoccerPlayerController::EndDebugControls()
+{
+	bDebugControls = false;
+	SetDebugAIEnabled(true);
 }
 
 void ASoccerPlayerController::TickDebugControls(float DeltaTime)
@@ -305,9 +333,10 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 	if (!Me || !Ball)
 	{
 		UE_LOG(LogSoccerInput, Error, TEXT("SoccerDebugControls RESULT FAIL: needs a possessed SoccerCharacter and a SoccerBall"));
-		bDebugControls = false;
+		EndDebugControls();
 		return;
 	}
+	SetDebugAIEnabled(false); // again each tick: SoccerDebugAIMatch or a SwitchPlayer fallback can spawn a live AI mid-script
 	DebugTime += DeltaTime;
 	if (bDebugShots && (DebugShotClock += DeltaTime) >= 0.5f)
 	{
@@ -364,12 +393,19 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 	case 6: // watch the shot, then hand the ball to the Duck
 		if (DebugTime > 2.5f)
 		{
+			// The nearest outfield opponent: with a full team on the pitch the first one found can be the keeper, 55 m away.
 			ASoccerCharacter* Duck = nullptr;
+			float BestDist = TNumericLimits<float>::Max();
 			for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 			{
-				if (It->Team != Me->Team) { Duck = *It; break; }
+				const float Dist = FVector::DistSquared2D(It->GetActorLocation(), Me->GetActorLocation());
+				if (It->Team != Me->Team && It->FormationRole != EFormationRole::Keeper && Dist < BestDist)
+				{
+					BestDist = Dist;
+					Duck = *It;
+				}
 			}
-			if (!Duck) { Next(TEXT("give the Duck the ball"), false); bDebugControls = false; break; }
+			if (!Duck) { Next(TEXT("give the Duck the ball"), false); EndDebugControls(); break; }
 			Ball->SetActorLocation(Duck->GetActorLocation() + Duck->GetActorForwardVector() * 60.f + FVector(0.f, 0.f, -79.f),
 				false, nullptr, ETeleportType::TeleportPhysics);
 			Ball->AttachToDribbler(Duck);
@@ -403,7 +439,7 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 			const bool bWon = !Ball->Dribbler || Ball->Dribbler->Team == Me->Team;
 			Next(TEXT("tackle wins the ball"), bWon);
 			UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugControls RESULT done (check the step lines above for FAIL)"));
-			bDebugControls = false;
+			EndDebugControls();
 		}
 		break;
 	default:
