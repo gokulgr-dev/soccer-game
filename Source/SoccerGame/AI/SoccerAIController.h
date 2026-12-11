@@ -1,0 +1,116 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "AIController.h"
+#include "SoccerTypes.h"
+#include "SoccerAIController.generated.h"
+
+class ASoccerBall;
+class ASoccerCharacter;
+class ASoccerGoal;
+
+UENUM(BlueprintType)
+enum class EAIState : uint8
+{
+	ReturnToPosition,
+	ChaseBall,
+	Support,
+	Mark,
+	Carry,
+	Tackle,
+	Keeper
+};
+
+/** Everything ChooseState needs, so the decision table can be tested without a world. */
+struct FAIContext
+{
+	bool bPlaying = false;
+	EFormationRole Role = EFormationRole::Forward;
+	bool bHasBall = false;
+	bool bTeamHasBall = false;
+	bool bNearestToBall = false;
+	bool bFoeCarrierInTackleRange = false;
+};
+
+/**
+ * Team AI (SEN-107): a small state machine that drives one ASoccerCharacter with the same actions the player uses
+ * (Pass, Shoot, Tackle, SetSprinting, AddMovementInput). Decides at DecisionInterval, moves every frame.
+ * No navmesh: the pitch has no obstacles, so it steers straight at its target.
+ * The slot (Role, HomeLocation) lives on the pawn, so it survives a player/AI controller swap.
+ */
+UCLASS()
+class SOCCERGAME_API ASoccerAIController : public AAIController
+{
+	GENERATED_BODY()
+
+public:
+	ASoccerAIController();
+
+	virtual void Tick(float DeltaSeconds) override;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Soccer")
+	EAIState State = EAIState::ReturnToPosition;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0.05"))
+	float DecisionInterval = 0.2f;
+
+	/** An opponent's dribbler this close (cm) gets tackled. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
+	float TackleRange = 200.f;
+
+	/** Chance (0..1) an AI in range actually lunges, rolled at most every 1.2 s. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
+	float TackleChance = 0.5f;
+
+	/** The carrier shoots from this far (cm) when facing the goal. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
+	float ShootRange = 2000.f;
+
+	/** The carrier passes when an opponent is this close (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
+	float PressRadius = 250.f;
+
+	/** Support runs this far (cm) ahead of the carrier. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
+	float SupportAhead = 1250.f;
+
+	/** Mark stands this far (cm) goal-side of the opponent. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
+	float MarkOffset = 150.f;
+
+	/** Keeper: the ball must come within this distance (cm) to be saved. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
+	float SaveReach = 220.f;
+
+	/** Keeper: chance (0..1) to stop a shot that comes within SaveReach. Rolled once per shot. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
+	float SaveChance = 0.6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
+	float DiveSpeed = 800.f;
+
+	// Pure rules, static so the automation tests can check them without a world.
+	static EAIState ChooseState(const FAIContext& Context);
+	/** The closer one chases; an exact tie goes to the lower name, so two team-mates never both chase or both hold back. */
+	static bool WinsChase(float MyDistSq, const FString& MyName, float OtherDistSq, const FString& OtherName);
+
+private:
+	void Decide(ASoccerCharacter& Me);
+	void Act(ASoccerCharacter& Me);
+	void SteerTo(ASoccerCharacter& Me, FVector Target, bool bSprint, float StopRadius, float EdgeMargin = 150.f) const;
+	void ActCarry(ASoccerCharacter& Me);
+	void ActTackle(ASoccerCharacter& Me);
+	void ActKeeper(ASoccerCharacter& Me);
+	FVector HoldTarget(const ASoccerCharacter& Me) const;
+	float AttackSign(const ASoccerCharacter& Me) const;
+
+	float DecisionTimer = 0.f;
+	bool bPlaying = false;
+	TWeakObjectPtr<ASoccerBall> Ball;
+	TWeakObjectPtr<ASoccerCharacter> Carrier;
+	TArray<TWeakObjectPtr<ASoccerCharacter>> Mates;
+	TArray<TWeakObjectPtr<ASoccerCharacter>> Foes;
+	float DiveReadyTime = 0.f;
+	float NextTackleTime = 0.f;
+	bool bSaveRolled = false;
+};
