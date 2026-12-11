@@ -3,19 +3,74 @@
 #include "SoccerCharacter.h"
 #include "SoccerBall.h"
 #include "SoccerPlayerController.h"
+#include "AI/SoccerAIController.h"
+#include "AI/SoccerFormation.h"
+#include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
 #include "UnrealClient.h"
 #include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Engine/World.h"
 
 ASoccerGameMode::ASoccerGameMode()
 {
 	GameStateClass = ASoccerGameState::StaticClass();
 	PlayerControllerClass = ASoccerPlayerController::StaticClass();
+
+	static ConstructorHelpers::FClassFinder<ASoccerCharacter> Cat(TEXT("/Game/Characters/Player/BP_Cat_Player"));
+	static ConstructorHelpers::FClassFinder<ASoccerCharacter> Duck(TEXT("/Game/Characters/Player/BP_Duck_Player"));
+	static ConstructorHelpers::FObjectFinder<USoccerFormation> Slots(TEXT("/Game/Gameplay/AI/DA_Formation_2_2"));
+	Formation = Slots.Object;
+	CatClass = Cat.Class;
+	DuckClass = Duck.Class;
+}
+
+void ASoccerGameMode::SpawnTeams()
+{
+	if (bTeamsSpawned)
+	{
+		return;
+	}
+	bTeamsSpawned = true;
+	UWorld* World = GetWorld();
+	TActorIterator<ASoccerBall> Ball(World);
+	if (!World || !Ball)
+	{
+		return; // test maps with no ball keep their hand-placed characters (same rule as the player pick)
+	}
+	const USoccerFormation* Slots = Formation && Formation->Slots.Num() ? Formation.Get() : GetDefault<USoccerFormation>();
+	for (const ETeam Team : { ETeam::Cat, ETeam::Duck })
+	{
+		const TSubclassOf<ASoccerCharacter> Class = Team == ETeam::Cat ? CatClass : DuckClass;
+		if (!Class)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("SoccerGameMode: no character class for team %d, not spawning it"), static_cast<int32>(Team));
+			continue;
+		}
+		for (const FFormationSlot& Slot : Slots->Slots)
+		{
+			const FVector Home = USoccerFormation::SlotToWorld(Slot, Team, SoccerPitch::HalfLength, SoccerPitch::HalfWidth, 92.f); // capsule half height + 2 cm
+			const FTransform At(FRotator(0.f, Team == ETeam::Cat ? 0.f : 180.f, 0.f), Home);
+			ASoccerCharacter* Character = World->SpawnActorDeferred<ASoccerCharacter>(Class, At, nullptr, nullptr,
+				ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+			if (!Character)
+			{
+				continue;
+			}
+			Character->Team = Team;
+			Character->FormationRole = Slot.Role;
+			Character->HomeLocation = Home;
+			Character->AIControllerClass = ASoccerAIController::StaticClass();
+			Character->AutoPossessAI = EAutoPossessAI::Disabled;
+			Character->FinishSpawning(At);
+			Character->SpawnDefaultController();
+		}
+	}
 }
 
 void ASoccerGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
 {
+	SpawnTeams();
 	TActorIterator<ASoccerBall> Ball(GetWorld());
 	ASoccerCharacter* Pick = nullptr;
 	if (Ball && NewPlayer)
@@ -48,6 +103,7 @@ ASoccerGameState* ASoccerGameMode::GetSoccerState() const
 
 void ASoccerGameMode::StartPlay()
 {
+	SpawnTeams(); // no-op when the first player already triggered it
 	Super::StartPlay();
 
 	ASoccerGameState* GS = GetSoccerState();
@@ -90,6 +146,89 @@ void ASoccerGameMode::OnGoalScored(ETeam Team, FVector Location)
 	GS->AddGoal(Team);
 	GS->BroadcastMatchEvent(EMatchEvent::Goal, Location);
 	GS->SetMatchPhase(EMatchPhase::Kickoff); // SEN-108 resets the ball and returns to Playing
+}
+
+void ASoccerGameMode::SoccerDebugAIMatch()
+{
+	ASoccerGameState* GS = GetSoccerState();
+	if (!GS)
+	{
+		return;
+	}
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		if (!Cast<ASoccerAIController>(It->GetController()))
+		{
+			if (AController* Old = It->GetController())
+			{
+				Old->UnPossess();
+			}
+			It->SpawnDefaultController();
+		}
+	}
+	AIMatchStart = GetWorld()->GetTimeSeconds();
+	FirstGoalTime = -1.f;
+	ClumpedSamples = 0;
+	GS->OnMatchEvent.RemoveDynamic(this, &ASoccerGameMode::OnAIMatchEvent);
+	GS->OnMatchEvent.AddDynamic(this, &ASoccerGameMode::OnAIMatchEvent);
+	GetWorldTimerManager().SetTimer(AIMatchTimer, this, &ASoccerGameMode::ReportAIMatch, 5.f, true);
+	UE_LOG(LogTemp, Display, TEXT("SoccerDebugAIMatch: started, all characters on AI"));
+}
+
+void ASoccerGameMode::OnAIMatchEvent(EMatchEvent Event, FVector Location)
+{
+	if (Event != EMatchEvent::Goal)
+	{
+		return;
+	}
+	const float Now = GetWorld()->GetTimeSeconds() - AIMatchStart;
+	if (FirstGoalTime < 0.f)
+	{
+		FirstGoalTime = Now;
+	}
+	UE_LOG(LogTemp, Display, TEXT("AIMatch: GOAL at %.1fs"), Now);
+	FTimerHandle Reset;
+	GetWorldTimerManager().SetTimer(Reset, FTimerDelegate::CreateWeakLambda(this, [this]()
+	{
+		for (TActorIterator<ASoccerBall> It(GetWorld()); It; ++It)
+		{
+			It->Release();
+			It->SetActorLocation(FVector(0.f, 0.f, 11.f), false, nullptr, ETeleportType::TeleportPhysics);
+			It->Mesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
+			It->Mesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		}
+		if (ASoccerGameState* GS = GetSoccerState())
+		{
+			GS->SetMatchPhase(EMatchPhase::Playing);
+		}
+	}), 2.f, false);
+}
+
+void ASoccerGameMode::ReportAIMatch()
+{
+	TArray<FVector> Spots;
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		Spots.Add(It->GetActorLocation());
+	}
+	// A clump = someone with two or more others inside 1.5 m. Two samples in a row (10 s) is "stuck".
+	bool bClumped = false;
+	for (const FVector& A : Spots)
+	{
+		int32 Near = 0;
+		for (const FVector& B : Spots)
+		{
+			Near += FVector::Dist2D(A, B) < 150.f;
+		}
+		bClumped |= Near >= 3; // includes itself
+	}
+	ClumpedSamples = bClumped ? ClumpedSamples + 1 : 0;
+	const TActorIterator<ASoccerBall> Ball(GetWorld());
+	const float BallX = Ball ? Ball->GetActorLocation().X : 0.f;
+	const ASoccerGameState* GS = GetSoccerState();
+	UE_LOG(LogTemp, Display, TEXT("AIMatch t=%.0fs score %d-%d firstGoal=%.1fs ballX=%.0f carrier=%s clumped=%d%s"),
+		GetWorld()->GetTimeSeconds() - AIMatchStart, GS ? GS->CatsScore : 0, GS ? GS->DucksScore : 0, FirstGoalTime, BallX, Ball && Ball->Dribbler ? *Ball->Dribbler->GetName() : TEXT("-"),
+		ClumpedSamples, ClumpedSamples >= 2 ? TEXT(" STUCK CLUMP") : TEXT(""));
 }
 
 void ASoccerGameMode::SoccerDebugEvents()

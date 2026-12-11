@@ -11,6 +11,14 @@ enum class ETeam : uint8
 };
 
 UENUM(BlueprintType)
+enum class EFormationRole : uint8
+{
+	Keeper,
+	Defender,
+	Forward
+};
+
+UENUM(BlueprintType)
 enum class ECardType : uint8
 {
 	None,

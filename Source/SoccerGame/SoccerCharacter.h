@@ -30,6 +30,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer")
 	ETeam Team = ETeam::Cat;
 
+	/** Set by the game mode when it spawns the team (SEN-107). Lives on the pawn so it follows it when player and AI controllers swap. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Soccer")
+	EFormationRole FormationRole = EFormationRole::Forward;
+
+	/** Formation slot in world space: where the AI returns to after a goal and holds between plays. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Soccer")
+	FVector HomeLocation = FVector::ZeroVector;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Soccer")
 	ECardType CardState = ECardType::None;
 

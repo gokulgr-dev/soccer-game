@@ -5,7 +5,9 @@
 #include "SoccerTypes.h"
 #include "SoccerGameMode.generated.h"
 
+class ASoccerCharacter;
 class ASoccerGameState;
+class USoccerFormation;
 
 UCLASS()
 class SOCCERGAME_API ASoccerGameMode : public AGameModeBase
@@ -21,6 +23,20 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	void OnGoalScored(ETeam Team, FVector Location);
+
+	/** The character Blueprints spawned for each team (BP_Cat_Player / BP_Duck_Player). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Teams")
+	TSubclassOf<ASoccerCharacter> CatClass;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Teams")
+	TSubclassOf<ASoccerCharacter> DuckClass;
+
+	/** Slots for each team (DA_Formation_2_2). Empty means the built-in 2-2 defaults. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Teams")
+	TObjectPtr<USoccerFormation> Formation;
+
+	/** Spawns 5 Cats and 5 Ducks on their formation slots, each with an ASoccerAIController. Once only; skipped in maps with no ball. */
+	void SpawnTeams();
 
 	virtual void StartPlay() override;
 
@@ -46,7 +62,18 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugDemo(const FString& Option = TEXT(""));
 
+	/**
+	 * -ExecCmds: hands every character to the AI (no human) and logs score, time to first goal and clumping every 5 s.
+	 * shortcut: after a goal it puts the ball back on the centre spot and resumes play after 2 s. SEN-108 replaces that.
+	 */
+	UFUNCTION(Exec)
+	void SoccerDebugAIMatch();
+
 protected:
+	UFUNCTION()
+	void OnAIMatchEvent(EMatchEvent Event, FVector Location);
+	void ReportAIMatch();
+
 	ASoccerGameState* GetSoccerState() const;
 	void TickMatchClock();
 
@@ -54,4 +81,9 @@ protected:
 	FTimerHandle DebugShotTimer;
 	int32 DebugShotIndex = 0;
 	bool bDebugDemoOn = false;
+	bool bTeamsSpawned = false;
+	FTimerHandle AIMatchTimer;
+	float AIMatchStart = 0.f;
+	float FirstGoalTime = -1.f;
+	int32 ClumpedSamples = 0;
 };

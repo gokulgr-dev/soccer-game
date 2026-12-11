@@ -25,7 +25,7 @@ unreal.log("SETUP_LEVELS done: " + MATCH + " streams " + ART)
 # SEN-106: gameplay actors in L_Match (never in L_Match_Art: its validate() rejects them).
 # Pitch 10500 x 6800 cm centred on the origin, grass at Z 0, goal lines at X = +-5250 (ue_build_match_art.py).
 # Cats attack +X. Rerunning replaces every actor labelled GP_*.
-# shortcut: 2 Cats and 1 idle Duck for the controls test; SEN-107 spawns the full 5v5 from DA_Formation_2_2.
+# The 5v5 teams are spawned at runtime by ASoccerGameMode::SpawnTeams from DA_Formation_2_2 (SEN-107), not placed here.
 CAPSULE_Z = 92.0  # ASoccerCharacter capsule half height 90, plus 2 cm clearance
 GOAL_DEPTH = 50.0  # ASoccerGoal trigger half depth: its box sits just behind the line
 GAMEPLAY = [
@@ -33,9 +33,6 @@ GAMEPLAY = [
     ("GP_Ball", unreal.SoccerBall, (0.0, 0.0, 11.0), 0.0, {}),
     ("GP_Goal_PosX", unreal.SoccerGoal, (5250.0 + GOAL_DEPTH, 0.0, 122.0), 0.0, {"scoring_team": unreal.Team.CAT}),
     ("GP_Goal_NegX", unreal.SoccerGoal, (-5250.0 - GOAL_DEPTH, 0.0, 122.0), 0.0, {"scoring_team": unreal.Team.DUCK}),
-    ("GP_Cat_1", "/Game/Characters/Player/BP_Cat_Player", (-150.0, 0.0, CAPSULE_Z), 0.0, {}),
-    ("GP_Cat_2", "/Game/Characters/Player/BP_Cat_Player", (-600.0, 1200.0, CAPSULE_Z), 0.0, {}),
-    ("GP_Duck_1", "/Game/Characters/Player/BP_Duck_Player", (1500.0, 300.0, CAPSULE_Z), 180.0, {}),
 ]
 
 
