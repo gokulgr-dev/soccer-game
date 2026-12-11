@@ -118,6 +118,10 @@ private:
 	FVector CameraFocus() const;
 	void UpdateCamera(float DeltaTime, bool bSnap);
 	void TickDebugControls(float DeltaTime);
+	/** Debug script: parks (or resumes) every AI controller by turning its tick off. */
+	void SetDebugAIEnabled(bool bEnabled) const;
+	/** Ends the debug script and resumes the AI. */
+	void EndDebugControls();
 
 	UPROPERTY(Transient)
 	TObjectPtr<ACameraActor> FollowCamera;

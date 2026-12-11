@@ -72,6 +72,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
 	TObjectPtr<UAnimMontage> ShotMontage;
 
+	// Keeper dives (Mixamo GK_DiveSave = the body's left, GK_DiveSave2 = its right). FullBody slot; played by ASoccerAIController::ActKeeper.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
+	TObjectPtr<UAnimMontage> DiveLeftMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
+	TObjectPtr<UAnimMontage> DiveRightMontage;
+
 	/** Ring under the player-controlled character; hidden on everyone else. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer")
 	TObjectPtr<UDecalComponent> SelectionRing;

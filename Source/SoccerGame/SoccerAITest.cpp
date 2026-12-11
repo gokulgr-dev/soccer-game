@@ -58,7 +58,17 @@ bool FSoccerAIStateTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Others without the ball: a forward holds"), ASoccerAIController::ChooseState(C), EAIState::ReturnToPosition);
 	C.Role = EFormationRole::Defender;
 	TestEqual(TEXT("Others without the ball: a defender marks"), ASoccerAIController::ChooseState(C), EAIState::Mark);
+	C.bSecondNearest = true;
+	TestEqual(TEXT("Second nearest covers behind the chaser, whatever its role"), ASoccerAIController::ChooseState(C), EAIState::Cover);
+	C.bNearestToBall = true;
+	TestEqual(TEXT("Nearest outranks second nearest"), ASoccerAIController::ChooseState(C), EAIState::ChaseBall);
+	C.bNearestToBall = false;
+	C.bFoeCarrierInTackleRange = true;
+	TestEqual(TEXT("A foe in range beats covering"), ASoccerAIController::ChooseState(C), EAIState::Tackle);
+	C.bFoeCarrierInTackleRange = false;
 	C.bTeamHasBall = true;
+	TestEqual(TEXT("Team has the ball: no cover, a defender holds"), ASoccerAIController::ChooseState(C), EAIState::ReturnToPosition);
+	C.bSecondNearest = false;
 	C.bNearestToBall = true;
 	TestEqual(TEXT("Team has the ball: a defender holds, even the nearest"), ASoccerAIController::ChooseState(C), EAIState::ReturnToPosition);
 	C.Role = EFormationRole::Forward;

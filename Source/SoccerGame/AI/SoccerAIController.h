@@ -18,7 +18,8 @@ enum class EAIState : uint8
 	Mark,
 	Carry,
 	Tackle,
-	Keeper
+	Keeper,
+	Cover
 };
 
 /** Everything ChooseState needs, so the decision table can be tested without a world. */
@@ -29,6 +30,7 @@ struct FAIContext
 	bool bHasBall = false;
 	bool bTeamHasBall = false;
 	bool bNearestToBall = false;
+	bool bSecondNearest = false;
 	bool bFoeCarrierInTackleRange = false;
 };
 
@@ -78,6 +80,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
 	float MarkOffset = 150.f;
 
+	/** Cover (the second-nearest outfielder) waits this far (cm) behind the ball, on the line to its own goal, to catch what the chaser loses. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
+	float CoverBehind = 600.f;
+
+	/** How far (0..1) the rest of the team's formation slides toward the ball along X. Lower = players hold their zones instead of bunching. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
+	float HoldBallPull = 0.2f;
+
 	/** Keeper: the ball must come within this distance (cm) to be saved. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
 	float SaveReach = 220.f;
@@ -88,6 +98,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
 	float DiveSpeed = 800.f;
+
+	/** Keeper: play rate of the dive clip (the Mixamo clip is 3.4 s with a slow get-up). The keeper stays put until it ends. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0.1"))
+	float DiveMontageRate = 1.8f;
 
 	// Pure rules, static so the automation tests can check them without a world.
 	static EAIState ChooseState(const FAIContext& Context);
@@ -110,7 +124,9 @@ private:
 	TWeakObjectPtr<ASoccerCharacter> Carrier;
 	TArray<TWeakObjectPtr<ASoccerCharacter>> Mates;
 	TArray<TWeakObjectPtr<ASoccerCharacter>> Foes;
-	float DiveReadyTime = 0.f;
+	float DiveReadyTime = 0.f;  // next dive allowed
+	float DiveBusyUntil = 0.f;  // the clip ends: the keeper stands still until then
+	bool bDiveLocked = false;
 	float NextTackleTime = 0.f;
 	bool bSaveRolled = false;
 };
