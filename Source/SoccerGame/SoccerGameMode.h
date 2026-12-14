@@ -102,7 +102,7 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugEvents();
 
-	/** F5 / F6 in PIE: plays "Barge" or "Celebrate" on every SoccerCharacter (SEN-100). */
+	/** F5 / F6 in PIE: plays "Barge", "Pass", "Shot" or (anything else) the celebration on every SoccerCharacter (SEN-100, SEN-152). */
 	UFUNCTION(Exec)
 	void SoccerDebugMontage(const FString& Which);
 
