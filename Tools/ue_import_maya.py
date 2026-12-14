@@ -1,6 +1,6 @@
 """Import Maya exports (Exports/Rigs/*_SKM.fbx, Exports/Anim/*/*.fbx) into /Game/Imported/Maya/<Rig>/.
 
-Run inside the UE editor. Re-running reimports (replaces) existing assets.
+Run inside the UE editor. Re-running only imports what is new; set MAYA_REIMPORT=1 in the environment to replace everything.
 """
 import glob
 import os
@@ -9,6 +9,8 @@ import unreal
 
 EXPORTS = os.path.join(unreal.Paths.project_dir(), "Exports")
 DEST = "/Game/Imported/Maya"
+EAL = unreal.EditorAssetLibrary
+REIMPORT = os.environ.get("MAYA_REIMPORT") == "1"
 
 
 def import_fbx(path, dest, skeleton=None):
@@ -37,11 +39,18 @@ def import_fbx(path, dest, skeleton=None):
 for rig_fbx in sorted(glob.glob(os.path.join(EXPORTS, "Rigs", "*", "*_SKM.fbx"))):
     rig = os.path.basename(os.path.dirname(rig_fbx))
     dest = "%s/%s" % (DEST, rig)
-    objs = [unreal.load_asset(p) for p in import_fbx(rig_fbx, dest)]
-    meshes = [o for o in objs if isinstance(o, unreal.SkeletalMesh)]
+    skm = "%s/%s_SKM" % (dest, rig)
+    if EAL.does_asset_exist(skm) and not REIMPORT:
+        meshes = [unreal.load_asset(skm)]
+    else:
+        objs = [unreal.load_asset(p) for p in import_fbx(rig_fbx, dest)]
+        meshes = [o for o in objs if isinstance(o, unreal.SkeletalMesh)]
     if not meshes:
         unreal.log_error("IMPORT no skeletal mesh from " + rig_fbx)
         continue
     skeleton = meshes[0].skeleton
     for anim_fbx in sorted(glob.glob(os.path.join(EXPORTS, "Anim", rig, "*.fbx"))):
+        stem = os.path.splitext(os.path.basename(anim_fbx))[0]
+        if EAL.does_asset_exist("%s/Anims/%s" % (dest, stem)) and not REIMPORT:
+            continue
         import_fbx(anim_fbx, dest + "/Anims", skeleton)

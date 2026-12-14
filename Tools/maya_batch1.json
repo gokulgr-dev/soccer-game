@@ -1,0 +1,59 @@
+{
+  "_doc": "SEN-101 manifest. One entry per delivered clip. 'rig' is the Maya namespace of the performer, 'src' the exported file stem (Exports/Anim/<char>/<src>.fbx, see maya_export.py), 'frames' the inclusive action range on the shot's Maya timeline (null = the whole clip), 'name' the final asset name under /Game/Animations/Maya/<char>/. Ranges were read off the shot .mov next to the .mb (25 fps, .mov frame i = Maya frame start+i) and checked against rig visibility/motion.",
+  "shots": {
+    "SH01": {"start": 1,    "end": 431},
+    "SH02": {"start": 432,  "end": 446},
+    "SH03": {"start": 1,    "end": 139},
+    "SH04": {"start": 0,    "end": 65},
+    "SH07": {"start": 787,  "end": 848},
+    "SH12": {"start": 1059, "end": 1197},
+    "SH13": {"start": 1,    "end": 118},
+    "SH14": {"start": 1316, "end": 1535},
+    "SH15": {"start": 1536, "end": 1717},
+    "SH16": {"start": 1,    "end": 40},
+    "SH23": {"start": 2226, "end": 2273},
+    "SH33": {"start": 1,    "end": 93}
+  },
+  "clips": [
+    {"name": "AS_Cat_Dribble_01",     "char": "Cat",  "shot": "SH01", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH01_Cat_r0",  "frames": [5, 50],      "note": "dribbles the ball, ends just before the duck's contact"},
+    {"name": "AS_Cat_Fall_01",        "char": "Cat",  "shot": "SH01", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH01_Cat_r0",  "frames": [50, 178],    "note": "knocked down by the duck's barge, tumbles and lies prone"},
+    {"name": "AS_Cat_GetUp_01",       "char": "Cat",  "shot": "SH01", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH01_Cat_r0",  "frames": [178, 292],   "note": "crawls up from the ground to a run"},
+    {"name": "AS_Cat_Dribble_02",     "char": "Cat",  "shot": "SH01", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH01_Cat_r0",  "frames": [295, 368],   "note": "runs in and dribbles toward goal"},
+    {"name": "AS_Cat_Shot_01",        "char": "Cat",  "shot": "SH01", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH01_Cat_r0",  "frames": [366, 393],   "note": "the kick toward goal"},
+    {"name": "AS_Duck_Barge_01",      "char": "Duck", "shot": "SH01", "rig": "Ready_Duck_v1",                     "src": "SH01_Duck_r1", "frames": [33, 85],     "note": "runs in and shoulder-barges the dribbling cat"},
+
+    {"name": "AS_Cat_Run_01",         "char": "Cat",  "shot": "SH02", "rig": "Ready_cat_Rig_v2advanceddkeleton2", "src": "SH02_Cat_r2",  "frames": null,         "note": "wide shot, short (15 frames): cat running toward goal"},
+    {"name": "AS_Duck_KeeperReady_01","char": "Duck", "shot": "SH02", "rig": "Ready_Duck_v1",                     "src": "SH02_Duck",    "frames": null,         "note": "wide shot, short (15 frames): keeper waiting by the goal"},
+
+    {"name": "AS_Cat_Celebrate_01",   "char": "Cat",  "shot": "SH03", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH03_Cat",     "frames": [3, 139],     "note": "celebration run toward camera, arms out"},
+
+    {"name": "AS_Cat_Barge_01",       "char": "Cat",  "shot": "SH04", "rig": null,                                "src": "SH04_Cat",     "frames": null,         "note": "already exported in 661a196; renamed and QA'd with this batch"},
+    {"name": "AS_Duck_Barge_02",      "char": "Duck", "shot": "SH04", "rig": null,                                "src": "SH04_Duck",    "frames": [22, 65],    "note": "already exported in 661a196; the duck sits 50 m off camera until key 22, so the clip starts where it enters (SH04 frames are key numbers)"},
+
+    {"name": "AS_Cat_Barge_02",       "char": "Cat",  "shot": "SH07", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH07_Cat_r1",  "frames": null,         "note": "centre cat, dribbling, barges and is barged"},
+    {"name": "AS_Duck_Barge_03",      "char": "Duck", "shot": "SH07", "rig": "Ready_Duck_v2",                     "src": "SH07_Duck_r2", "frames": null,         "note": "duck from the left walks into the cat and barges it"},
+    {"name": "AS_Duck_Fall_01",       "char": "Duck", "shot": "SH07", "rig": "Ready_Duck_v1",                     "src": "SH07_Duck_r1", "frames": null,         "note": "duck on the right is barged and falls"},
+
+    {"name": "AS_Cat_Shot_02",        "char": "Cat",  "shot": "SH12", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH12_Cat_r0",  "frames": [1059, 1110], "note": "striker kicks the ball up and over"},
+    {"name": "AS_Duck_KeeperReact_01","char": "Duck", "shot": "SH12", "rig": "Ready_Duck_v5",                     "src": "SH12_Duck_r5", "frames": [1059, 1130], "note": "keeper watches the ball sail over, arms out"},
+
+    {"name": "AS_Cat_Celebrate_02",   "char": "Cat",  "shot": "SH13", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH13_Cat_r0",  "frames": [3, 117],     "note": "celebration run, lead cat"},
+    {"name": "AS_Cat_Celebrate_03",   "char": "Cat",  "shot": "SH13", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH13_Cat_r1",  "frames": [11, 117],    "note": "celebration run, second cat joins"},
+
+    {"name": "AS_Duck_Dribble_01",    "char": "Duck", "shot": "SH14", "rig": "Ready_Duck_v1",                     "src": "SH14_Duck_r1", "frames": [1318, 1342], "note": "duck with the ball in the opening scramble (ends before the rig is repositioned between cuts at 1343)"},
+    {"name": "AS_Duck_Run_01",        "char": "Duck", "shot": "SH14", "rig": "Ready_Duck_v1",                     "src": "SH14_Duck_r1", "frames": [1384, 1473], "note": "duck moving through the play, between two off-camera repositionings (1377-83 and 1474-77)"},
+    {"name": "AS_Cat_Fall_02",        "char": "Cat",  "shot": "SH14", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH14_Cat_r0",  "frames": [1406, 1464], "note": "foreground cat goes down in the tackle"},
+    {"name": "AS_Cat_Run_02",         "char": "Cat",  "shot": "SH14", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH14_Cat_r1",  "frames": [1398, 1446], "note": "cat slows, then runs, through the play (starts after the cut at 1397; the rig is repositioned again at 1459-62)"},
+    {"name": "AS_Cat_Run_03",         "char": "Cat",  "shot": "SH14", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH14_Cat_r1",  "frames": [1463, 1534], "note": "same cat after the cut, sprinting toward goal"},
+
+    {"name": "AS_Duck_Dribble_02",    "char": "Duck", "shot": "SH15", "rig": "Ready_Duck_v1",                     "src": "SH15_Duck",    "frames": [1538, 1628], "note": "duck dribbles the ball, then plays it on"},
+    {"name": "AS_Cat_Shot_03",        "char": "Cat",  "shot": "SH15", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH15_Cat_r1",  "frames": [1620, 1670], "note": "cat reaches the ball and shoots into the net"},
+
+    {"name": "AS_Cat_Celebrate_04",   "char": "Cat",  "shot": "SH16", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH16_Cat",     "frames": [3, 39],      "note": "close-up celebration, fists up, head thrown back"},
+
+    {"name": "AS_Cat_Barge_03",       "char": "Cat",  "shot": "SH23", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH23_Cat",     "frames": null,         "note": "dribbling cat is barged by the duck and goes down"},
+    {"name": "AS_Duck_Barge_04",      "char": "Duck", "shot": "SH23", "rig": "Ready_Duck_v1",                     "src": "SH23_Duck",    "frames": null,         "note": "duck runs in and barges the dribbling cat"},
+
+    {"name": "AS_Cat_Celebrate_05",   "char": "Cat",  "shot": "SH33", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH33_Cat_r0",  "frames": [3, 93],      "note": "side close-up celebration jog, fist pumping"}
+  ]
+}

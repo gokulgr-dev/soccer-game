@@ -1,10 +1,11 @@
 """Bake AdvancedSkeleton deform joints from a Maya shot and export FBX for Unreal.
 
 Usage (headless):
-  mayapy maya_export.py <shot.mb> <out_dir> [--only <namespace substring>]   (animation)
+  mayapy maya_export.py <shot.mb> <out_dir> [--only <namespace substring>] [--rigs <ns>,<ns>]   (animation)
   mayapy maya_export.py <rig.mb>  <out_dir> --mesh                           (skeleton, from the rig file: neutral pose)
 
-Writes <out_dir>/<Char>/<SHOT>_<Char>[_<n>].fbx (animation), or <Char>_SKM.fbx with --mesh
+Writes <out_dir>/<Char>/<SHOT>_<Char>[_r<tag>].fbx (animation; _r<tag> only when the shot holds several rigs of that
+character, tag = the namespace's trailing number, '0' if none), or <Char>_SKM.fbx with --mesh
 (skeleton + a stand-in box, needed once per rig to create the UE skeleton / IK Rig).
 
 The rig's own joints can sit under scaled groups (the Duck's DeformationSystem is 5.8x) and
@@ -14,6 +15,7 @@ to the originals and baked. The source scene is never saved.
 """
 import json
 import os
+import re
 import sys
 
 import maya.standalone
@@ -40,6 +42,12 @@ def character(name):
     """Map a namespace or rig file name to the character it is (several cats in a shot share one skeleton)."""
     low = name.lower()
     return next((c for key, c in CHARACTERS if key in low), name.split(":")[-1])
+
+
+def rig_tag(ns):
+    """Stable id of one rig among its character's rigs in a shot: the namespace's trailing number ('Ready_Duck_v3' -> '3'), '0' if none."""
+    m = re.search(r"(\d+)$", ns)
+    return m.group(1) if m else "0"
 
 
 def body_length(joints):
@@ -93,6 +101,7 @@ def main():
     shot, out_dir = args[0], args[1]
     with_mesh = "--mesh" in args
     only = args[args.index("--only") + 1] if "--only" in args else None
+    rig_filter = set(args[args.index("--rigs") + 1].split(",")) if "--rigs" in args else None
 
     mc.loadPlugin("fbxmaya", quiet=True)
     mc.file(shot, open=True, force=True, ignoreVersion=True, prompt=False)
@@ -104,12 +113,23 @@ def main():
     if not found:
         sys.exit("No AdvancedSkeleton DeformationSystem found in " + shot)
 
-    seen = {}
+    count = {}
+    for ns, _ in found:
+        count[character(ns)] = count.get(character(ns), 0) + 1
+    tags = {}
+    for ns, _ in found:
+        tags.setdefault(character(ns), []).append(rig_tag(ns))
+    if not with_mesh and any(len(t) != len(set(t)) for t in tags.values()):
+        sys.exit("ambiguous rig tags (two namespaces end in the same number): %s" % tags)
+    if rig_filter and not rig_filter <= {ns for ns, _ in found}:
+        sys.exit("--rigs names not found in %s: %s" % (shot, sorted(rig_filter - {ns for ns, _ in found})))
+
     for ns, grp in found:
         if only and only not in ns:
             continue
+        if rig_filter and ns not in rig_filter:
+            continue
         rig = character(os.path.basename(shot) if with_mesh else ns)
-        seen[rig] = seen.get(rig, 0) + 1
         mc.currentTime(start)
         root, joints, constraints, length = clean_skeleton(grp)
         dst_dir = os.path.join(out_dir, rig)
@@ -143,7 +163,7 @@ def main():
         os.makedirs(dst_dir, exist_ok=True)
         if with_mesh:
             json.dump({"body_length": length}, open(rig_info, "w"))
-        suffix = "_%d" % seen[rig] if seen[rig] > 1 else ""
+        suffix = "_r%s" % rig_tag(ns) if count[character(ns)] > 1 and not with_mesh else ""
         name = "%s_SKM.fbx" % rig if with_mesh else "%s_%s%s.fbx" % (shot_name, rig, suffix)
         dst = os.path.join(dst_dir, name).replace("\\", "/")
         mel.eval('FBXExport -f "%s" -s' % dst)
