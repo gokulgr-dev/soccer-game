@@ -64,16 +64,32 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Camera")
 	FVector CameraOffset = FVector(0.f, 1350.f, 750.f);
 
-	/** The camera watches the player's X, and their Y scaled by this (keeps the pitch's width steady in view). */
+	/** The camera watches the player's Y scaled by this. 1 keeps the player level on screen (no drift toward the touchlines). */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0", ClampMax = "1"))
-	float CameraFollowY = 0.8f;
+	float CameraFollowY = 1.f;
 
 	/** The watched point stays within this |X| (cm), so the camera stops near the goal lines. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0"))
 	float CameraMaxX = 2600.f;
 
+	/** The watched point stays within this |Y| (cm), so the camera doesn't leave the pitch at the touchlines. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0"))
-	float CameraLag = 4.f;
+	float CameraMaxY = 1500.f;
+
+	/** How far the watched point leans from the player toward the ball (0 = on the player, 1 = on the ball). */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0", ClampMax = "1"))
+	float CameraBallBias = 0.35f;
+
+	/** The ball pull never exceeds this distance (cm), so the player stays on screen. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0"))
+	float CameraMaxBallPull = 700.f;
+
+	/** The camera leads the player's velocity by this many seconds (cancels the position lag at speed). */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0"))
+	float CameraLookAhead = 0.25f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0"))
+	float CameraLag = 6.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "5", ClampMax = "170"))
 	float CameraFOV = 50.f;

@@ -7,7 +7,7 @@ Safe to rerun: actions and the mapping context are rewritten in place, not dupli
 ASoccerPlayerController loads these by path (/Game/Input/...), so don't rename them.
 
   Action               Type    Keyboard  Gamepad
-  IA_Move              Axis2D  WASD      left stick (radial dead zone)
+  IA_Move              Axis2D  WASD / arrows   left stick (radial dead zone)
   IA_Sprint            Bool    Shift     RT
   IA_Pass              Bool    E         A (face bottom)
   IA_Shoot             Bool    Space     B (face right), hold to charge
@@ -30,6 +30,7 @@ ACTIONS = {
     # name: (value type, [(key, modifiers)])  modifiers: "neg" (negate), "swz" (swap X/Y), "dz" (radial dead zone)
     "IA_Move": (unreal.InputActionValueType.AXIS2D, [
         ("D", []), ("A", ["neg"]), ("W", ["swz"]), ("S", ["swz", "neg"]),
+        ("Right", []), ("Left", ["neg"]), ("Up", ["swz"]), ("Down", ["swz", "neg"]),
         ("Gamepad_Left2D", ["dz"]),
     ]),
     "IA_Sprint": (unreal.InputActionValueType.BOOLEAN, [("LeftShift", []), ("Gamepad_RightTrigger", [])]),

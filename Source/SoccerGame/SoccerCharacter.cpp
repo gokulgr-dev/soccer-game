@@ -6,6 +6,8 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Animation/AnimMontage.h"
+#include "SoccerAnimNotifies.h"
 #include "SoccerBall.h"
 #include "SoccerGoal.h"
 #include "SoccerGameState.h"
@@ -23,9 +25,9 @@ ASoccerCharacter::ASoccerCharacter()
 	bUseControllerRotationYaw = false;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	Move->bOrientRotationToMovement = true;
-	Move->RotationRate = FRotator(0.f, 720.f, 0.f);
+	Move->RotationRate = FRotator(0.f, 900.f, 0.f);
 	Move->MaxWalkSpeed = RunSpeed;
-	Move->MaxAcceleration = 1500.f;
+	Move->MaxAcceleration = 2400.f;
 
 	// Decals project along their X axis: pitch -90 points it down at the grass under the capsule.
 	SelectionRing = CreateDefaultSubobject<UDecalComponent>(TEXT("SelectionRing"));
@@ -168,6 +170,11 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 
 	// Standing tackle: the first frame inside the window that an opponent's ball is within reach knocks it loose.
 	const float Now = GetWorld()->GetTimeSeconds();
+	if (bKickPending && Now >= KickDeadline)
+	{
+		UE_LOG(LogSoccerPlayer, Display, TEXT("KickContact: %s released by the timer (the notify did not fire)"), *GetName());
+		OnKickContact(); // the montage has no KickContact notify (or it was interrupted)
+	}
 	if (Now < TackleWindowEnd)
 	{
 		ASoccerBall* Ball = GetBall();
@@ -274,6 +281,52 @@ ASoccerGoal* ASoccerCharacter::GetAttackedGoal() const
 	return nullptr;
 }
 
+float ASoccerCharacter::QueueKick(const FVector& Velocity, UAnimMontage* Montage)
+{
+	float ContactTime = -1.f; // where the KickContact notify sits in the montage
+	if (Montage)
+	{
+		for (const FAnimNotifyEvent& Event : Montage->Notifies)
+		{
+			if (Cast<USoccerKickContactNotify>(Event.Notify))
+			{
+				ContactTime = Event.GetTriggerTime();
+				break;
+			}
+		}
+	}
+	const float Rate = ContactTime > KickTargetDelay ? FMath::Min(ContactTime / KickTargetDelay, MaxKickPlayRate) : 1.f;
+	const float Length = PlaySoccerMontage(Montage, Rate);
+	if (Length <= 0.f)
+	{
+		// No montage to wait for: the ball goes now.
+		if (ASoccerBall* Ball = GetBall()) { Ball->Kick(Velocity, this); }
+		return 0.f;
+	}
+	// The ball stays on the foot (dribble-attached) until the montage's KickContact notify, so the swing and the ball agree.
+	bKickPending = true;
+	PendingKickVelocity = Velocity;
+	KickPressTime = GetWorld()->GetTimeSeconds();
+	KickDeadline = GetWorld()->GetTimeSeconds() + FMath::Max(ContactTime, 0.f) / Rate + KickFallbackDelay;
+	return Length;
+}
+
+void ASoccerCharacter::OnKickContact()
+{
+	if (!bKickPending)
+	{
+		return;
+	}
+	bKickPending = false;
+	// A tackle that took the ball during the swing wins: only kick what is still ours or still at our feet.
+	ASoccerBall* Ball = GetBall();
+	if (Ball && CanKick(Ball))
+	{
+		Ball->Kick(PendingKickVelocity, this);
+		UE_LOG(LogSoccerPlayer, Display, TEXT("KickContact: %s released the ball %.2fs after the press"), *GetName(), GetWorld()->GetTimeSeconds() - KickPressTime);
+	}
+}
+
 bool ASoccerCharacter::Pass(FVector AimDir)
 {
 	ASoccerBall* Ball = GetBall();
@@ -309,8 +362,7 @@ bool ASoccerCharacter::Pass(FVector AimDir)
 	}
 	const float Distance = FVector::Dist2D(From, Target);
 	const FVector Velocity = (Target - From).GetSafeNormal2D() * ComputePassSpeed(Distance, PassBaseSpeed, PassSpeedPerCm, PassSpeedRange);
-	Ball->Kick(Velocity, this);
-	const float Length = PlaySoccerMontage(PassMontage);
+	const float Length = QueueKick(Velocity, PassMontage);
 	UE_LOG(LogSoccerPlayer, Display, TEXT("Pass: %s -> %s, %.0f cm/s over %.0f cm, montage %.2fs"), *GetName(),
 		Mates.IsValidIndex(Pick) ? *Mates[Pick]->GetName() : TEXT("space"), Velocity.Size(), Distance, Length);
 	return true;
@@ -331,8 +383,7 @@ bool ASoccerCharacter::Shoot(float Charge, FVector AimDir)
 	const float Gravity = -GetWorld()->GetGravityZ();
 	const FVector Velocity = ComputeShotVelocity(Ball->GetActorLocation(), Goal->GetActorLocation(), AimDir, Charge,
 		ShotCornerOffset, ShotSpeedRange, ShotHeightRange, Gravity);
-	Ball->Kick(Velocity, this);
-	const float Length = PlaySoccerMontage(ShotMontage);
+	const float Length = QueueKick(Velocity, ShotMontage);
 	UE_LOG(LogSoccerPlayer, Display, TEXT("Shot: %s charge %.2f, %.0f cm/s, montage %.2fs"), *GetName(), Charge, Velocity.Size(), Length);
 	return true;
 }
