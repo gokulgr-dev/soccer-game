@@ -11,8 +11,8 @@ What it does
   Each clip is placed where it actually travels: speed and heading are measured from the root bone, which carries
   the baked travel (the loops play in place through Force Root Lock). The Cat's x2.2 mesh scale is included.
 - AM_<Char>_Barge, AM_<Char>_Celebration, AM_<Char>_Shot (FullBody) and AM_<Char>_Pass (UpperBody) with Inertialization
-  blends. Sources come from SOURCES: the SEN-101 Maya _RM clips where batch 1 has one, else the Mixamo stand-in
-  (Cat and Duck pass, Duck shot, Duck celebration have no Maya clip yet).
+  blends. Sources come from SOURCES: the Maya _RM clips (SEN-101, SEN-152), except the Duck celebration, which is the
+  client's Duck_MH_01 Celebration_04 (no Maya shot has a Duck celebrating).
 - ABP_SoccerPlayer: parent USoccerAnimInstance, skeleton metahuman_base_skel.
 - BP_<Char>_Player: a copy of BP_Cat_MH1 / BP_Duck_MH reparented to ASoccerCharacter, so every socket, the Face
   AnimClass, HeadAnchor and the Cat's x2.2 Root stay as built. Body runs ABP_SoccerPlayer; Root sits at the
@@ -44,19 +44,21 @@ MAYA = "/Game/Animations/Maya"
 # Montage sources. Maya clips are the _RM copies (frame 0 at the origin facing +Y, travel on root); the raw shot-space
 # clips would carry the mesh away from its capsule. Both barges come from SH23 (a matched pair, 1.9 s); the Cat shot is
 # SH01's kick toward goal (1.1 s); the Cat celebration is SH33 (3.6 s, runs into the 3 s CelebrationSeconds freeze).
-# Mixamo stand-ins stay where batch 1 has no clip. To change a source: delete the AM_*.uasset (editor closed) and rerun.
+# SEN-152 batch 1b: no Maya shot holds a Duck celebration, so the Duck uses the client's Duck_MH_01 Celebration_04. The
+# Cat pass (SH35), Duck shot (SH18) and Duck pass (SH15, the duck plays the ball on) are the nearest film moves; they are
+# not dedicated gameplay clips. To change a source: delete the AM_*.uasset (editor closed) and rerun.
 SOURCES = {
     "Cat": {
         "Barge": MAYA + "/Cat/AS_Cat_Barge_03_RM",
         "Celebration": MAYA + "/Cat/AS_Cat_Celebrate_05_RM",
         "Shot": MAYA + "/Cat/AS_Cat_Shot_01_RM",
-        "Pass": MIXAMO + "/Ball/AS_Cat_Pass",
+        "Pass": MAYA + "/Cat/AS_Cat_Pass_01_RM",
     },
     "Duck": {
         "Barge": MAYA + "/Duck/AS_Duck_Barge_04_RM",
-        "Celebration": MIXAMO + "/Celebrations/AS_Duck_Victory",
-        "Shot": MIXAMO + "/Ball/AS_Duck_Shot",
-        "Pass": MIXAMO + "/Ball/AS_Duck_Pass",
+        "Celebration": "/Game/Animations/03_AA_Soccer_Player_Celebration_04_Anim",
+        "Shot": MAYA + "/Duck/AS_Duck_Shot_01_RM",
+        "Pass": MAYA + "/Duck/AS_Duck_Pass_01_RM",
     },
 }
 MOVING = ["Walk", "Jog", "Sprint", "StrafeL", "StrafeR", "JogBack", "JogDiag", "JogDiag2", "JogBackDiag", "JogBackDiag2"]

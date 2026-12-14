@@ -11,8 +11,10 @@
     "SH14": {"start": 1316, "end": 1535},
     "SH15": {"start": 1536, "end": 1717},
     "SH16": {"start": 1,    "end": 40},
+    "SH18": {"start": 1,    "end": 118},
     "SH23": {"start": 2226, "end": 2273},
-    "SH33": {"start": 1,    "end": 93}
+    "SH33": {"start": 1,    "end": 93},
+    "SH35": {"start": 1,    "end": 113}
   },
   "clips": [
     {"name": "AS_Cat_Dribble_01",     "char": "Cat",  "shot": "SH01", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH01_Cat_r0",  "frames": [5, 50],      "note": "dribbles the ball, ends just before the duck's contact"},
@@ -54,6 +56,10 @@
     {"name": "AS_Cat_Barge_03",       "char": "Cat",  "shot": "SH23", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH23_Cat",     "frames": null,         "note": "dribbling cat is barged by the duck and goes down"},
     {"name": "AS_Duck_Barge_04",      "char": "Duck", "shot": "SH23", "rig": "Ready_Duck_v1",                     "src": "SH23_Duck",    "frames": null,         "note": "duck runs in and barges the dribbling cat"},
 
-    {"name": "AS_Cat_Celebrate_05",   "char": "Cat",  "shot": "SH33", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH33_Cat_r0",  "frames": [3, 93],      "note": "side close-up celebration jog, fist pumping"}
+    {"name": "AS_Cat_Celebrate_05",   "char": "Cat",  "shot": "SH33", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH33_Cat_r0",  "frames": [3, 93],      "note": "side close-up celebration jog, fist pumping"},
+
+    {"name": "AS_Duck_Shot_01",       "char": "Duck", "shot": "SH18", "rig": "Ready_Duck_v1",                     "src": "SH18_Duck",    "frames": [70, 92] ,    "note": "SEN-152: duck kicks toward goal (wide shot, frames to confirm in preview)"},
+    {"name": "AS_Cat_Pass_01",        "char": "Cat",  "shot": "SH35", "rig": "Ready_cat_Rig_v2advanceddkeleton",  "src": "SH35_Cat_r0",  "frames": [50, 72],     "note": "SEN-152: cat plays the ball on to the teammate by the goal (range checked against the shot .mov)"},
+    {"name": "AS_Duck_Pass_01",       "char": "Duck", "shot": "SH15", "rig": "Ready_Duck_v1",                     "src": "SH15_Duck",    "frames": [1590, 1625], "note": "SEN-152: tail of SH15 where the duck plays the ball on (range checked against the shot .mov)"}
   ]
 }
