@@ -274,11 +274,29 @@ bool ASoccerPlayerController::SwitchPlayer()
 
 FVector ASoccerPlayerController::CameraFocus() const
 {
-	const APawn* P = GetPawn();
+	const ASoccerCharacter* P = GetSoccerPawn();
 	// No pawn (AI-only match): watch the ball.
-	const TActorIterator<ASoccerBall> Ball(GetWorld());
-	const FVector L = P ? P->GetActorLocation() : Ball ? Ball->GetActorLocation() : FVector::ZeroVector;
-	return FVector(FMath::Clamp(L.X, -CameraMaxX, CameraMaxX), L.Y * CameraFollowY, 0.f);
+	const ASoccerBall* Ball = P ? P->GetBall() : nullptr;
+	if (!Ball)
+	{
+		const TActorIterator<ASoccerBall> It(GetWorld());
+		Ball = It ? *It : nullptr;
+	}
+	FVector L = FVector::ZeroVector;
+	if (P)
+	{
+		// Lean toward the ball (capped, so the player stays framed) and lead the run, so a sprint doesn't outrun the lag.
+		L = P->GetActorLocation() + P->GetVelocity().GetClampedToMaxSize2D(500.f) * CameraLookAhead;
+		if (Ball)
+		{
+			L += ((Ball->GetActorLocation() - P->GetActorLocation()) * CameraBallBias).GetClampedToMaxSize2D(CameraMaxBallPull);
+		}
+	}
+	else if (Ball)
+	{
+		L = Ball->GetActorLocation();
+	}
+	return FVector(FMath::Clamp(L.X, -CameraMaxX, CameraMaxX), FMath::Clamp(L.Y * CameraFollowY, -CameraMaxY, CameraMaxY), 0.f);
 }
 
 void ASoccerPlayerController::UpdateCamera(float DeltaTime, bool bSnap)

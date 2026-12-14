@@ -85,10 +85,10 @@ public:
 
 	// ---- Movement (SEN-106). Same values for both teams. ----
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Movement", meta = (ClampMin = "0"))
-	float RunSpeed = 260.f;
+	float RunSpeed = 380.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Movement", meta = (ClampMin = "0"))
-	float SprintSpeed = 408.f;
+	float SprintSpeed = 600.f;
 
 	/** Stamina per second spent sprinting; it comes back at StaminaRegen per second otherwise. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Movement", meta = (ClampMin = "0"))
@@ -133,7 +133,7 @@ public:
 	float ShotCornerOffset = 300.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
-	float TackleLungeSpeed = 900.f;
+	float TackleLungeSpeed = 1100.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float TackleCooldown = 1.f;
@@ -144,7 +144,7 @@ public:
 
 	/** Speed (cm/s) the ball is knocked forward when a tackle wins it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
-	float TackleKnockSpeed = 450.f;
+	float TackleKnockSpeed = 800.f;
 
 	/** After stamina runs out, sprint comes back only above this fraction of MaxStamina (no on/off flicker at 0). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Movement", meta = (ClampMin = "0", ClampMax = "1"))
@@ -167,6 +167,21 @@ public:
 	/** Shoots at the goal this team attacks, at the corner nearest AimDir. Charge 0..1 sets speed and height. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	bool Shoot(float Charge, FVector AimDir);
+
+	/** Releases the kick queued by Pass/Shoot. Called by the KickContact anim notify, or by Tick after KickFallbackDelay. */
+	UFUNCTION(BlueprintCallable, Category = "Soccer")
+	void OnKickContact();
+
+	/** Grace (s) after the expected contact time before a queued kick is released by timer if no notify fired. Also the delay when the montage has no notify. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float KickFallbackDelay = 0.05f;
+
+	/** Kick montages play faster, up to MaxKickPlayRate, so their KickContact lands about this many seconds after the press. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0.05"))
+	float KickTargetDelay = 0.25f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "1"))
+	float MaxKickPlayRate = 3.f;
 
 	/** Standing tackle: a short lunge; an opponent's ball within reach during it comes loose. False while cooling down. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
@@ -230,6 +245,13 @@ private:
 	bool bExhausted = false;
 	float TackleReadyTime = 0.f;
 	float TackleWindowEnd = 0.f;
+
+	/** Plays Montage and holds the kick until its KickContact notify; with no montage the ball goes now. Returns the montage length. */
+	float QueueKick(const FVector& Velocity, UAnimMontage* Montage);
+	bool bKickPending = false;
+	FVector PendingKickVelocity = FVector::ZeroVector;
+	float KickDeadline = 0.f;
+	float KickPressTime = 0.f;
 	mutable TWeakObjectPtr<ASoccerBall> CachedBall;
 
 	bool bDebugRun = false;

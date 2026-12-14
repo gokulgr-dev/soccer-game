@@ -64,6 +64,7 @@ SOURCES = {
 }
 MOVING = ["Walk", "Jog", "Sprint", "StrafeL", "StrafeR", "JogBack", "JogDiag", "JogDiag2", "JogBackDiag", "JogBackDiag2"]
 GAMEPLAY_REFERENCE = "Duck"  # both teams move at the Duck's natural speeds; the Cat's play rate makes up the difference
+ARCADE_SPRINT_SPEED = 600.0  # keep equal to ASoccerCharacter::SprintSpeed
 
 
 def save(asset):
@@ -237,6 +238,7 @@ def main():
         bs, speeds, montages = built[char]
         # Average of jog and sprint ratios: the gaits the match spends its time in.
         scale = (ref["Jog"] / speeds["Jog"] + ref["Sprint"] / speeds["Sprint"]) / 2.0
+        scale *= ARCADE_SPRINT_SPEED / ref["Sprint"]  # ASoccerCharacter::SprintSpeed; see Tools/ue_speed_retune.py
         build_player(char, cfg, abp, bs, scale, montages)
 
 
