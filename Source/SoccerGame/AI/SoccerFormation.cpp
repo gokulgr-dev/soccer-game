@@ -2,9 +2,9 @@
 
 USoccerFormation::USoccerFormation()
 {
-	// Keeper stands 1.5 m in front of the line (0.015 x 10500 cm).
+	// Keeper stands 1.55 m in front of the line (0.025 x 6200 cm).
 	Slots = {
-		{ EFormationRole::Keeper, 0.015f, 0.f },
+		{ EFormationRole::Keeper, 0.025f, 0.f },
 		{ EFormationRole::Defender, 0.22f, -0.5f },
 		{ EFormationRole::Defender, 0.22f, 0.5f },
 		{ EFormationRole::Forward, 0.40f, -0.35f },

@@ -100,7 +100,7 @@ public:
 	// ---- Ball actions (SEN-106). The AI (SEN-107) calls the same functions. ----
 	/** Pass, shot and tackle only touch the ball within this distance (cm), or while dribbling it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
-	float BallReach = 120.f;
+	float BallReach = 150.f;
 
 	/** Pass aim assist: a teammate counts when dot(aim, direction to them) is above this. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "-1", ClampMax = "1"))

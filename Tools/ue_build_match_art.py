@@ -16,16 +16,16 @@ PITCH_DIR = "/Game/Environments/Pitch"
 STADIUM_DIR = "/Game/Environments/Stadium"
 BALL_DIR = "/Game/Props/Ball"
 
-# FIFA pitch, centimetres. Length along X, centred on the origin. Surface at Z = 0.
-PITCH_LEN = 10500.0
-PITCH_WID = 6800.0
+# Arcade pitch (60% of FIFA length), centimetres. Length along X, centred on the origin. Surface at Z = 0.
+PITCH_LEN = 6200.0
+PITCH_WID = 3900.0
 PITCH_THICK = 10.0
 LINE_HALF = 6.0  # 12 cm lines
-GOAL_X = 5250.0
+GOAL_X = 3100.0
 GOAL_INNER_W = 732.0
 GOAL_INNER_H = 244.0
 POST = 12.0
-BALL_RADIUS = 11.0  # 22 cm diameter
+BALL_RADIUS = 25.0  # 50 cm diameter: arcade ball, reads at broadcast distance
 GROUND_SIZE = 1000000.0  # 10 km, so the ground edge sits below the horizon from every seat (SEN-140 #1)
 PITCH_TEX_W, PITCH_TEX_H = 4096, 2048  # power of two, so the pitch texture gets mips (SEN-140 #4)
 SUN_LUX = 10.0
@@ -149,7 +149,7 @@ def build_pitch_texture(path):
     rgb = bytearray(width * height * 3)
     for py in range(height):
         wy = (py + 0.5) * sy - PITCH_WID * 0.5
-        stripe = int(math.floor((wy + PITCH_WID * 0.5) / 400.0)) % 2
+        stripe = int(math.floor((wy + PITCH_WID * 0.5) / 300.0)) % 2
         fill_row(rgb, width, py, grass_b if stripe else grass_a)
 
     def hline(y, x0, x1):
@@ -164,10 +164,10 @@ def build_pitch_texture(path):
     vline(-GOAL_X, -PITCH_WID * 0.5, PITCH_WID * 0.5)
     vline(0.0, -PITCH_WID * 0.5, PITCH_WID * 0.5)
 
-    pen_y = 2016.0
-    pen_x = 3600.0
-    goal_y = 916.0
-    goal_d = 4700.0
+    pen_y = 1150.0
+    pen_x = GOAL_X - 1000.0
+    goal_y = 560.0
+    goal_d = GOAL_X - 420.0
     for sign in (-1.0, 1.0):
         vline(sign * pen_x, -pen_y, pen_y)
         hline(pen_y, sign * pen_x, sign * GOAL_X)
@@ -176,16 +176,16 @@ def build_pitch_texture(path):
         hline(goal_y, sign * goal_d, sign * GOAL_X)
         hline(-goal_y, sign * goal_d, sign * GOAL_X)
 
-    paint_circle(rgb, width, height, 0.0, 0.0, 915.0, white, sx, sy, filled=False)
+    paint_circle(rgb, width, height, 0.0, 0.0, 600.0, white, sx, sy, filled=False)
     paint_circle(rgb, width, height, 0.0, 0.0, 11.0, white, sx, sy, filled=True)
-    paint_circle(rgb, width, height, -4150.0, 0.0, 11.0, white, sx, sy, filled=True)
-    paint_circle(rgb, width, height, 4150.0, 0.0, 11.0, white, sx, sy, filled=True)
+    paint_circle(rgb, width, height, -(GOAL_X - 700.0), 0.0, 11.0, white, sx, sy, filled=True)
+    paint_circle(rgb, width, height, GOAL_X - 700.0, 0.0, 11.0, white, sx, sy, filled=True)
     paint_circle(
-        rgb, width, height, -4150.0, 0.0, 915.0, white, sx, sy, filled=False,
+        rgb, width, height, -(GOAL_X - 700.0), 0.0, 600.0, white, sx, sy, filled=False,
         accept=lambda x, y: x > -pen_x,
     )
     paint_circle(
-        rgb, width, height, 4150.0, 0.0, 915.0, white, sx, sy, filled=False,
+        rgb, width, height, GOAL_X - 700.0, 0.0, 600.0, white, sx, sy, filled=False,
         accept=lambda x, y: x < pen_x,
     )
     corners = ((GOAL_X, PITCH_WID * 0.5), (GOAL_X, -PITCH_WID * 0.5), (-GOAL_X, PITCH_WID * 0.5), (-GOAL_X, -PITCH_WID * 0.5))
@@ -688,21 +688,21 @@ def place_stands(stand_mesh):
     tiers = 8
     for tier in range(tiers):
         z = tier * 40.0
-        y_north = 3900.0 + 40.0 + tier * 80.0
-        for i in range(56):
-            x = -5500.0 + i * 200.0
+        y_north = PITCH_WID * 0.5 + 300.0 + tier * 80.0
+        for i in range(34):
+            x = -3300.0 + i * 200.0
             add((x, y_north, z), 0.0)
             add((x, -y_north, z), 180.0)
-        x_east = 5750.0 + 40.0 + tier * 80.0
-        for j in range(32):
-            y = -3100.0 + j * 200.0
+        x_east = GOAL_X + 500.0 + 40.0 + tier * 80.0
+        for j in range(20):
+            y = -1900.0 + j * 200.0
             add((x_east, y, z), -90.0)
             add((-x_east, y, z), 90.0)
     log("stand instances %s" % hism.get_instance_count())
 
 
 def place_floods(pole_mesh, lamp_mesh):
-    corners = ((7000.0, 5200.0), (7000.0, -5200.0), (-7000.0, 5200.0), (-7000.0, -5200.0))
+    corners = ((4300.0, 3100.0), (4300.0, -3100.0), (-4300.0, 3100.0), (-4300.0, -3100.0))
     for index, (x, y) in enumerate(corners):
         yaw_look = unreal.MathLibrary.find_look_at_rotation(unreal.Vector(x, y, 0.0), unreal.Vector(0.0, 0.0, 0.0))
         pole = spawn(unreal.StaticMeshActor, (x, y, 0.0), (0.0, yaw_look.yaw, 0.0), "Floodlight_%d" % index)
@@ -864,7 +864,7 @@ def validate(goals):
     pos = by_label["Goal_PosX"].get_actor_location()
     log("goal locations x=%.1f and x=%.1f" % (neg.x, pos.x))
     if abs(neg.x + GOAL_X) > 1.0 or abs(pos.x - GOAL_X) > 1.0:
-        fail("goal X positions are not ±5250")
+        fail("goal X positions are not ±%.0f" % GOAL_X)
     for label in ("GoalNet_NegX", "GoalNet_PosX"):
         comp = by_label[label].static_mesh_component
         enabled = comp.get_collision_enabled()
@@ -886,7 +886,7 @@ def validate(goals):
     log("SM_Ball bounds origin=%s extent=%s" % (ball_bounds.origin, ball_bounds.box_extent))
     extent = ball_bounds.box_extent
     diameter = max(extent.x, extent.y, extent.z) * 2.0
-    if abs(diameter - 22.0) > 1.0:
+    if abs(diameter - 2.0 * BALL_RADIUS) > 1.0:
         fail("SM_Ball diameter %.2f is not about 22 cm" % diameter)
     pp = by_label["MatchPostProcess"]
     settings = pp.get_editor_property("settings")

@@ -23,7 +23,7 @@ if not eal.does_asset_exist(MATCH):
 unreal.log("SETUP_LEVELS done: " + MATCH + " streams " + ART)
 
 # SEN-106: gameplay actors in L_Match (never in L_Match_Art: its validate() rejects them).
-# Pitch 10500 x 6800 cm centred on the origin, grass at Z 0, goal lines at X = +-5250 (ue_build_match_art.py).
+# Pitch 6200 x 3900 cm centred on the origin, grass at Z 0, goal lines at X = +-3100 (ue_build_match_art.py).
 # Cats attack +X. Rerunning replaces every actor labelled GP_*.
 # The 5v5 teams are spawned at runtime by ASoccerGameMode::SpawnTeams from DA_Formation_2_2 (SEN-107), not placed here.
 CAPSULE_Z = 92.0  # ASoccerCharacter capsule half height 90, plus 2 cm clearance
@@ -31,8 +31,8 @@ GOAL_DEPTH = 50.0  # ASoccerGoal trigger half depth: its box sits just behind th
 GAMEPLAY = [
     # label, class, location, yaw, properties
     ("GP_Ball", unreal.SoccerBall, (0.0, 0.0, 11.0), 0.0, {}),
-    ("GP_Goal_PosX", unreal.SoccerGoal, (5250.0 + GOAL_DEPTH, 0.0, 122.0), 0.0, {"scoring_team": unreal.Team.CAT}),
-    ("GP_Goal_NegX", unreal.SoccerGoal, (-5250.0 - GOAL_DEPTH, 0.0, 122.0), 0.0, {"scoring_team": unreal.Team.DUCK}),
+    ("GP_Goal_PosX", unreal.SoccerGoal, (3100.0 + GOAL_DEPTH, 0.0, 122.0), 0.0, {"scoring_team": unreal.Team.CAT}),
+    ("GP_Goal_NegX", unreal.SoccerGoal, (-3100.0 - GOAL_DEPTH, 0.0, 122.0), 0.0, {"scoring_team": unreal.Team.DUCK}),
 ]
 
 

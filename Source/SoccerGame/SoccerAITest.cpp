@@ -25,8 +25,8 @@ bool FSoccerFormationTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("1 keeper"), Keepers, 1);
 	TestEqual(TEXT("2 defenders"), Defenders, 2);
 	TestEqual(TEXT("2 forwards"), Forwards, 2);
-	TestTrue(TEXT("Keeper stands 157.5 cm off the line"), FMath::IsNearlyEqual(
-		USoccerFormation::SlotToWorld(F->Slots[0], ETeam::Cat, SoccerPitch::HalfLength, SoccerPitch::HalfWidth, 0.f).X, -SoccerPitch::HalfLength + 157.5f));
+	TestTrue(TEXT("Keeper stands 155 cm off the line"), FMath::IsNearlyEqual(
+		USoccerFormation::SlotToWorld(F->Slots[0], ETeam::Cat, SoccerPitch::HalfLength, SoccerPitch::HalfWidth, 0.f).X, -SoccerPitch::HalfLength + 0.025f * 2.f * SoccerPitch::HalfLength));
 	return true;
 }
 

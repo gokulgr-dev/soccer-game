@@ -2,6 +2,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "EngineUtils.h"
+#include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
 #include "SoccerCharacter.h"
 
@@ -18,7 +19,13 @@ ASoccerBall::ASoccerBall()
 	{
 		Mesh->SetStaticMesh(Sphere.Object);
 	}
-	Mesh->SetWorldScale3D(FVector(0.22f)); // engine sphere is 100 cm; a size-5 ball is 22 cm
+	Mesh->SetWorldScale3D(FVector(0.5f)); // engine sphere is 100 cm; arcade ball is 50 cm so it reads at broadcast distance
+	// Panel-line ball material from Tools/ue_build_match_art.py; the engine sphere has none and renders black in shade.
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> BallMat(TEXT("/Game/Props/Ball/MI_Ball.MI_Ball"));
+	if (BallMat.Succeeded())
+	{
+		Mesh->SetMaterial(0, BallMat.Object);
+	}
 	Mesh->SetCollisionProfileName(UCollisionProfile::PhysicsActor_ProfileName);
 	// Players don't block the ball: the dribble steers it, and a capsule shove would fight that. Tackles use reach checks.
 	Mesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);

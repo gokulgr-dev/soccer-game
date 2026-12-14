@@ -367,10 +367,10 @@ bool ASoccerGameMode::ComputeOutOfBounds(const FVector& Ball, FVector& OutSpot, 
 	constexpr float Inset = 100.f; // restart this far inside the line, so the taker is not on it
 	const bool bPastTouchline = FMath::Abs(Ball.Y) > SoccerPitch::HalfWidth;
 	// A ball over the goal line inside the mouth and under the bar is the goal trigger's call, not out of bounds.
-	// Only as deep as the trigger (22 cm behind the line + its 100 cm depth): a ball that bounced over the net and rests
+	// Only as deep as the trigger (50 cm behind the line + its 100 cm depth): a ball that bounced over the net and rests
 	// further back is out, otherwise nobody could ever reach it.
-	const bool bInGoalMouth = FMath::Abs(Ball.Y) <= SoccerPitch::GoalHalfWidth && Ball.Z <= SoccerPitch::GoalHeight + 22.f
-		&& FMath::Abs(Ball.X) <= SoccerPitch::HalfLength + 122.f;
+	const bool bInGoalMouth = FMath::Abs(Ball.Y) <= SoccerPitch::GoalHalfWidth && Ball.Z <= SoccerPitch::GoalHeight + 50.f
+		&& FMath::Abs(Ball.X) <= SoccerPitch::HalfLength + 150.f;
 	const bool bPastGoalLine = FMath::Abs(Ball.X) > SoccerPitch::HalfLength && !bInGoalMouth;
 	if (!bPastTouchline && !bPastGoalLine)
 	{
