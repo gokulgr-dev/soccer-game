@@ -10,9 +10,9 @@ What it does
 - BS_<Char>_Locomotion: X = Direction (-180..180, + is right), Y = Speed in that character's natural in-game cm/s.
   Each clip is placed where it actually travels: speed and heading are measured from the root bone, which carries
   the baked travel (the loops play in place through Force Root Lock). The Cat's x2.2 mesh scale is included.
-- AM_<Char>_Barge (Mixamo SlideTackle, see BARGE_STAND_IN) and AM_<Char>_Celebration (Mixamo Victory) on the FullBody slot with
-  Inertialization blends. Stand-ins until Asmita's SEN-101 clips.
-- SEN-106: AM_<Char>_Pass (Mixamo Pass, UpperBody slot) and AM_<Char>_Shot (Mixamo Shot, FullBody), also stand-ins.
+- AM_<Char>_Barge, AM_<Char>_Celebration, AM_<Char>_Shot (FullBody) and AM_<Char>_Pass (UpperBody) with Inertialization
+  blends. Sources come from SOURCES: the SEN-101 Maya _RM clips where batch 1 has one, else the Mixamo stand-in
+  (Cat and Duck pass, Duck shot, Duck celebration have no Maya clip yet).
 - ABP_SoccerPlayer: parent USoccerAnimInstance, skeleton metahuman_base_skel.
 - BP_<Char>_Player: a copy of BP_Cat_MH1 / BP_Duck_MH reparented to ASoccerCharacter, so every socket, the Face
   AnimClass, HeadAnchor and the Cat's x2.2 Root stay as built. Body runs ABP_SoccerPlayer; Root sits at the
@@ -39,15 +39,26 @@ CHARS = {
     "Duck": {"bp": "/Game/MetaHumans/Duck_MH/BP_Duck_MH", "mesh": "/Game/MetaHumans/Duck_MH/Body/SKM_Duck_MH_BodyMesh",
              "scale": 1.0, "team": unreal.Team.DUCK},
 }
-# Barge stand-in until SEN-101: a clean Mixamo one-shot with root motion. The Maya SH04 clips can't be used: they are
-# cinematic shot animation in shot space (travel and scene offset on the pelvis, root at 0; the Duck's first 26 frames
-# lie 46 m away), so as a montage the mesh leaves its capsule.
 MIXAMO = "/Game/Animations/Mixamo"
-BARGE_STAND_IN = MIXAMO + "/Combat/AS_%s_SlideTackle"
-# SEN-106 stand-ins until SEN-101: Mixamo pass and shot. Swap: delete the AM_*_Pass / AM_*_Shot .uasset (editor closed),
-# point these at the new clips and rerun.
-PASS_STAND_IN = MIXAMO + "/Ball/AS_%s_Pass"
-SHOT_STAND_IN = MIXAMO + "/Ball/AS_%s_Shot"
+MAYA = "/Game/Animations/Maya"
+# Montage sources. Maya clips are the _RM copies (frame 0 at the origin facing +Y, travel on root); the raw shot-space
+# clips would carry the mesh away from its capsule. Both barges come from SH23 (a matched pair, 1.9 s); the Cat shot is
+# SH01's kick toward goal (1.1 s); the Cat celebration is SH33 (3.6 s, runs into the 3 s CelebrationSeconds freeze).
+# Mixamo stand-ins stay where batch 1 has no clip. To change a source: delete the AM_*.uasset (editor closed) and rerun.
+SOURCES = {
+    "Cat": {
+        "Barge": MAYA + "/Cat/AS_Cat_Barge_03_RM",
+        "Celebration": MAYA + "/Cat/AS_Cat_Celebrate_05_RM",
+        "Shot": MAYA + "/Cat/AS_Cat_Shot_01_RM",
+        "Pass": MIXAMO + "/Ball/AS_Cat_Pass",
+    },
+    "Duck": {
+        "Barge": MAYA + "/Duck/AS_Duck_Barge_04_RM",
+        "Celebration": MIXAMO + "/Celebrations/AS_Duck_Victory",
+        "Shot": MIXAMO + "/Ball/AS_Duck_Shot",
+        "Pass": MIXAMO + "/Ball/AS_Duck_Pass",
+    },
+}
 MOVING = ["Walk", "Jog", "Sprint", "StrafeL", "StrafeR", "JogBack", "JogDiag", "JogDiag2", "JogBackDiag", "JogBackDiag2"]
 GAMEPLAY_REFERENCE = "Duck"  # both teams move at the Duck's natural speeds; the Cat's play rate makes up the difference
 
@@ -195,12 +206,13 @@ def main():
     built = {}
     for char, cfg in CHARS.items():
         bs, speeds = build_blend_space(char, cfg, unreal.load_asset(cfg["mesh"]))
+        src = SOURCES[char]
         montages = {
-            "barge_montage": build_montage("AM_%s_Barge" % char, BARGE_STAND_IN % char),
-            "celebration_montage": build_montage("AM_%s_Celebration" % char, "%s/Celebrations/AS_%s_Victory" % (MIXAMO, char)),
-            # SEN-106. Pass on UpperBody so the legs keep running; shot on FullBody.
-            "pass_montage": build_montage("AM_%s_Pass" % char, PASS_STAND_IN % char, "UpperBody"),
-            "shot_montage": build_montage("AM_%s_Shot" % char, SHOT_STAND_IN % char),
+            "barge_montage": build_montage("AM_%s_Barge" % char, src["Barge"]),
+            "celebration_montage": build_montage("AM_%s_Celebration" % char, src["Celebration"]),
+            # Pass on UpperBody so the legs keep running; shot on FullBody.
+            "pass_montage": build_montage("AM_%s_Pass" % char, src["Pass"], "UpperBody"),
+            "shot_montage": build_montage("AM_%s_Shot" % char, src["Shot"]),
         }
         built[char] = (bs, speeds, montages)
 
