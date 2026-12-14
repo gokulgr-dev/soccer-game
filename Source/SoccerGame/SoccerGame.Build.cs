@@ -6,6 +6,7 @@ public class SoccerGame : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PrivateIncludePaths.Add(ModuleDirectory); // so Source files in AI/ can include the module root headers
+		PrivateDependencyModuleNames.AddRange(new[] { "RenderCore", "RHI" }); // SoccerDebugPerf frame/GPU timings
 		PublicDependencyModuleNames.AddRange(new[] {
 			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput",
 			"AnimGraphRuntime", "AIModule", "GameplayTasks", "StateTreeModule", "GameplayStateTreeModule", "MotionWarping", "UMG"

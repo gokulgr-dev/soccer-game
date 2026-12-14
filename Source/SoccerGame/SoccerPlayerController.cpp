@@ -9,8 +9,10 @@
 #include "InputMappingContext.h"
 #include "UnrealClient.h"
 #include "UObject/ConstructorHelpers.h"
+#include "AI/SoccerAIController.h"
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
+#include "SoccerGameState.h"
 #include "SoccerGoal.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerInput, Log, All);
@@ -141,10 +143,17 @@ FVector ASoccerPlayerController::GetAimDirection() const
 	return (M.GetUnitAxis(EAxis::X) * MoveInput.Y + M.GetUnitAxis(EAxis::Y) * MoveInput.X).GetSafeNormal2D();
 }
 
+bool ASoccerPlayerController::IsPlayAllowed() const
+{
+	// Test maps without a soccer game state keep their controls.
+	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
+	return !GS || GS->MatchPhase == EMatchPhase::Playing;
+}
+
 void ASoccerPlayerController::OnMove(const FInputActionValue& Value)
 {
 	MoveInput = Value.Get<FVector2D>();
-	if (APawn* P = GetPawn())
+	if (APawn* P = IsPlayAllowed() ? GetPawn() : nullptr) // frozen for kickoff, goal celebration, half time and full time
 	{
 		P->AddMovementInput(GetAimDirection(), FMath::Min(MoveInput.Size(), 1.f));
 	}
@@ -157,17 +166,19 @@ void ASoccerPlayerController::OnMoveStopped(const FInputActionValue&)
 
 void ASoccerPlayerController::OnSprintStarted(const FInputActionValue&)
 {
-	if (ASoccerCharacter* C = GetSoccerPawn()) { C->SetSprinting(true); }
+	bSprintHeld = true;
+	if (ASoccerCharacter* C = IsPlayAllowed() ? GetSoccerPawn() : nullptr) { C->SetSprinting(true); }
 }
 
 void ASoccerPlayerController::OnSprintStopped(const FInputActionValue&)
 {
+	bSprintHeld = false;
 	if (ASoccerCharacter* C = GetSoccerPawn()) { C->SetSprinting(false); }
 }
 
 void ASoccerPlayerController::OnPass(const FInputActionValue&)
 {
-	if (ASoccerCharacter* C = GetSoccerPawn()) { C->Pass(GetAimDirection()); }
+	if (ASoccerCharacter* C = IsPlayAllowed() ? GetSoccerPawn() : nullptr) { C->Pass(GetAimDirection()); }
 }
 
 void ASoccerPlayerController::OnShootStarted(const FInputActionValue&)
@@ -182,6 +193,11 @@ void ASoccerPlayerController::OnShootReleased(const FInputActionValue&)
 	{
 		return;
 	}
+	if (!IsPlayAllowed())
+	{
+		ShootPressTime = -1.f;
+		return;
+	}
 	const float Charge = FMath::Clamp((GetWorld()->GetTimeSeconds() - ShootPressTime) / ShootChargeTime, 0.f, 1.f);
 	ShootPressTime = -1.f;
 	C->Shoot(Charge, GetAimDirection());
@@ -189,7 +205,7 @@ void ASoccerPlayerController::OnShootReleased(const FInputActionValue&)
 
 void ASoccerPlayerController::OnTackle(const FInputActionValue&)
 {
-	if (ASoccerCharacter* C = GetSoccerPawn()) { C->Tackle(); }
+	if (ASoccerCharacter* C = IsPlayAllowed() ? GetSoccerPawn() : nullptr) { C->Tackle(); }
 }
 
 void ASoccerPlayerController::OnAggressiveTackle(const FInputActionValue&)
@@ -281,6 +297,13 @@ void ASoccerPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
 	UpdateCamera(DeltaTime, false);
+	// Shift held through a goal freeze: the freeze cleared sprint and no new key press will come, so restore it on resume.
+	const bool bAllowed = IsPlayAllowed();
+	if (bAllowed && !bWasPlayAllowed && bSprintHeld)
+	{
+		if (ASoccerCharacter* C = GetSoccerPawn()) { C->SetSprinting(true); }
+	}
+	bWasPlayAllowed = bAllowed;
 	if (bDebugControls)
 	{
 		TickDebugControls(DeltaTime);
@@ -289,13 +312,40 @@ void ASoccerPlayerController::PlayerTick(float DeltaTime)
 
 void ASoccerPlayerController::SoccerDebugControls(const FString& Option)
 {
-	bDebugControls = !bDebugControls;
+	if (bDebugControls)
+	{
+		EndDebugControls(); // toggled off by hand: put the AI back
+		UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugControls off"));
+		return;
+	}
+	bDebugControls = true;
+	SetDebugAIEnabled(false);
 	bDebugShots = Option.Equals(TEXT("shots"), ESearchCase::IgnoreCase);
 	DebugTime = 0.f;
 	DebugShotClock = 0.f;
 	DebugStep = 0;
 	DebugShotIndex = 0;
-	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugControls %s"), bDebugControls ? TEXT("on") : TEXT("off"));
+	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugControls on (AI switched off for the other characters)"));
+}
+
+void ASoccerPlayerController::SetDebugAIEnabled(bool bEnabled) const
+{
+	// Tick off, not unpossessed: a pawn with no controller doesn't run character movement, and the script drives the Duck by hand.
+	// SwitchPlayer hands the same (parked) controller to the old player, so none is spawned mid-script.
+	for (TActorIterator<ASoccerAIController> It(GetWorld()); It; ++It)
+	{
+		It->SetActorTickEnabled(bEnabled);
+		if (ASoccerCharacter* Parked = bEnabled ? nullptr : Cast<ASoccerCharacter>(It->GetPawn()))
+		{
+			Parked->SetSprinting(false);
+		}
+	}
+}
+
+void ASoccerPlayerController::EndDebugControls()
+{
+	bDebugControls = false;
+	SetDebugAIEnabled(true);
 }
 
 void ASoccerPlayerController::TickDebugControls(float DeltaTime)
@@ -305,9 +355,10 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 	if (!Me || !Ball)
 	{
 		UE_LOG(LogSoccerInput, Error, TEXT("SoccerDebugControls RESULT FAIL: needs a possessed SoccerCharacter and a SoccerBall"));
-		bDebugControls = false;
+		EndDebugControls();
 		return;
 	}
+	SetDebugAIEnabled(false); // again each tick: SoccerDebugAIMatch or a SwitchPlayer fallback can spawn a live AI mid-script
 	DebugTime += DeltaTime;
 	if (bDebugShots && (DebugShotClock += DeltaTime) >= 0.5f)
 	{
@@ -364,12 +415,19 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 	case 6: // watch the shot, then hand the ball to the Duck
 		if (DebugTime > 2.5f)
 		{
+			// The nearest outfield opponent: with a full team on the pitch the first one found can be the keeper, 55 m away.
 			ASoccerCharacter* Duck = nullptr;
+			float BestDist = TNumericLimits<float>::Max();
 			for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 			{
-				if (It->Team != Me->Team) { Duck = *It; break; }
+				const float Dist = FVector::DistSquared2D(It->GetActorLocation(), Me->GetActorLocation());
+				if (It->Team != Me->Team && It->FormationRole != EFormationRole::Keeper && Dist < BestDist)
+				{
+					BestDist = Dist;
+					Duck = *It;
+				}
 			}
-			if (!Duck) { Next(TEXT("give the Duck the ball"), false); bDebugControls = false; break; }
+			if (!Duck) { Next(TEXT("give the Duck the ball"), false); EndDebugControls(); break; }
 			Ball->SetActorLocation(Duck->GetActorLocation() + Duck->GetActorForwardVector() * 60.f + FVector(0.f, 0.f, -79.f),
 				false, nullptr, ETeleportType::TeleportPhysics);
 			Ball->AttachToDribbler(Duck);
@@ -403,7 +461,7 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 			const bool bWon = !Ball->Dribbler || Ball->Dribbler->Team == Me->Team;
 			Next(TEXT("tackle wins the ball"), bWon);
 			UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugControls RESULT done (check the step lines above for FAIL)"));
-			bDebugControls = false;
+			EndDebugControls();
 		}
 		break;
 	default:

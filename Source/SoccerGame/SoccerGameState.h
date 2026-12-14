@@ -12,16 +12,17 @@ class ASoccerCharacter;
  * Get it in Blueprint with: Get Game State -> Cast To SoccerGameState -> Bind Event to ...
  *
  *   OnScoreChanged(Cats, Ducks)        After every goal, and once at kickoff with 0-0.
- *   OnMatchTimeChanged(SecondsLeft)    Once per second while the phase is Playing.
- *   OnMatchPhaseChanged(Phase)         Kickoff, Playing, HalfTime, FullTime.
+ *   OnMatchTimeChanged(SecondsLeft)    Once per second while the phase is Playing, and once at the start of each half
+ *                                        (during Kickoff) with the full half length.
+ *   OnMatchPhaseChanged(Phase)         Kickoff (start of each half and after every goal), Playing, HalfTime, FullTime.
  *   OnCardShown(Player, Card)          When the referee shows Yellow or Red. Player->CardState is already updated.
  *   OnMatchEvent(Event, Location)      One-shot cue for audio, crowd and camera. Location is in world space:
  *                                        Goal     ball position as it crosses the line
  *                                        Foul     where the foul happened
  *                                        Card     the carded player's position
- *                                        Kickoff  the centre spot
- *                                        Whistle  the referee (or the centre spot)
- *                                        BigHit   impact point of a tackle or barge
+ *                                        Kickoff  the centre spot (players and ball are in place, play starts after the delay)
+ *                                        Whistle  the centre spot: play starts, half time, full time
+ *                                        BigHit   where a tackle won the ball
  *                                        Taunt    the taunting player
  *
  * Testing: in PIE press F9 (or type SoccerDebugEvents in the console) to fire every event once.
@@ -66,6 +67,16 @@ public:
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Soccer")
 	EMatchPhase MatchPhase = EMatchPhase::Kickoff;
+
+	/** True in the second half: the teams have swapped ends. */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Soccer")
+	bool bSidesSwapped = false;
+
+	/** +1 if Team attacks the +X goal, -1 for the -X goal. Cats attack +X in the first half, and the ends swap at half time. */
+	UFUNCTION(BlueprintPure, Category = "Soccer")
+	float GetAttackSign(ETeam Team) const { return AttackSignFor(Team, bSidesSwapped); }
+
+	static float AttackSignFor(ETeam Team, bool bSwapped) { return (Team == ETeam::Cat) != bSwapped ? 1.f : -1.f; }
 
 	// Setters: change the value and broadcast. Only the GameMode (and the referee, for cards) should call them.
 	void AddGoal(ETeam Team);

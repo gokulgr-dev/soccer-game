@@ -5,15 +5,27 @@
 #include "SoccerPlayerController.h"
 #include "AI/SoccerAIController.h"
 #include "AI/SoccerFormation.h"
+#include "SoccerGoal.h"
+#include "Animation/AnimInstance.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Kismet/GameplayStatics.h"
 #include "UnrealClient.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Engine/World.h"
+#include "RenderTimer.h"
+#include "DynamicRHI.h"
+#include "Misc/App.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "HAL/IConsoleManager.h"
 
 ASoccerGameMode::ASoccerGameMode()
 {
+	PrimaryActorTick.bCanEverTick = true; // out-of-bounds check
 	GameStateClass = ASoccerGameState::StaticClass();
 	PlayerControllerClass = ASoccerPlayerController::StaticClass();
 
@@ -105,19 +117,67 @@ void ASoccerGameMode::StartPlay()
 {
 	SpawnTeams(); // no-op when the first player already triggered it
 	Super::StartPlay();
+	StartMatch();
+}
 
+ASoccerBall* ASoccerGameMode::GetBall()
+{
+	if (!CachedBall.IsValid())
+	{
+		TActorIterator<ASoccerBall> It(GetWorld());
+		CachedBall = It ? *It : nullptr;
+	}
+	return CachedBall.Get();
+}
+
+void ASoccerGameMode::StartMatch()
+{
 	ASoccerGameState* GS = GetSoccerState();
 	if (!GS)
 	{
 		return;
 	}
-	// shortcut: one half, straight from Kickoff to Playing to FullTime. Halves, resets and the kickoff wait are SEN-108.
-	GS->SetMatchPhase(EMatchPhase::Kickoff);
-	GS->OnScoreChanged.Broadcast(GS->CatsScore, GS->DucksScore);
-	GS->BroadcastMatchEvent(EMatchEvent::Kickoff, FVector::ZeroVector);
+	GetWorldTimerManager().ClearTimer(PhaseTimer);
+	SetSidesSwapped(false);
+	GS->CatsScore = 0;
+	GS->DucksScore = 0;
+	GS->OnScoreChanged.Broadcast(0, 0);
 	GS->SetMatchTime(HalfLengthSeconds);
-	GS->SetMatchPhase(EMatchPhase::Playing);
+	StartKickoff(ETeam::Cat);
 	GetWorldTimerManager().SetTimer(ClockTimer, this, &ASoccerGameMode::TickMatchClock, 1.f, true);
+}
+
+void ASoccerGameMode::StartKickoff(ETeam KickingTeam)
+{
+	ASoccerGameState* GS = GetSoccerState();
+	if (!GS)
+	{
+		return;
+	}
+	GS->SetMatchPhase(EMatchPhase::Kickoff); // the AI and the player's controls treat every phase but Playing as frozen
+	SetCharactersFrozen(true);
+	ResetPositions();
+	if (ASoccerBall* Ball = GetBall())
+	{
+		const FVector Attack(GS->GetAttackSign(KickingTeam), 0.f, 0.f);
+		if (!GiveBall(KickingTeam, SoccerPitch::CentreSpot, Attack))
+		{
+			Ball->SetActorLocation(SoccerPitch::CentreSpot, false, nullptr, ETeleportType::TeleportPhysics); // ResetPositions already put it there
+		}
+	}
+	GS->BroadcastMatchEvent(EMatchEvent::Kickoff, SoccerPitch::CentreSpot);
+	PendingKickoffTeam = KickingTeam;
+	GetWorldTimerManager().SetTimer(PhaseTimer, this, &ASoccerGameMode::BeginPlaying, FMath::Max(KickoffDelaySeconds, 0.01f), false);
+}
+
+void ASoccerGameMode::BeginPlaying()
+{
+	if (ASoccerGameState* GS = GetSoccerState())
+	{
+		SetCharactersFrozen(false);
+		GS->BroadcastMatchEvent(EMatchEvent::Whistle, SoccerPitch::CentreSpot);
+		GS->SetMatchPhase(EMatchPhase::Playing);
+	}
 }
 
 void ASoccerGameMode::TickMatchClock()
@@ -130,9 +190,32 @@ void ASoccerGameMode::TickMatchClock()
 	GS->SetMatchTime(GS->MatchTime - 1.f);
 	if (GS->MatchTime <= 0.f)
 	{
-		GetWorldTimerManager().ClearTimer(ClockTimer);
-		GS->BroadcastMatchEvent(EMatchEvent::Whistle, FVector::ZeroVector);
-		GS->SetMatchPhase(EMatchPhase::FullTime);
+		EndHalf();
+	}
+}
+
+void ASoccerGameMode::EndHalf()
+{
+	ASoccerGameState* GS = GetSoccerState();
+	GS->BroadcastMatchEvent(EMatchEvent::Whistle, SoccerPitch::CentreSpot);
+	SetCharactersFrozen(true);
+	if (!GS->bSidesSwapped)
+	{
+		GS->SetMatchPhase(EMatchPhase::HalfTime);
+		GetWorldTimerManager().SetTimer(PhaseTimer, this, &ASoccerGameMode::StartSecondHalf, FMath::Max(HalfTimeSeconds, 0.01f), false);
+		return;
+	}
+	GetWorldTimerManager().ClearTimer(ClockTimer);
+	GS->SetMatchPhase(EMatchPhase::FullTime); // stays frozen; the UI shows the result and RestartMatch reloads the level
+}
+
+void ASoccerGameMode::StartSecondHalf()
+{
+	if (ASoccerGameState* GS = GetSoccerState())
+	{
+		SetSidesSwapped(true);
+		GS->SetMatchTime(HalfLengthSeconds);
+		StartKickoff(ETeam::Duck); // the Cats kicked off the first half
 	}
 }
 
@@ -141,11 +224,242 @@ void ASoccerGameMode::OnGoalScored(ETeam Team, FVector Location)
 	ASoccerGameState* GS = GetSoccerState();
 	if (!GS || GS->MatchPhase != EMatchPhase::Playing)
 	{
-		return; // ignore the ball rolling around in the net after a goal or after the whistle
+		return; // ignore the ball rolling around in the net after a goal, during a restart or after the whistle
 	}
 	GS->AddGoal(Team);
 	GS->BroadcastMatchEvent(EMatchEvent::Goal, Location);
-	GS->SetMatchPhase(EMatchPhase::Kickoff); // SEN-108 resets the ball and returns to Playing
+	GS->SetMatchPhase(EMatchPhase::Kickoff); // frozen until the kickoff after the celebration
+	SetCharactersFrozen(true);
+
+	// The scorer is whoever last touched the ball, unless that was an own goal: then the nearest player of the scoring team.
+	ASoccerCharacter* Scorer = nullptr;
+	if (const ASoccerBall* Ball = GetBall())
+	{
+		Scorer = Ball->LastToucher.Get();
+	}
+	if (!Scorer || Scorer->Team != Team)
+	{
+		Scorer = nullptr;
+		float Best = TNumericLimits<float>::Max();
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+		{
+			const float Dist = FVector::DistSquared2D(It->GetActorLocation(), Location);
+			if (It->Team == Team && Dist < Best)
+			{
+				Best = Dist;
+				Scorer = *It;
+			}
+		}
+	}
+	if (Scorer)
+	{
+		Scorer->PlaySoccerMontage(Scorer->CelebrationMontage);
+	}
+	PendingKickoffTeam = OtherTeam(Team); // the team that conceded kicks off
+	GetWorldTimerManager().SetTimer(PhaseTimer, this, &ASoccerGameMode::KickoffAfterGoal, FMath::Max(CelebrationSeconds, 0.01f), false);
+}
+
+void ASoccerGameMode::KickoffAfterGoal()
+{
+	StartKickoff(PendingKickoffTeam);
+}
+
+void ASoccerGameMode::SetCharactersFrozen(bool bFrozen)
+{
+	if (!GetBall())
+	{
+		return; // test maps keep their hand-placed characters free
+	}
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		UCharacterMovementComponent* Move = It->GetCharacterMovement();
+		Move->StopMovementImmediately();
+		if (bFrozen)
+		{
+			Move->SetMovementMode(MOVE_None);
+		}
+		else
+		{
+			Move->SetDefaultMovementMode(); // walking, or falling if released in the air
+		}
+		if (bFrozen)
+		{
+			It->SetSprinting(false);
+		}
+	}
+}
+
+void ASoccerGameMode::ResetPositions()
+{
+	ASoccerBall* Ball = GetBall();
+	if (!Ball)
+	{
+		return; // test maps keep their hand-placed characters
+	}
+	const ASoccerGameState* GS = GetSoccerState();
+	Ball->Release();
+	Ball->SetActorLocation(SoccerPitch::CentreSpot, false, nullptr, ETeleportType::TeleportPhysics);
+	Ball->Mesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
+	Ball->Mesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		if (UAnimInstance* Anim = It->GetBodyMesh() ? It->GetBodyMesh()->GetAnimInstance() : nullptr)
+		{
+			Anim->Montage_Stop(0.1f); // the scorer's celebration
+		}
+		const float Yaw = GS->GetAttackSign(It->Team) > 0.f ? 0.f : 180.f;
+		It->SetActorLocationAndRotation(It->HomeLocation, FRotator(0.f, Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+		It->GetCharacterMovement()->StopMovementImmediately();
+	}
+}
+
+void ASoccerGameMode::SetSidesSwapped(bool bSwapped)
+{
+	ASoccerGameState* GS = GetSoccerState();
+	if (!GS || GS->bSidesSwapped == bSwapped)
+	{
+		return;
+	}
+	GS->bSidesSwapped = bSwapped;
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		It->HomeLocation = FVector(-It->HomeLocation.X, -It->HomeLocation.Y, It->HomeLocation.Z); // formation slots are point-symmetric
+	}
+	for (TActorIterator<ASoccerGoal> It(GetWorld()); It; ++It)
+	{
+		It->ScoringTeam = OtherTeam(It->ScoringTeam);
+	}
+}
+
+bool ASoccerGameMode::GiveBall(ETeam Team, const FVector& BallSpot, const FVector& Facing)
+{
+	ASoccerBall* Ball = GetBall();
+	ASoccerCharacter* Taker = nullptr;
+	float Best = TNumericLimits<float>::Max();
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		// A keeper only takes it when the team has nobody else; the penalty added makes any outfielder win.
+		const float Dist = FVector::DistSquared2D(It->GetActorLocation(), BallSpot) + (It->FormationRole == EFormationRole::Keeper ? 1e12f : 0.f);
+		if (It->Team == Team && Dist < Best)
+		{
+			Best = Dist;
+			Taker = *It;
+		}
+	}
+	if (!Ball || !Taker)
+	{
+		return false;
+	}
+	const FVector Dir = Facing.GetSafeNormal2D();
+	Ball->Release();
+	Ball->SetActorLocation(BallSpot, false, nullptr, ETeleportType::TeleportPhysics);
+	Ball->Mesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
+	Ball->Mesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+	const FVector Feet(BallSpot.X - Dir.X * Ball->DribbleLead, BallSpot.Y - Dir.Y * Ball->DribbleLead, Taker->GetActorLocation().Z);
+	Taker->SetActorLocationAndRotation(Feet, Dir.Rotation(), false, nullptr, ETeleportType::TeleportPhysics);
+	Taker->GetCharacterMovement()->StopMovementImmediately();
+	Ball->AttachToDribbler(Taker);
+	return true;
+}
+
+bool ASoccerGameMode::ComputeOutOfBounds(const FVector& Ball, FVector& OutSpot, FVector& OutInward)
+{
+	constexpr float Inset = 100.f; // restart this far inside the line, so the taker is not on it
+	const bool bPastTouchline = FMath::Abs(Ball.Y) > SoccerPitch::HalfWidth;
+	// A ball over the goal line inside the mouth and under the bar is the goal trigger's call, not out of bounds.
+	// Only as deep as the trigger (22 cm behind the line + its 100 cm depth): a ball that bounced over the net and rests
+	// further back is out, otherwise nobody could ever reach it.
+	const bool bInGoalMouth = FMath::Abs(Ball.Y) <= SoccerPitch::GoalHalfWidth && Ball.Z <= SoccerPitch::GoalHeight + 22.f
+		&& FMath::Abs(Ball.X) <= SoccerPitch::HalfLength + 122.f;
+	const bool bPastGoalLine = FMath::Abs(Ball.X) > SoccerPitch::HalfLength && !bInGoalMouth;
+	if (!bPastTouchline && !bPastGoalLine)
+	{
+		return false;
+	}
+	OutSpot = FVector(FMath::Clamp(Ball.X, -(SoccerPitch::HalfLength - Inset), SoccerPitch::HalfLength - Inset),
+		FMath::Clamp(Ball.Y, -(SoccerPitch::HalfWidth - Inset), SoccerPitch::HalfWidth - Inset), SoccerPitch::BallRestZ);
+	OutInward = FVector(bPastGoalLine ? -FMath::Sign(Ball.X) : 0.f, bPastTouchline ? -FMath::Sign(Ball.Y) : 0.f, 0.f).GetSafeNormal();
+	return true;
+}
+
+void ASoccerGameMode::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	const ASoccerGameState* GS = GetSoccerState();
+	if (bDebugShots)
+	{
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("SEN108_%04d"), DebugFrameIndex++), false, false);
+		if (GS && GS->MatchPhase == EMatchPhase::FullTime)
+		{
+			// Keep filming 2 s of the frozen full-time pose, then stop.
+			DebugShotsEndTime = DebugShotsEndTime < 0.f ? GetWorld()->GetTimeSeconds() + 2.f : DebugShotsEndTime;
+			bDebugShots = GetWorld()->GetTimeSeconds() < DebugShotsEndTime;
+		}
+	}
+	ASoccerBall* Ball = GS && GS->MatchPhase == EMatchPhase::Playing ? GetBall() : nullptr;
+	FVector Spot, Inward;
+	if (!Ball || !ComputeOutOfBounds(Ball->GetActorLocation(), Spot, Inward))
+	{
+		return;
+	}
+	// Simple rule, no throw-in animation: the team that did not touch it last gets it back on the nearest spot inside the line.
+	const ASoccerCharacter* Last = Ball->LastToucher.Get();
+	const ETeam Receiver = Last ? OtherTeam(Last->Team) : ETeam::Cat;
+	UE_LOG(LogTemp, Display, TEXT("SoccerGameMode: ball out at (%.0f, %.0f), %s get it"), Ball->GetActorLocation().X, Ball->GetActorLocation().Y,
+		Receiver == ETeam::Cat ? TEXT("Cats") : TEXT("Ducks"));
+	GiveBall(Receiver, Spot, Inward);
+}
+
+void ASoccerGameMode::RestartMatch()
+{
+	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this, true)));
+}
+
+void ASoccerGameMode::SoccerRestart(const FString& DelaySeconds)
+{
+	const float Delay = FCString::Atof(*DelaySeconds);
+	if (Delay <= 0.f)
+	{
+		RestartMatch();
+		return;
+	}
+	FTimerHandle Handle;
+	GetWorldTimerManager().SetTimer(Handle, this, &ASoccerGameMode::RestartMatch, Delay, false);
+}
+
+void ASoccerGameMode::SoccerDebugShots()
+{
+	bDebugShots = true;
+	DebugFrameIndex = 0;
+	DebugShotsEndTime = -1.f;
+}
+
+void ASoccerGameMode::SoccerDebugBall(const FString& Args)
+{
+	TArray<FString> Parts;
+	Args.ParseIntoArrayWS(Parts);
+	auto Num = [&Parts](int32 Index) { return Parts.IsValidIndex(Index) ? FCString::Atof(*Parts[Index]) : 0.f; };
+	const FVector Where(Num(0), Num(1), Parts.Num() > 2 ? Num(2) : SoccerPitch::BallRestZ);
+	const FVector Velocity(Num(3), Num(4), 0.f);
+	// Weak lambda: dropped with the GameMode on a map change. Fire-and-forget timer, as many as the script queues.
+	FTimerHandle Handle;
+	GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Where, Velocity]()
+	{
+		if (ASoccerBall* Ball = GetBall())
+		{
+			Ball->Release();
+			Ball->SetActorLocation(Where, false, nullptr, ETeleportType::TeleportPhysics);
+			Ball->Mesh->SetPhysicsLinearVelocity(Velocity);
+			UE_LOG(LogTemp, Display, TEXT("SoccerDebugBall: ball to (%.0f, %.0f, %.0f) velocity (%.0f, %.0f)"), Where.X, Where.Y, Where.Z, Velocity.X, Velocity.Y);
+		}
+	}), FMath::Max(Num(5), 0.01f), false);
+}
+
+void ASoccerGameMode::SoccerDebugMatch(const FString& HalfSeconds)
+{
+	HalfLengthSeconds = FMath::Max(1.f, FCString::Atof(*HalfSeconds));
+	UE_LOG(LogTemp, Display, TEXT("SoccerDebugMatch: halves of %.0f s, restarting from kickoff"), HalfLengthSeconds);
+	StartMatch();
 }
 
 void ASoccerGameMode::SoccerDebugAIMatch()
@@ -171,37 +485,122 @@ void ASoccerGameMode::SoccerDebugAIMatch()
 	ClumpedSamples = 0;
 	GS->OnMatchEvent.RemoveDynamic(this, &ASoccerGameMode::OnAIMatchEvent);
 	GS->OnMatchEvent.AddDynamic(this, &ASoccerGameMode::OnAIMatchEvent);
+	GS->OnMatchPhaseChanged.RemoveDynamic(this, &ASoccerGameMode::OnAIPhase);
+	GS->OnMatchPhaseChanged.AddDynamic(this, &ASoccerGameMode::OnAIPhase);
+	GS->OnScoreChanged.RemoveDynamic(this, &ASoccerGameMode::OnAIScore);
+	GS->OnScoreChanged.AddDynamic(this, &ASoccerGameMode::OnAIScore);
+	GS->OnMatchTimeChanged.RemoveDynamic(this, &ASoccerGameMode::OnAITime);
+	GS->OnMatchTimeChanged.AddDynamic(this, &ASoccerGameMode::OnAITime);
+	AITimeTicks = 0;
 	GetWorldTimerManager().SetTimer(AIMatchTimer, this, &ASoccerGameMode::ReportAIMatch, 5.f, true);
 	UE_LOG(LogTemp, Display, TEXT("SoccerDebugAIMatch: started, all characters on AI"));
 }
 
+void ASoccerGameMode::SoccerDebugPerf(const FString& Seconds)
+{
+	const float Duration = FMath::Max(1.f, FCString::Atof(*Seconds));
+	constexpr float WarmUp = 8.f; // shaders, streaming and the first kickoff settle before sampling
+	FCoreDelegates::OnEndFrame.Remove(PerfFrameHandle); // a second call must not leave the first sampler registered
+	PerfFrameMs.Reset(); PerfGameMs.Reset(); PerfRenderMs.Reset(); PerfGpuMs.Reset();
+	// One GPU pass breakdown into the log, taken before sampling starts so its hitch stays out of the numbers.
+	FTimerHandle ProfileTimer;
+	GetWorldTimerManager().SetTimer(ProfileTimer, FTimerDelegate::CreateWeakLambda(this, [this]() { GEngine->Exec(GetWorld(), TEXT("ProfileGPU")); }), WarmUp - 3.f, false);
+	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf: warming up %.0f s, then sampling %.0f s"), WarmUp, Duration);
+	GetWorldTimerManager().SetTimer(PerfTimer, FTimerDelegate::CreateWeakLambda(this, [this, Duration]()
+	{
+		PerfFrameHandle = FCoreDelegates::OnEndFrame.AddUObject(this, &ASoccerGameMode::SamplePerfFrame);
+		GetWorldTimerManager().SetTimer(PerfTimer, this, &ASoccerGameMode::FinishPerf, Duration, false);
+	}), WarmUp, false);
+}
+
+void ASoccerGameMode::SoccerDebugClip(const FString& Seconds)
+{
+	ClipFrames = FMath::RoundToInt(FCString::Atof(*Seconds) * 20.f); // matches -fps=20
+	ClipFrame = 0;
+	FCoreDelegates::OnEndFrame.Remove(ClipHandle);
+	ClipHandle = FCoreDelegates::OnEndFrame.AddWeakLambda(this, [this]()
+	{
+		if (ClipFrame >= ClipFrames)
+		{
+			FCoreDelegates::OnEndFrame.Remove(ClipHandle);
+			FPlatformMisc::RequestExit(false);
+			return;
+		}
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("PERFCLIP_%04d"), ClipFrame++), false, false);
+	});
+}
+
+void ASoccerGameMode::SamplePerfFrame()
+{
+	PerfFrameMs.Add(FApp::GetDeltaTime() * 1000.0);
+	PerfGameMs.Add(FPlatformTime::ToMilliseconds(GGameThreadTime));
+	PerfRenderMs.Add(FPlatformTime::ToMilliseconds(GRenderThreadTime));
+	PerfGpuMs.Add(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
+}
+
+void ASoccerGameMode::FinishPerf()
+{
+	FCoreDelegates::OnEndFrame.Remove(PerfFrameHandle);
+	auto Report = [](const TCHAR* Name, TArray<float>& Ms)
+	{
+		if (Ms.IsEmpty())
+		{
+			return;
+		}
+		Ms.Sort();
+		double Sum = 0;
+		for (float V : Ms) { Sum += V; }
+		const float P99 = Ms[FMath::Min(Ms.Num() - 1, FMath::FloorToInt(Ms.Num() * 0.99f))];
+		UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf %-7s avg %6.2f ms  p99 %6.2f ms  worst %6.2f ms"), Name, Sum / Ms.Num(), P99, Ms.Last());
+	};
+	FIntPoint View = FIntPoint::ZeroValue;
+	if (GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport)
+	{
+		View = GEngine->GameViewport->Viewport->GetSizeXY();
+	}
+	const IConsoleVariable* SP = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage"));
+	const float Scale = SP && SP->GetFloat() > 0.f ? SP->GetFloat() / 100.f : 1.f; // 0 means unset
+	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf viewport %dx%d at %.0f%% = %.2f Mpx rendered (1080p = 2.07)"),
+		View.X, View.Y, Scale * 100.f, View.X * View.Y * Scale * Scale / 1e6);
+	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf RESULT %d frames"), PerfFrameMs.Num());
+	Report(TEXT("frame"), PerfFrameMs);
+	Report(TEXT("game"), PerfGameMs);
+	Report(TEXT("render"), PerfRenderMs);
+	Report(TEXT("gpu"), PerfGpuMs);
+	if (!PerfFrameMs.IsEmpty())
+	{
+		double Sum = 0;
+		for (float V : PerfFrameMs) { Sum += V; }
+		UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf avg fps %.1f"), 1000.0 * PerfFrameMs.Num() / Sum);
+	}
+	FPlatformMisc::RequestExit(false);
+}
+
 void ASoccerGameMode::OnAIMatchEvent(EMatchEvent Event, FVector Location)
 {
-	if (Event != EMatchEvent::Goal)
-	{
-		return;
-	}
 	const float Now = GetWorld()->GetTimeSeconds() - AIMatchStart;
-	if (FirstGoalTime < 0.f)
+	UE_LOG(LogTemp, Display, TEXT("AIMatch: event %s at %.1fs (%.0f, %.0f)"), *UEnum::GetValueAsString(Event), Now, Location.X, Location.Y);
+	if (Event == EMatchEvent::Goal && FirstGoalTime < 0.f)
 	{
 		FirstGoalTime = Now;
 	}
-	UE_LOG(LogTemp, Display, TEXT("AIMatch: GOAL at %.1fs"), Now);
-	FTimerHandle Reset;
-	GetWorldTimerManager().SetTimer(Reset, FTimerDelegate::CreateWeakLambda(this, [this]()
-	{
-		for (TActorIterator<ASoccerBall> It(GetWorld()); It; ++It)
-		{
-			It->Release();
-			It->SetActorLocation(FVector(0.f, 0.f, 11.f), false, nullptr, ETeleportType::TeleportPhysics);
-			It->Mesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
-			It->Mesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
-		}
-		if (ASoccerGameState* GS = GetSoccerState())
-		{
-			GS->SetMatchPhase(EMatchPhase::Playing);
-		}
-	}), 2.f, false);
+}
+
+void ASoccerGameMode::OnAIPhase(EMatchPhase Phase)
+{
+	const ASoccerGameState* GS = GetSoccerState();
+	UE_LOG(LogTemp, Display, TEXT("AIMatch: phase %s at %.1fs, clock %.0f, swapped=%d, time events so far %d"), *UEnum::GetValueAsString(Phase),
+		GetWorld()->GetTimeSeconds() - AIMatchStart, GS ? GS->MatchTime : 0.f, GS ? GS->bSidesSwapped : 0, AITimeTicks);
+}
+
+void ASoccerGameMode::OnAIScore(int32 Cats, int32 Ducks)
+{
+	UE_LOG(LogTemp, Display, TEXT("AIMatch: score %d-%d at %.1fs"), Cats, Ducks, GetWorld()->GetTimeSeconds() - AIMatchStart);
+}
+
+void ASoccerGameMode::OnAITime(float SecondsLeft)
+{
+	++AITimeTicks;
 }
 
 void ASoccerGameMode::ReportAIMatch()
@@ -241,10 +640,12 @@ void ASoccerGameMode::SoccerDebugEvents()
 
 void ASoccerGameMode::SoccerDebugMontage(const FString& Which)
 {
-	const bool bBarge = Which.Equals(TEXT("Barge"), ESearchCase::IgnoreCase);
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		UAnimMontage* Montage = bBarge ? It->BargeMontage : It->CelebrationMontage;
+		UAnimMontage* Montage = It->CelebrationMontage;
+		if (Which.Equals(TEXT("Barge"), ESearchCase::IgnoreCase)) Montage = It->BargeMontage;
+		else if (Which.Equals(TEXT("Pass"), ESearchCase::IgnoreCase)) Montage = It->PassMontage;
+		else if (Which.Equals(TEXT("Shot"), ESearchCase::IgnoreCase)) Montage = It->ShotMontage;
 		const float Length = It->PlaySoccerMontage(Montage);
 		UE_LOG(LogTemp, Display, TEXT("SoccerDebugMontage %s on %s: %s"), *Which, *It->GetName(),
 			Length > 0.f ? *FString::Printf(TEXT("%.2fs"), Length) : TEXT("FAILED (no montage set or wrong slot)"));

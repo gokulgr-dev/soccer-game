@@ -62,6 +62,10 @@ public:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Soccer")
 	TObjectPtr<ASoccerCharacter> Dribbler;
 
+	/** Last character to dribble or kick the ball. The match flow uses it for the scorer and for out-of-bounds possession. */
+	UPROPERTY(Transient)
+	TWeakObjectPtr<ASoccerCharacter> LastToucher;
+
 	/** Releases the ball from any dribbler and sets its velocity (cm/s). Kicker, if given, can't regain it for KickerIgnoreTime. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	void Kick(FVector Velocity, ASoccerCharacter* Kicker = nullptr);

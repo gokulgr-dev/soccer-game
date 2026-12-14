@@ -115,14 +115,22 @@ private:
 	void OnSwitch(const FInputActionValue& Value);
 
 	ASoccerCharacter* GetSoccerPawn() const;
+	/** False while the match is frozen (kickoff, celebration, half time, full time): movement and ball actions are ignored. */
+	bool IsPlayAllowed() const;
 	FVector CameraFocus() const;
 	void UpdateCamera(float DeltaTime, bool bSnap);
 	void TickDebugControls(float DeltaTime);
+	/** Debug script: parks (or resumes) every AI controller by turning its tick off. */
+	void SetDebugAIEnabled(bool bEnabled) const;
+	/** Ends the debug script and resumes the AI. */
+	void EndDebugControls();
 
 	UPROPERTY(Transient)
 	TObjectPtr<ACameraActor> FollowCamera;
 
 	FVector2D MoveInput = FVector2D::ZeroVector;
+	bool bSprintHeld = false;
+	bool bWasPlayAllowed = true;
 	float ShootPressTime = -1.f;
 
 	// SoccerDebugControls

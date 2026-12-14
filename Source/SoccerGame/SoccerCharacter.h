@@ -72,6 +72,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
 	TObjectPtr<UAnimMontage> ShotMontage;
 
+	// Keeper dives (Mixamo GK_DiveSave = the body's left, GK_DiveSave2 = its right). FullBody slot; played by ASoccerAIController::ActKeeper.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
+	TObjectPtr<UAnimMontage> DiveLeftMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
+	TObjectPtr<UAnimMontage> DiveRightMontage;
+
 	/** Ring under the player-controlled character; hidden on everyone else. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer")
 	TObjectPtr<UDecalComponent> SelectionRing;
@@ -206,7 +213,17 @@ public:
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void UnPossessed() override;
 
+	/** SEN-109: LOD index (0 = full detail) forced on every mesh of an AI player; meshes with fewer LODs use their last. The controlled player always gets LOD0. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Performance", meta = (ClampMin = "0", ClampMax = "7"))
+	int32 AIForcedLOD = 3;
+
+	/** SEN-109: hide Groom components on AI players (fur-card / fur-mesh parts stay). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Performance")
+	bool bHideGroomOnAI = true;
+
 private:
+	/** Controlled player: full detail. AI: forced LOD, no groom, URO. Called when the controller changes. */
+	void ApplyPerformanceTier(bool bControlled);
 	void UpdateMaxWalkSpeed();
 
 	bool bWantsSprint = false;

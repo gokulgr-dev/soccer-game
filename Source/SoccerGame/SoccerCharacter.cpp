@@ -8,6 +8,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "SoccerBall.h"
 #include "SoccerGoal.h"
+#include "SoccerGameState.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerPlayer, Log, All);
 
@@ -82,22 +83,51 @@ USkeletalMeshComponent* ASoccerCharacter::GetBodyMesh() const
 	return GetMesh();
 }
 
+void ASoccerCharacter::ApplyPerformanceTier(bool bControlled)
+{
+	USkeletalMeshComponent* Body = GetBodyMesh();
+	TArray<USceneComponent*> Parts;
+	GetComponents(Parts);
+	for (USceneComponent* Part : Parts)
+	{
+		if (USkeletalMeshComponent* Skel = Cast<USkeletalMeshComponent>(Part))
+		{
+			Skel->SetForcedLOD(bControlled ? 1 : AIForcedLOD + 1); // SetForcedLOD is 1-based, 0 = automatic
+			// URO thins the anim update by distance. Body still ticks its pose off screen (AlwaysTickPose, set in OnConstruction)
+			// because root-motion montages must finish there; every other part only ticks while rendered.
+			Skel->bEnableUpdateRateOptimizations = !bControlled;
+			if (Skel != Body)
+			{
+				Skel->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+			}
+		}
+		else if (bHideGroomOnAI && Part->GetClass()->GetName().Contains(TEXT("Groom")))
+		{
+			Part->SetVisibility(bControlled);
+		}
+	}
+}
+
 void ASoccerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 	Stamina = MaxStamina;
 	UpdateMaxWalkSpeed();
+	ApplyPerformanceTier(IsPlayerControlled());
 }
 
 void ASoccerCharacter::PossessedBy(AController* NewController)
 {
 	Super::PossessedBy(NewController);
-	SelectionRing->SetVisibility(NewController && NewController->IsPlayerController());
+	const bool bPlayer = NewController && NewController->IsPlayerController();
+	SelectionRing->SetVisibility(bPlayer);
+	ApplyPerformanceTier(bPlayer);
 }
 
 void ASoccerCharacter::UnPossessed()
 {
 	Super::UnPossessed();
+	ApplyPerformanceTier(false);
 	SelectionRing->SetVisibility(false);
 	SetSprinting(false); // a released Shift must not leave the old player sprinting forever
 }
@@ -148,7 +178,12 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 			UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s wins the ball from %s"), *GetName(), *Victim->GetName());
 			// The victim is the one locked out of an instant re-pickup; the lunging tackler can collect it.
 			Ball->Kick(GetActorForwardVector() * TackleKnockSpeed, Victim);
+			Ball->LastToucher = this; // the tackler won it, so an out-of-bounds knock-on gives it to the other team
 			TackleWindowEnd = 0.f;
+			if (ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>())
+			{
+				GS->BroadcastMatchEvent(EMatchEvent::BigHit, Ball->GetActorLocation());
+			}
 		}
 	}
 

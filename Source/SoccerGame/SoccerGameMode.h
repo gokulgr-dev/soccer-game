@@ -6,6 +6,7 @@
 #include "SoccerGameMode.generated.h"
 
 class ASoccerCharacter;
+class ASoccerBall;
 class ASoccerGameState;
 class USoccerFormation;
 
@@ -21,8 +22,36 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer", meta = (ClampMin = "1"))
 	float HalfLengthSeconds = 180.f;
 
+	/** Freeze time after a goal: the scorer celebrates, then positions reset (s). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
+	float CelebrationSeconds = 3.f;
+
+	/** Players and ball stand in place after a reset before the whistle starts play (s). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
+	float KickoffDelaySeconds = 3.f;
+
+	/** Pause between the halves, while the teams swap ends (s). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
+	float HalfTimeSeconds = 5.f;
+
+	/**
+	 * Called by ASoccerGoal. Ignored unless the phase is Playing (the ball rolling in the net, the final whistle).
+	 * The clock stops during the celebration and kickoff, so a goal with 1 s left is followed by that last second of play.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	void OnGoalScored(ETeam Team, FVector Location);
+
+	/** Reloads the level: a fresh 0-0 match from kickoff. The full-time screen's Restart button calls this. */
+	UFUNCTION(BlueprintCallable, Category = "Soccer")
+	void RestartMatch();
+
+	/**
+	 * Out-of-bounds test. True if Ball is past a touchline, or past a goal line outside the goal mouth (the goal trigger
+	 * decides those). Fills the restart spot (just inside the line) and the direction pointing back onto the pitch.
+	 */
+	static bool ComputeOutOfBounds(const FVector& Ball, FVector& OutSpot, FVector& OutInward);
+
+	static ETeam OtherTeam(ETeam Team) { return Team == ETeam::Cat ? ETeam::Duck : ETeam::Cat; }
 
 	/** The character Blueprints spawned for each team (BP_Cat_Player / BP_Duck_Player). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Teams")
@@ -39,6 +68,32 @@ public:
 	void SpawnTeams();
 
 	virtual void StartPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	/** Console: reloads the level (same as RestartMatch), after an optional delay in seconds so a script can queue it. */
+	UFUNCTION(Exec)
+	void SoccerRestart(const FString& DelaySeconds = TEXT(""));
+
+	/**
+	 * Console / -ExecCmds: restarts the match from a fresh kickoff with halves of this many seconds, so a whole match
+	 * can be tested quickly. Meant for the start of a match (scores and ends reset).
+	 */
+	UFUNCTION(Exec)
+	void SoccerDebugMatch(const FString& HalfSeconds);
+
+	/**
+	 * -ExecCmds: saves a game screenshot every frame to Saved/Screenshots (SEN108_0000.png ...) until the match reaches
+	 * full time. With -benchmark -fps=30 the frames play back at real speed: the source for a test video.
+	 */
+	UFUNCTION(Exec)
+	void SoccerDebugShots();
+
+	/**
+	 * -ExecCmds: "SoccerDebugBall X Y Z VX VY DelaySeconds" puts the ball there with that ground velocity after the delay,
+	 * so edge cases (out of bounds, a goal in the last second, a goal at half time) can be scripted headless.
+	 */
+	UFUNCTION(Exec)
+	void SoccerDebugBall(const FString& Args);
 
 	/** With a ball in the level, the human player takes the Cat nearest it; otherwise (test maps) the engine default pawn. */
 	virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
@@ -47,7 +102,7 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugEvents();
 
-	/** F5 / F6 in PIE: plays "Barge" or "Celebrate" on every SoccerCharacter (SEN-100). */
+	/** F5 / F6 in PIE: plays "Barge", "Pass", "Shot" or (anything else) the celebration on every SoccerCharacter (SEN-100, SEN-152). */
 	UFUNCTION(Exec)
 	void SoccerDebugMontage(const FString& Which);
 
@@ -64,18 +119,73 @@ public:
 
 	/**
 	 * -ExecCmds: hands every character to the AI (no human) and logs score, time to first goal and clumping every 5 s.
-	 * shortcut: after a goal it puts the ball back on the centre spot and resumes play after 2 s. SEN-108 replaces that.
+	 * The match flow (SEN-108) handles goals and resets as in a real match; this only logs the score, phases and events.
 	 */
 	UFUNCTION(Exec)
 	void SoccerDebugAIMatch();
 
+	/**
+	 * -ExecCmds (SEN-109): after a short warm-up, samples frame, game, render and GPU time for this many seconds,
+	 * logs avg / 1% low / worst, then quits. Use with SoccerDebugAIMatch on a real (non -nullrhi) -game run.
+	 */
+	UFUNCTION(Exec)
+	void SoccerDebugPerf(const FString& Seconds = TEXT("30"));
+
+	/** -ExecCmds with -benchmark -fps=20: saves one screenshot per frame for this many seconds (PERFCLIP_nnnn), then quits. */
+	UFUNCTION(Exec)
+	void SoccerDebugClip(const FString& Seconds = TEXT("20"));
+
 protected:
+	int32 ClipFrames = 0, ClipFrame = 0;
+	FDelegateHandle ClipHandle;
+	FTimerHandle PerfTimer;
+	FDelegateHandle PerfFrameHandle;
+	TArray<float> PerfFrameMs, PerfGameMs, PerfRenderMs, PerfGpuMs;
+	void SamplePerfFrame();
+	void FinishPerf();
+
 	UFUNCTION()
 	void OnAIMatchEvent(EMatchEvent Event, FVector Location);
+	UFUNCTION()
+	void OnAIPhase(EMatchPhase Phase);
+	UFUNCTION()
+	void OnAIScore(int32 Cats, int32 Ducks);
+	UFUNCTION()
+	void OnAITime(float SecondsLeft);
 	void ReportAIMatch();
 
 	ASoccerGameState* GetSoccerState() const;
+	ASoccerBall* GetBall();
 	void TickMatchClock();
+
+	// ---- Match flow (SEN-108) ----
+	/** 0-0, first half, Cats kick off. */
+	void StartMatch();
+	/** Resets players and ball for a restart, shows the Kickoff event, and starts play after KickoffDelaySeconds. */
+	void StartKickoff(ETeam KickingTeam);
+	UFUNCTION()
+	void BeginPlaying();
+	UFUNCTION()
+	void KickoffAfterGoal();
+	void EndHalf();
+	UFUNCTION()
+	void StartSecondHalf();
+	/** Puts everyone on their formation spot, facing their attack direction, and stops them. */
+	void ResetPositions();
+	/** Freezes (or releases) every character's movement while the match is not being played. */
+	void SetCharactersFrozen(bool bFrozen);
+	/** Swaps (or restores) the ends: mirrors the formation spots and flips which goal each team scores in. */
+	void SetSidesSwapped(bool bSwapped);
+	/** Ball on BallSpot, handed to the nearest outfielder of Team, standing just behind it facing Facing. */
+	bool GiveBall(ETeam Team, const FVector& BallSpot, const FVector& Facing);
+
+	FTimerHandle PhaseTimer;
+	bool bDebugShots = false;
+	int32 DebugFrameIndex = 0;
+	float DebugShotsEndTime = -1.f;
+	ETeam PendingKickoffTeam = ETeam::Cat;
+	TWeakObjectPtr<ASoccerBall> CachedBall;
+	int32 AITimeTicks = 0;
 
 	FTimerHandle ClockTimer;
 	FTimerHandle DebugShotTimer;

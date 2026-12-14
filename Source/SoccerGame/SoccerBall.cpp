@@ -32,6 +32,7 @@ ASoccerBall::ASoccerBall()
 void ASoccerBall::AttachToDribbler(ASoccerCharacter* Character)
 {
 	Dribbler = Character;
+	LastToucher = Character;
 }
 
 void ASoccerBall::Release()
@@ -42,6 +43,7 @@ void ASoccerBall::Release()
 void ASoccerBall::Kick(FVector Velocity, ASoccerCharacter* Kicker)
 {
 	Release();
+	LastToucher = Kicker;
 	IgnoredKicker = Kicker;
 	IgnoreKickerUntil = GetWorld()->GetTimeSeconds() + KickerIgnoreTime;
 	Mesh->SetPhysicsLinearVelocity(Velocity);
