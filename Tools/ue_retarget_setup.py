@@ -2,13 +2,19 @@
 
 Run inside the UE editor after ue_import_maya.py. Output: /Game/Retarget/ (rigs) and
 /Game/Animations/Maya/<Character>/ (retargeted clips on metahuman_base_skel).
+
+Re-running is additive: the IK rigs and retargeter are left alone once they exist, and only clips that
+have no retargeted output yet are processed. Set MAYA_REIMPORT=1 in the environment to rebuild everything.
 """
+import os
+
 import unreal
 
 RT = "/Game/Retarget"
 ASSET_TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
 EAL = unreal.EditorAssetLibrary
 SRC, TGT = unreal.RetargetSourceOrTarget.SOURCE, unreal.RetargetSourceOrTarget.TARGET
+REBUILD = os.environ.get("MAYA_REIMPORT") == "1"
 
 # Per character: Maya rig folder, MetaHuman body mesh, AdvancedSkeleton chain table.
 # Chain names follow UE's MetaHuman auto-chains so exact auto-mapping pairs them; unmatched MH chains (metacarpals) stay unmapped.
@@ -56,11 +62,9 @@ def as_chains(c, existing):
                 chains.append((side + ue, a + "1" + s, a + "3" + s))
     return chains
 
-def build(name, c):
-    maya_mesh = unreal.load_asset(c["maya"] + "/" + c["maya"].rsplit("/", 1)[-1] + "_SKM")
-    mh_mesh = unreal.load_asset(c["mh_body"])
-    clips = [a for a in EAL.list_assets(c["maya"] + "/Anims", recursive=False) if isinstance(unreal.load_asset(a), unreal.AnimSequence)]
-    existing = {str(n).lower() for n in unreal.AnimationLibrary.get_animation_track_names(unreal.load_asset(clips[0]))}
+def setup_retargeter(name, c, maya_mesh, mh_mesh, first_clip):
+    """Build the two IK rigs and the retargeter (AS -> MH) for one character; returns the retargeter."""
+    existing = {str(n).lower() for n in unreal.AnimationLibrary.get_animation_track_names(first_clip)}
 
     # Target: MetaHuman body, auto-characterized by UE.
     ik_mh = get_or_create("IK_MH_" + name, RT, unreal.IKRigDefinition, unreal.IKRigDefinitionFactory())
@@ -97,11 +101,28 @@ def build(name, c):
     unreal.log("RTG %s mapping: %s" % (name, mapping))
     for a in (ik_mh, ik_as, rtg):
         EAL.save_loaded_asset(a)
+    return rtg
+
+def build(name, c):
+    maya_mesh = unreal.load_asset(c["maya"] + "/" + c["maya"].rsplit("/", 1)[-1] + "_SKM")
+    mh_mesh = unreal.load_asset(c["mh_body"])
+    out_dir = "/Game/Animations/Maya/" + name
+    clips = [a for a in EAL.list_assets(c["maya"] + "/Anims", recursive=False) if isinstance(unreal.load_asset(a), unreal.AnimSequence)]
+    todo = [a for a in clips if REBUILD or not EAL.does_asset_exist("%s/AS_%s_%s" % (out_dir, name, a.rsplit("/", 1)[-1].split(".")[0]))]
+    unreal.log("RTG %s: %d imported clips, %d to retarget" % (name, len(clips), len(todo)))
+    if not todo:
+        return
+
+    rtg_path = "%s/RTG_AS_to_MH_%s" % (RT, name)
+    if REBUILD or not EAL.does_asset_exist(rtg_path):
+        rtg = setup_retargeter(name, c, maya_mesh, mh_mesh, unreal.load_asset(clips[0]))
+    else:
+        rtg = unreal.load_asset(rtg_path)  # never edited by hand; rebuilt only with MAYA_REIMPORT=1
 
     # shortcut: duplicate_and_retarget is deprecated in 5.8 (RunBatchRetarget replaces it); swap when it breaks.
     out = unreal.IKRetargetBatchOperation.duplicate_and_retarget(
-        [unreal.EditorAssetLibrary.find_asset_data(a) for a in clips], maya_mesh, mh_mesh, rtg,
-        prefix="AS_%s_" % name, target_path="/Game/Animations/Maya/" + name,
+        [unreal.EditorAssetLibrary.find_asset_data(a) for a in todo], maya_mesh, mh_mesh, rtg,
+        prefix="AS_%s_" % name, target_path=out_dir,
         include_referenced_assets=False, overwrite_existing_files=True)
     for o in out:
         EAL.save_asset(str(o.package_name))
