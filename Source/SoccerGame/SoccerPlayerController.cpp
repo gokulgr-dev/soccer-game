@@ -124,6 +124,7 @@ void ASoccerPlayerController::OnPossess(APawn* InPawn)
 		SetViewTarget(FollowCamera);
 	}
 	ShootPressTime = -1.f; // a charge started on the old player doesn't carry over
+	for (float& Until : BufferedUntil) { Until = -1.f; } // nor does a buffered pass or tackle
 }
 
 ASoccerCharacter* ASoccerPlayerController::GetSoccerPawn() const
@@ -176,9 +177,34 @@ void ASoccerPlayerController::OnSprintStopped(const FInputActionValue&)
 	if (ASoccerCharacter* C = GetSoccerPawn()) { C->SetSprinting(false); }
 }
 
+bool ASoccerPlayerController::TryBuffered(EBufferedAction Action)
+{
+	ASoccerCharacter* C = IsPlayAllowed() ? GetSoccerPawn() : nullptr;
+	if (!C)
+	{
+		return false;
+	}
+	switch (Action)
+	{
+	case EBufferedAction::Pass:       return C->Pass(GetAimDirection());
+	case EBufferedAction::Tackle:     return C->Tackle(false);
+	case EBufferedAction::Aggressive: return C->Tackle(true);
+	}
+	return false;
+}
+
+void ASoccerPlayerController::PressBuffered(EBufferedAction Action)
+{
+	// A press that fails (ball not reached yet, still cooling down) is retried for InputBufferTime, so a slightly early press isn't lost.
+	if (!TryBuffered(Action))
+	{
+		BufferedUntil[static_cast<int32>(Action)] = GetWorld()->GetTimeSeconds() + InputBufferTime;
+	}
+}
+
 void ASoccerPlayerController::OnPass(const FInputActionValue&)
 {
-	if (ASoccerCharacter* C = IsPlayAllowed() ? GetSoccerPawn() : nullptr) { C->Pass(GetAimDirection()); }
+	PressBuffered(EBufferedAction::Pass);
 }
 
 void ASoccerPlayerController::OnShootStarted(const FInputActionValue&)
@@ -205,12 +231,17 @@ void ASoccerPlayerController::OnShootReleased(const FInputActionValue&)
 
 void ASoccerPlayerController::OnTackle(const FInputActionValue&)
 {
-	if (ASoccerCharacter* C = IsPlayAllowed() ? GetSoccerPawn() : nullptr) { C->Tackle(); }
+	PressBuffered(EBufferedAction::Tackle);
 }
 
 void ASoccerPlayerController::OnAggressiveTackle(const FInputActionValue&)
 {
-	UE_LOG(LogSoccerInput, Display, TEXT("Aggressive tackle: Phase 3 (SEN-112)"));
+	PressBuffered(EBufferedAction::Aggressive);
+}
+
+float ASoccerPlayerController::GetShootCharge() const
+{
+	return (ShootPressTime < 0.f || !IsPlayAllowed()) ? 0.f : FMath::Clamp((GetWorld()->GetTimeSeconds() - ShootPressTime) / ShootChargeTime, 0.f, 1.f);
 }
 
 void ASoccerPlayerController::OnSwitch(const FInputActionValue&)
@@ -305,16 +336,38 @@ void ASoccerPlayerController::UpdateCamera(float DeltaTime, bool bSnap)
 	{
 		return;
 	}
+	if (bCameraParked)
+	{
+		FollowCamera->SetActorTransform(ParkedCamera);
+		return;
+	}
 	const FVector Focus = CameraFocus();
 	const FVector Wanted = Focus + CameraOffset;
 	const FVector Location = bSnap ? Wanted : FMath::VInterpTo(FollowCamera->GetActorLocation(), Wanted, DeltaTime, CameraLag);
 	FollowCamera->SetActorLocationAndRotation(Location, (Focus - Wanted).Rotation()); // fixed angle: only the position lags
 }
 
+void ASoccerPlayerController::SoccerCamAt(float X, float Y, float Z, float Pitch, float Yaw)
+{
+	bCameraParked = true; // applied in UpdateCamera: the camera may not exist yet when this runs from -ExecCmds
+	ParkedCamera = FTransform(FRotator(Pitch, Yaw, 0.f), FVector(X, Y, Z));
+	FTimerHandle Handle;
+	GetWorldTimerManager().SetTimer(Handle, []() { FScreenshotRequest::RequestScreenshot(TEXT("CAMAT"), false, false); }, 2.f, false);
+	UE_LOG(LogSoccerInput, Display, TEXT("SoccerCamAt: camera parked at (%.0f, %.0f, %.0f), screenshot in 2 s"), X, Y, Z);
+}
+
 void ASoccerPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
 	UpdateCamera(DeltaTime, false);
+	const float Now = GetWorld()->GetTimeSeconds();
+	for (int32 i = 0; i < BufferedUntil.Num(); ++i)
+	{
+		if (Now < BufferedUntil[i] && TryBuffered(static_cast<EBufferedAction>(i)))
+		{
+			BufferedUntil[i] = -1.f;
+		}
+	}
 	// Shift held through a goal freeze: the freeze cleared sprint and no new key press will come, so restore it on resume.
 	const bool bAllowed = IsPlayAllowed();
 	if (bAllowed && !bWasPlayAllowed && bSprintHeld)
@@ -478,6 +531,9 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 			Me->SetSprinting(false);
 			const bool bWon = !Ball->Dribbler || Ball->Dribbler->Team == Me->Team;
 			Next(TEXT("tackle wins the ball"), bWon);
+			const bool bSlid = Me->Tackle(true);
+			Next(TEXT("slide tackle opens its window"), bSlid && Me->IsTackling());
+			Next(TEXT("slide tackle refused during recovery"), !Me->Tackle(true));
 			UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugControls RESULT done (check the step lines above for FAIL)"));
 			EndDebugControls();
 		}
