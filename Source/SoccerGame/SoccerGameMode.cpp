@@ -640,10 +640,12 @@ void ASoccerGameMode::SoccerDebugEvents()
 
 void ASoccerGameMode::SoccerDebugMontage(const FString& Which)
 {
-	const bool bBarge = Which.Equals(TEXT("Barge"), ESearchCase::IgnoreCase);
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		UAnimMontage* Montage = bBarge ? It->BargeMontage : It->CelebrationMontage;
+		UAnimMontage* Montage = It->CelebrationMontage;
+		if (Which.Equals(TEXT("Barge"), ESearchCase::IgnoreCase)) Montage = It->BargeMontage;
+		else if (Which.Equals(TEXT("Pass"), ESearchCase::IgnoreCase)) Montage = It->PassMontage;
+		else if (Which.Equals(TEXT("Shot"), ESearchCase::IgnoreCase)) Montage = It->ShotMontage;
 		const float Length = It->PlaySoccerMontage(Montage);
 		UE_LOG(LogTemp, Display, TEXT("SoccerDebugMontage %s on %s: %s"), *Which, *It->GetName(),
 			Length > 0.f ? *FString::Printf(TEXT("%.2fs"), Length) : TEXT("FAILED (no montage set or wrong slot)"));

@@ -44,7 +44,8 @@ MAYA = "/Game/Animations/Maya"
 # Montage sources. Maya clips are the _RM copies (frame 0 at the origin facing +Y, travel on root); the raw shot-space
 # clips would carry the mesh away from its capsule. Both barges come from SH23 (a matched pair, 1.9 s); the Cat shot is
 # SH01's kick toward goal (1.1 s); the Cat celebration is SH33 (3.6 s, runs into the 3 s CelebrationSeconds freeze).
-# SEN-152 batch 1b: no Maya shot holds a Duck celebration, so the Duck uses the client's Duck_MH_01 Celebration_04. The
+# SEN-152 batch 1b: no Maya shot holds a Duck celebration, so the Duck uses a root-motion copy of the client's Duck_MH_01
+# Celebration_04 (duck_celebration_copy() below makes it). The
 # Cat pass (SH35), Duck shot (SH18) and Duck pass (SH15, the duck plays the ball on) are the nearest film moves; they are
 # not dedicated gameplay clips. To change a source: delete the AM_*.uasset (editor closed) and rerun.
 SOURCES = {
@@ -56,7 +57,7 @@ SOURCES = {
     },
     "Duck": {
         "Barge": MAYA + "/Duck/AS_Duck_Barge_04_RM",
-        "Celebration": "/Game/Animations/03_AA_Soccer_Player_Celebration_04_Anim",
+        "Celebration": MAYA + "/Duck/AS_Duck_Celebrate_RM",
         "Shot": MAYA + "/Duck/AS_Duck_Shot_01_RM",
         "Pass": MAYA + "/Duck/AS_Duck_Pass_01_RM",
     },
@@ -203,7 +204,20 @@ def build_player(char, cfg, abp, bs, scale, montages):
     unreal.log("SEN100 %s ready: AnimSpeedScale=%.2f" % (path, scale))
 
 
+def duck_celebration_copy():
+    """Celebration_04 runs ~6.5 m on its root bone with root motion off, so as a montage the mesh ran away from its capsule.
+    A Duck-only copy with root motion on makes the capsule follow, like the Cat's _RM celebration. The client's asset is untouched."""
+    dst = SOURCES["Duck"]["Celebration"]
+    if not EAL.does_asset_exist(dst):
+        src = "/Game/Animations/03_AA_Soccer_Player_Celebration_04_Anim"
+        assert EAL.duplicate_asset(src, dst), "could not copy " + src
+    anim = unreal.load_asset(dst)
+    anim.set_editor_property("enable_root_motion", True)
+    save(anim)
+
+
 def main():
+    duck_celebration_copy()
     abp = build_abp()
     built = {}
     for char, cfg in CHARS.items():
