@@ -5,6 +5,7 @@ Does not save L_Match, Showcase, or Test_SH04, and does not touch C++ or Config.
 """
 import math
 import os
+import random
 import struct
 import traceback
 import zlib
@@ -25,6 +26,11 @@ GOAL_X = 3100.0
 GOAL_INNER_W = 732.0
 GOAL_INNER_H = 244.0
 POST = 12.0
+# The ball assets are loaded by the game code (ASoccerBall), so the editor can not delete them; they only change when BALL_RADIUS does.
+KEEP_BALL = os.environ.get("P1_REBUILD_BALL") != "1"
+NET_DEPTH = 200.0  # how far the net runs behind the goal line
+NET_STRAND = 1.6
+NET_SPACING = 15.0
 BALL_RADIUS = 25.0  # 50 cm diameter: arcade ball, reads at broadcast distance
 GROUND_SIZE = 1000000.0  # 10 km, so the ground edge sits below the horizon from every seat (SEN-140 #1)
 PITCH_TEX_W, PITCH_TEX_H = 4096, 2048  # power of two, so the pitch texture gets mips (SEN-140 #4)
@@ -138,6 +144,35 @@ def paint_circle(rgb, width, height, cx, cy, radius, color, sx, sy, filled=False
                 rgb[i:i + 3] = color
 
 
+class NoiseLayer(object):
+    """Smooth value noise in 0..1 over a width x height texture; cell_x/cell_y are the lattice spacing in texels."""
+
+    def __init__(self, width, height, cell_x, cell_y, seed):
+        rnd = random.Random(seed)
+        self.cell_y = cell_y
+        gw = int(width / cell_x) + 2
+        gh = int(height / cell_y) + 2
+        self.lattice = [[rnd.random() for _ in range(gw + 1)] for _ in range(gh + 1)]
+        self.ix = []
+        self.fx = []
+        for px in range(width):
+            g = px / cell_x
+            i = int(g)
+            f = g - i
+            self.ix.append(i)
+            self.fx.append(f * f * (3.0 - 2.0 * f))
+
+    def row(self, py):
+        g = py / self.cell_y
+        iy = int(g)
+        f = g - iy
+        f = f * f * (3.0 - 2.0 * f)
+        a = self.lattice[iy]
+        b = self.lattice[iy + 1]
+        mixed = [a[k] * (1.0 - f) + b[k] * f for k in range(len(a))]
+        return [mixed[i] * (1.0 - t) + mixed[i + 1] * t for i, t in zip(self.ix, self.fx)]
+
+
 def build_pitch_texture(path):
     # About 2.6 x 3.3 cm per texel, so 12 cm lines cover at least three texels.
     width, height = PITCH_TEX_W, PITCH_TEX_H
@@ -147,10 +182,23 @@ def build_pitch_texture(path):
     grass_b = bytes((46, 122, 52))
     white = bytes((236, 236, 228))
     rgb = bytearray(width * height * 3)
+    # Grass detail so the pitch isn't flat bands: patches (~4 m), blade streaks along the mowing direction (~1.4 m x 6 cm)
+    # and fine grain, each a smooth value noise multiplied onto the stripe colour.
+    layers = [NoiseLayer(width, height, 300.0, 300.0, 11), NoiseLayer(width, height, 90.0, 3.0, 23), NoiseLayer(width, height, 1.6, 1.6, 37)]
+    weights = (0.20, 0.16, 0.12)
     for py in range(height):
         wy = (py + 0.5) * sy - PITCH_WID * 0.5
         stripe = int(math.floor((wy + PITCH_WID * 0.5) / 300.0)) % 2
-        fill_row(rgb, width, py, grass_b if stripe else grass_a)
+        base = grass_b if stripe else grass_a
+        rows = [layer.row(py) for layer in layers]
+        out = bytearray(width * 3)
+        for px in range(width):
+            f = 1.0 + weights[0] * (rows[0][px] - 0.5) + weights[1] * (rows[1][px] - 0.5) + weights[2] * (rows[2][px] - 0.5)
+            i = px * 3
+            out[i] = min(255, int(base[0] * f))
+            out[i + 1] = min(255, int(base[1] * f))
+            out[i + 2] = min(255, int(base[2] * f))
+        rgb[py * width * 3:(py + 1) * width * 3] = out
 
     def hline(y, x0, x1):
         paint_rect(rgb, width, height, x0, y - LINE_HALF, x1, y + LINE_HALF, white, sx, sy)
@@ -529,6 +577,35 @@ def build_goal_mesh():
     return static_mesh
 
 
+def build_net_strands(mesh):
+    """A box of thin strands behind the goal line (goal-local frame: depth runs toward -X), so the goal has a visible net with depth."""
+    depth, width, height = NET_DEPTH, GOAL_INNER_W, GOAL_INNER_H
+    s = NET_STRAND
+
+    def steps(lo, hi):
+        n = max(1, int(round((hi - lo) / NET_SPACING)))
+        return [lo + (hi - lo) * i / n for i in range(n + 1)]
+
+    ys = steps(-width * 0.5, width * 0.5)
+    zs = steps(0.0, height)
+    xs = steps(-depth, -POST)
+    x_mid = -(depth + POST) * 0.5
+    x_len = depth - POST
+    for y in ys:  # back panel verticals, top panel strands along X
+        append_box(mesh, (-depth, y, height * 0.5), (s, s, height))
+        append_box(mesh, (x_mid, y, height), (x_len, s, s))
+    for z in zs:  # back panel horizontals
+        append_box(mesh, (-depth, 0.0, z), (s, width, s))
+    for x in xs:  # top panel strands along Y
+        append_box(mesh, (x, 0.0, height), (s, width, s))
+    for side in (-1.0, 1.0):
+        y = side * width * 0.5
+        for x in xs:
+            append_box(mesh, (x, y, height * 0.5), (s, s, height))
+        for z in zs:
+            append_box(mesh, (x_mid, y, z), (x_len, s, s))
+
+
 def write_goal_boxes(static_mesh, pieces):
     body = static_mesh.get_editor_property("body_setup")
     agg = body.get_editor_property("agg_geom")
@@ -553,7 +630,7 @@ def build_primitive_mesh(asset_path, kind):
     elif kind == "stand":
         append_box(mesh, (0.0, 0.0, 0.0), (200.0, 80.0, 50.0), origin="Base")
     elif kind == "net":
-        append_box(mesh, (0.0, 0.0, 0.0), (2.0, GOAL_INNER_W, GOAL_INNER_H))
+        build_net_strands(mesh)
     elif kind == "lamp":
         append_box(mesh, (0.0, 0.0, 0.0), (20.0, 70.0, 24.0))
     elif kind == "ball":
@@ -647,8 +724,7 @@ def place_level(meshes, materials):
         goal = spawn(unreal.StaticMeshActor, (x, 0.0, 0.0), (0.0, yaw, 0.0), label)
         goal.static_mesh_component.set_static_mesh(meshes["goal"])
         goals.append(goal)
-        net_x = x - 14.0 if x < 0.0 else x + 14.0
-        net = spawn(unreal.StaticMeshActor, (net_x, 0.0, GOAL_INNER_H * 0.5), (0.0, yaw, 0.0), label.replace("Goal", "GoalNet"))
+        net = spawn(unreal.StaticMeshActor, (x, 0.0, 0.0), (0.0, yaw, 0.0), label.replace("Goal", "GoalNet"))
         net.static_mesh_component.set_static_mesh(meshes["net"])
         # A profile, not set_collision_enabled: the BlockAll profile re-applies on load (SEN-140 #5).
         net.static_mesh_component.set_collision_profile_name("NoCollision")
@@ -933,27 +1009,30 @@ def main():
         BALL_DIR + "/MI_Ball",
         BALL_DIR + "/T_Ball_Panels",
     ]
+    if KEEP_BALL:
+        owned = [p for p in owned if not p.startswith(BALL_DIR)]
     for path in owned:
         delete_if_present(path)
 
     pitch_png = os.path.join(SRC_DIR, "T_Pitch_Albedo.png")
     ball_png = os.path.join(SRC_DIR, "T_Ball_Panels.png")
     build_pitch_texture(pitch_png)
-    build_ball_texture(ball_png)
+    if not KEEP_BALL:
+        build_ball_texture(ball_png)
     pitch_tex = import_texture(pitch_png, PITCH_DIR, "T_Pitch_Albedo")
-    ball_tex = import_texture(ball_png, BALL_DIR, "T_Ball_Panels")
+    ball_tex = None if KEEP_BALL else import_texture(ball_png, BALL_DIR, "T_Ball_Panels")
 
     m_pitch = make_pitch_material(pitch_tex)
     mi_pitch = make_instance("MI_Pitch", PITCH_DIR, m_pitch)
     m_ground = make_constant_material("M_Ground", STADIUM_DIR, (0.06, 0.09, 0.04), 0.95)
     m_goal = make_constant_material("M_Goal", STADIUM_DIR, (0.92, 0.92, 0.90), 0.38)
     mi_goal = make_instance("MI_Goal", STADIUM_DIR, m_goal)
-    m_net = make_constant_material("M_Net", STADIUM_DIR, (0.85, 0.85, 0.82), 0.6, translucent=True)
+    m_net = make_constant_material("M_Net", STADIUM_DIR, (0.85, 0.85, 0.82), 0.6, two_sided=True)
     m_concrete = make_constant_material("M_Concrete", STADIUM_DIR, (0.42, 0.42, 0.40), 0.88)
     m_flood = make_constant_material("M_Floodlight", STADIUM_DIR, (0.03, 0.03, 0.035), 0.45)
     m_lamp = make_constant_material("M_FloodlightLamp", STADIUM_DIR, (0.05, 0.05, 0.05), 0.3, emissive=(1.0, 0.94, 0.78), emissive_scale=LAMP_EMISSIVE)
-    m_ball = make_ball_material(ball_tex)
-    mi_ball = make_instance("MI_Ball", BALL_DIR, m_ball)
+    m_ball = None if KEEP_BALL else make_ball_material(ball_tex)
+    mi_ball = None if KEEP_BALL else make_instance("MI_Ball", BALL_DIR, m_ball)
 
     meshes = {
         "pitch": build_primitive_mesh(PITCH_DIR + "/SM_Pitch", "pitch"),
@@ -963,7 +1042,7 @@ def main():
         "stand": build_primitive_mesh(STADIUM_DIR + "/SM_StandBlock", "stand"),
         "flood": build_primitive_mesh(STADIUM_DIR + "/SM_Floodlight", "floodlight"),
         "lamp": build_primitive_mesh(STADIUM_DIR + "/SM_FloodlightLamp", "lamp"),
-        "ball": build_primitive_mesh(BALL_DIR + "/SM_Ball", "ball"),
+        "ball": None if KEEP_BALL else build_primitive_mesh(BALL_DIR + "/SM_Ball", "ball"),
     }
     assign_material(meshes["pitch"], mi_pitch)
     assign_material(meshes["ground"], m_ground)
@@ -972,7 +1051,8 @@ def main():
     assign_material(meshes["stand"], m_concrete)
     assign_material(meshes["flood"], m_flood)
     assign_material(meshes["lamp"], m_lamp)
-    assign_material(meshes["ball"], mi_ball)
+    if not KEEP_BALL:
+        assign_material(meshes["ball"], mi_ball)
 
     net_body = meshes["net"].get_editor_property("body_setup")
     try:

@@ -3,6 +3,7 @@
 #include "SoccerCharacter.h"
 #include "SoccerBall.h"
 #include "SoccerPlayerController.h"
+#include "SoccerHUD.h"
 #include "AI/SoccerAIController.h"
 #include "AI/SoccerFormation.h"
 #include "SoccerGoal.h"
@@ -28,6 +29,7 @@ ASoccerGameMode::ASoccerGameMode()
 	PrimaryActorTick.bCanEverTick = true; // out-of-bounds check
 	GameStateClass = ASoccerGameState::StaticClass();
 	PlayerControllerClass = ASoccerPlayerController::StaticClass();
+	HUDClass = ASoccerHUD::StaticClass();
 
 	static ConstructorHelpers::FClassFinder<ASoccerCharacter> Cat(TEXT("/Game/Characters/Player/BP_Cat_Player"));
 	static ConstructorHelpers::FClassFinder<ASoccerCharacter> Duck(TEXT("/Game/Characters/Player/BP_Duck_Player"));

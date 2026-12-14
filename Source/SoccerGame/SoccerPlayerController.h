@@ -19,7 +19,7 @@ struct FInputActionValue;
  *   Pass        E / A
  *   Shoot       Space / B (hold to charge, 0-1 s)
  *   Tackle      Q / X
- *   Aggressive  F / Y                   Phase 3 (SEN-112); bound but only logs for now
+ *   Aggressive  F / Y                   slide tackle (SEN-112): longer reach, slower recovery
  *   Switch      Tab / LB                to the teammate nearest the ball
  *
  * shortcut: the camera is a stand-in for SEN-115's broadcast camera; replace FollowCamera there.
@@ -94,6 +94,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "5", ClampMax = "170"))
 	float CameraFOV = 50.f;
 
+	/** A pass or tackle press that can't act yet is retried for this long (s). */
+	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0"))
+	float InputBufferTime = 0.15f;
+
+	/** 0..1 charge of a held Shoot press (0 when not held), for the HUD. */
+	UFUNCTION(BlueprintPure, Category = "Soccer")
+	float GetShootCharge() const;
+
 	/** Possesses the teammate nearest the ball (not the current player). False if there is none. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	bool SwitchPlayer();
@@ -109,6 +117,10 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugControls(const FString& Option = TEXT(""));
 
+	/** QA: parks the camera at a world position and rotation (stops following) and saves Saved/Screenshots/.../CAMAT.png 2 s later. */
+	UFUNCTION(Exec)
+	void SoccerCamAt(float X, float Y, float Z, float Pitch, float Yaw);
+
 	/** The candidate nearest Target, skipping Exclude. INDEX_NONE if none. Static for the automation test. */
 	static int32 ChooseNearest(const FVector& Target, const TArray<FVector>& Candidates, int32 Exclude);
 
@@ -119,6 +131,11 @@ protected:
 	virtual void PlayerTick(float DeltaTime) override;
 
 private:
+	enum class EBufferedAction : uint8 { Pass, Tackle, Aggressive };
+	bool TryBuffered(EBufferedAction Action);
+	void PressBuffered(EBufferedAction Action);
+	TStaticArray<float, 3> BufferedUntil = TStaticArray<float, 3>(-1.f);
+
 	void OnMove(const FInputActionValue& Value);
 	void OnMoveStopped(const FInputActionValue& Value);
 	void OnSprintStarted(const FInputActionValue& Value);
@@ -147,6 +164,8 @@ private:
 	FVector2D MoveInput = FVector2D::ZeroVector;
 	bool bSprintHeld = false;
 	bool bWasPlayAllowed = true;
+	bool bCameraParked = false;
+	FTransform ParkedCamera;
 	float ShootPressTime = -1.f;
 
 	// SoccerDebugControls

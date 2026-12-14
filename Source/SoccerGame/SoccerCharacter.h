@@ -146,6 +146,23 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float TackleKnockSpeed = 800.f;
 
+	/** Aggressive (slide) tackle, SEN-112: a longer lunge and window and more reach than the standing tackle, with a long recovery if it misses. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float AggressiveLungeSpeed = 1500.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float AggressiveWindow = 0.6f;
+
+	/** Added to BallReach while the aggressive window is open. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float AggressiveReachBonus = 70.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float AggressiveCooldown = 2.2f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float AggressiveKnockSpeed = 1100.f;
+
 	/** After stamina runs out, sprint comes back only above this fraction of MaxStamina (no on/off flicker at 0). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Movement", meta = (ClampMin = "0", ClampMax = "1"))
 	float SprintRecoverFraction = 0.25f;
@@ -183,9 +200,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "1"))
 	float MaxKickPlayRate = 3.f;
 
-	/** Standing tackle: a short lunge; an opponent's ball within reach during it comes loose. False while cooling down. */
+	/** Standing tackle: a short lunge; an opponent's ball within reach during it comes loose. bAggressive = slide tackle (longer, harder, slower recovery). False while cooling down. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
-	bool Tackle();
+	bool Tackle(bool bAggressive = false);
+
+	/** True while a tackle's winning window is open (for the AI and the HUD). */
+	UFUNCTION(BlueprintPure, Category = "Soccer")
+	bool IsTackling() const;
 
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	bool HasBall() const;
@@ -245,6 +266,8 @@ private:
 	bool bExhausted = false;
 	float TackleReadyTime = 0.f;
 	float TackleWindowEnd = 0.f;
+	float ActiveKnockSpeed = 0.f;
+	float ActiveReachBonus = 0.f;
 
 	/** Plays Montage and holds the kick until its KickContact notify; with no montage the ball goes now. Returns the montage length. */
 	float QueueKick(const FVector& Velocity, UAnimMontage* Montage);

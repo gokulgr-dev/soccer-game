@@ -179,12 +179,12 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 	{
 		ASoccerBall* Ball = GetBall();
 		if (Ball && Ball->Dribbler && Ball->Dribbler->Team != Team
-			&& FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach)
+			&& FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach + ActiveReachBonus)
 		{
 			ASoccerCharacter* Victim = Ball->Dribbler;
 			UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s wins the ball from %s"), *GetName(), *Victim->GetName());
 			// The victim is the one locked out of an instant re-pickup; the lunging tackler can collect it.
-			Ball->Kick(GetActorForwardVector() * TackleKnockSpeed, Victim);
+			Ball->Kick(GetActorForwardVector() * ActiveKnockSpeed, Victim);
 			Ball->LastToucher = this; // the tackler won it, so an out-of-bounds knock-on gives it to the other team
 			TackleWindowEnd = 0.f;
 			if (ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>())
@@ -388,19 +388,27 @@ bool ASoccerCharacter::Shoot(float Charge, FVector AimDir)
 	return true;
 }
 
-bool ASoccerCharacter::Tackle()
+bool ASoccerCharacter::IsTackling() const
+{
+	return GetWorld() && GetWorld()->GetTimeSeconds() < TackleWindowEnd;
+}
+
+bool ASoccerCharacter::Tackle(bool bAggressive)
 {
 	const float Now = GetWorld()->GetTimeSeconds();
 	if (Now < TackleReadyTime)
 	{
 		return false;
 	}
-	TackleReadyTime = Now + TackleCooldown;
-	TackleWindowEnd = Now + TackleWindow;
+	TackleReadyTime = Now + (bAggressive ? AggressiveCooldown : TackleCooldown);
+	TackleWindowEnd = Now + (bAggressive ? AggressiveWindow : TackleWindow);
+	ActiveKnockSpeed = bAggressive ? AggressiveKnockSpeed : TackleKnockSpeed;
+	ActiveReachBonus = bAggressive ? AggressiveReachBonus : 0.f;
 	// shortcut: lunge from code because montage root motion doesn't move the capsule yet (see PlaySoccerMontage).
-	LaunchCharacter(GetActorForwardVector() * TackleLungeSpeed, true, false);
-	const float Length = PlaySoccerMontage(BargeMontage);
-	UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s lunges, montage %.2fs"), *GetName(), Length);
+	LaunchCharacter(GetActorForwardVector() * (bAggressive ? AggressiveLungeSpeed : TackleLungeSpeed), true, false);
+	// The slide clip is the barge stand-in; the aggressive one plays it slower so the slide reads longer.
+	const float Length = PlaySoccerMontage(BargeMontage, bAggressive ? 0.8f : 1.f);
+	UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s %s, montage %.2fs"), *GetName(), bAggressive ? TEXT("slides") : TEXT("lunges"), Length);
 	return true;
 }
 
