@@ -3,6 +3,7 @@
 Run headless with the editor CLOSED (it creates assets and compiles Blueprints that a running editor may hold):
   UnrealEditor-Cmd.exe SoccerGame.uproject -run=pythonscript -script=Tools/ue_anim_bp_setup.py
 
+After a rerun, run Tools/ue_fix_blendspace.py: it lays the samples out on a grid and builds the blend space triangulation (without it the characters slide in the reference pose).
 Safe to rerun: blend space samples and montage settings are rewritten, Blueprints are reused, not duplicated again.
 The ABP's anim graph is NOT built here (Python can't place anim graph nodes); it is wired through the editor MCP.
 

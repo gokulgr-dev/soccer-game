@@ -379,6 +379,92 @@ void ASoccerPlayerController::PlayerTick(float DeltaTime)
 	{
 		TickDebugControls(DeltaTime);
 	}
+	if (bProbe)
+	{
+		TickAnimProbe(DeltaTime);
+	}
+}
+
+void ASoccerPlayerController::SoccerAnimProbe()
+{
+	bProbe = true;
+	ProbeTime = 0.f;
+	ProbePhase = 0;
+	ProbeGround = 0.f;
+	ProbeSamples = 0;
+	ProbeTravelMin = FLT_MAX;
+	ProbeTravelMax = -FLT_MAX;
+	ProbeFootPrev.Reset();
+	ProbeBackSpeeds.Reset();
+	SetDebugAIEnabled(false);
+	UE_LOG(LogSoccerInput, Display, TEXT("SoccerAnimProbe on: 3 s run toward +X, then 3 s sprint toward -X"));
+}
+
+void ASoccerPlayerController::TickAnimProbe(float DeltaTime)
+{
+	ASoccerCharacter* Me = GetSoccerPawn();
+	USkeletalMeshComponent* Mesh = Me ? Me->GetBodyMesh() : nullptr;
+	if (!Me || !Mesh || DeltaTime <= 0.f)
+	{
+		bProbe = false;
+		return;
+	}
+	if (!IsPlayAllowed())
+	{
+		return; // kickoff freeze
+	}
+	ProbeTime += DeltaTime;
+	Me->SetSprinting(ProbePhase == 1);
+	Me->AddMovementInput(FVector(ProbePhase == 1 ? -1.f : 1.f, 0.f, 0.f), 1.f); // the pitch is only 62 m long, so sprint back
+	if (ProbeTime < 1.2f)
+	{
+		return; // acceleration
+	}
+
+	// Foot velocity relative to the body along the direction of travel: a planted foot moves backward at the ground speed.
+	const FTransform ActorT = Me->GetActorTransform();
+	const FVector Fwd = Me->GetVelocity().GetSafeNormal2D();
+	for (const FName Bone : { FName("ball_l"), FName("ball_r") })
+	{
+		const FVector Local = ActorT.InverseTransformPositionNoScale(Mesh->GetBoneLocation(Bone));
+		if (const FVector* Prev = ProbeFootPrev.Find(Bone))
+		{
+			ProbeBackSpeeds.Add(-FVector::DotProduct(ActorT.GetRotation().RotateVector((Local - *Prev) / DeltaTime), Fwd));
+		}
+		ProbeFootPrev.Add(Bone, Local);
+	}
+	// A frozen pose (blend space with no triangulation) never changes: track how far a foot moves in component space.
+	const FVector Foot = Mesh->GetSocketTransform(FName("ball_l"), RTS_Component).GetLocation();
+	ProbeTravelMin = FMath::Min(ProbeTravelMin, Foot.X + Foot.Z);
+	ProbeTravelMax = FMath::Max(ProbeTravelMax, Foot.X + Foot.Z);
+	ProbeGround += Me->GetVelocity().Size2D();
+	++ProbeSamples;
+
+	if (ProbeTime >= (ProbePhase == 0 ? 3.f : 6.f))
+	{
+		ProbeBackSpeeds.Sort();
+		const float Ground = ProbeGround / FMath::Max(ProbeSamples, 1);
+		// The stance phase is the top of the backward speeds: the 90th percentile, robust to one noisy frame.
+		const float Stance = ProbeBackSpeeds.Num() ? ProbeBackSpeeds[FMath::Min(ProbeBackSpeeds.Num() - 1, int32(ProbeBackSpeeds.Num() * 0.9f))] : 0.f;
+		const float Ratio = Stance / FMath::Max(Ground, 1.f);
+		const float Travel = ProbeTravelMax - ProbeTravelMin;
+		const bool bOk = Travel > 1.f && Ratio >= 0.8f && Ratio <= 1.25f;
+		UE_LOG(LogSoccerInput, Display, TEXT("SoccerAnimProbe %s: %s. Ground %.0f cm/s, planted foot %.0f cm/s, ratio %.2f (want 0.8 to 1.25; below = sliding), foot travel %.1f cm (want > 1, 0 = frozen pose)"),
+			ProbePhase == 0 ? TEXT("run") : TEXT("sprint"), bOk ? TEXT("OK") : TEXT("FAIL"), Ground, Stance, Ratio, Travel);
+		ProbeGround = 0.f;
+		ProbeSamples = 0;
+		ProbeTravelMin = FLT_MAX;
+		ProbeTravelMax = -FLT_MAX;
+		ProbeBackSpeeds.Reset();
+		ProbeFootPrev.Reset();
+		if (++ProbePhase > 1)
+		{
+			bProbe = false;
+			Me->SetSprinting(false);
+			SetDebugAIEnabled(true);
+			UE_LOG(LogSoccerInput, Display, TEXT("SoccerAnimProbe done"));
+		}
+	}
 }
 
 void ASoccerPlayerController::SoccerDebugControls(const FString& Option)

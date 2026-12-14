@@ -117,6 +117,10 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugControls(const FString& Option = TEXT(""));
 
+	/** QA: runs then sprints the player and logs planted-foot speed against ground speed (1.0 = no foot sliding). */
+	UFUNCTION(Exec)
+	void SoccerAnimProbe();
+
 	/** QA: parks the camera at a world position and rotation (stops following) and saves Saved/Screenshots/.../CAMAT.png 2 s later. */
 	UFUNCTION(Exec)
 	void SoccerCamAt(float X, float Y, float Z, float Pitch, float Yaw);
@@ -165,6 +169,18 @@ private:
 	bool bSprintHeld = false;
 	bool bWasPlayAllowed = true;
 	bool bCameraParked = false;
+
+	// SoccerAnimProbe
+	void TickAnimProbe(float DeltaTime);
+	bool bProbe = false;
+	int32 ProbePhase = 0;
+	int32 ProbeSamples = 0;
+	float ProbeTime = 0.f;
+	float ProbeGround = 0.f;
+	float ProbeTravelMin = 0.f;
+	float ProbeTravelMax = 0.f;
+	TMap<FName, FVector> ProbeFootPrev;
+	TArray<float> ProbeBackSpeeds;
 	FTransform ParkedCamera;
 	float ShootPressTime = -1.f;
 
