@@ -428,7 +428,7 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 				}
 			}
 			if (!Duck) { Next(TEXT("give the Duck the ball"), false); EndDebugControls(); break; }
-			Ball->SetActorLocation(Duck->GetActorLocation() + Duck->GetActorForwardVector() * 60.f + FVector(0.f, 0.f, -79.f),
+			Ball->SetActorLocation(Duck->GetActorLocation() + Duck->GetActorForwardVector() * 60.f + FVector(0.f, 0.f, -65.f),
 				false, nullptr, ETeleportType::TeleportPhysics);
 			Ball->AttachToDribbler(Duck);
 			DebugOpponent = Duck;

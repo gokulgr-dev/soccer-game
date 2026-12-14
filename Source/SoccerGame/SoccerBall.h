@@ -26,7 +26,7 @@ public:
 
 	/** A running player this close (2D, cm) to a free ball starts dribbling it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
-	float PickupRadius = 80.f;
+	float PickupRadius = 110.f;
 
 	/** The player must be moving at least this fast (cm/s) to pick the ball up. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
@@ -42,10 +42,10 @@ public:
 
 	/** Where the ball is steered to: this far ahead of the dribbler (cm), further while sprinting. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
-	float DribbleLead = 60.f;
+	float DribbleLead = 90.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
-	float SprintDribbleLead = 110.f;
+	float SprintDribbleLead = 150.f;
 
 	/** How hard the ball is pulled to the lead point, 1/s. Higher = tighter control. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
@@ -53,7 +53,7 @@ public:
 
 	/** The dribble is lost when the ball gets this far (2D, cm) from the dribbler. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
-	float DribbleBreakDistance = 150.f;
+	float DribbleBreakDistance = 210.f;
 
 	/** The last kicker can't pick the ball straight back up for this long (s), so a pass leaves their feet. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))

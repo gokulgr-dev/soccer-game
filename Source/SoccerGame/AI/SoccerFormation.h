@@ -5,15 +5,15 @@
 #include "SoccerTypes.h"
 #include "SoccerFormation.generated.h"
 
-/** Pitch 10500 x 6800 cm centred on the origin (Tools/ue_build_match_art.py). Goal lines at X = +-HalfLength. */
+/** Arcade pitch 6200 x 3900 cm centred on the origin (Tools/ue_build_match_art.py). Goal lines at X = +-HalfLength. */
 namespace SoccerPitch
 {
-	constexpr float HalfLength = 5250.f;
-	constexpr float HalfWidth = 3400.f;
-	/** Goal mouth (7.32 m x 2.44 m, the ASoccerGoal trigger) and the Z the ball rests at on the grass (22 cm ball). */
+	constexpr float HalfLength = 3100.f;
+	constexpr float HalfWidth = 1950.f;
+	/** Goal mouth (7.32 m x 2.44 m, the ASoccerGoal trigger) and the Z the ball rests at on the grass (50 cm arcade ball). */
 	constexpr float GoalHalfWidth = 366.f;
 	constexpr float GoalHeight = 244.f;
-	constexpr float BallRestZ = 11.f;
+	constexpr float BallRestZ = 25.f;
 	/** The centre spot is the world origin (the pitch is centred on it). */
 	inline const FVector CentreSpot = FVector(0.f, 0.f, BallRestZ);
 }

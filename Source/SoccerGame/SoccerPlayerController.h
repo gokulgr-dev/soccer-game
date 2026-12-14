@@ -62,21 +62,21 @@ public:
 
 	/** Camera position relative to the point it watches: out past the +Y touchline and up, so screen right is +X. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera")
-	FVector CameraOffset = FVector(0.f, 2600.f, 1500.f);
+	FVector CameraOffset = FVector(0.f, 1350.f, 750.f);
 
 	/** The camera watches the player's X, and their Y scaled by this (keeps the pitch's width steady in view). */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0", ClampMax = "1"))
-	float CameraFollowY = 0.5f;
+	float CameraFollowY = 0.8f;
 
 	/** The watched point stays within this |X| (cm), so the camera stops near the goal lines. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0"))
-	float CameraMaxX = 3800.f;
+	float CameraMaxX = 2600.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0"))
 	float CameraLag = 4.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "5", ClampMax = "170"))
-	float CameraFOV = 55.f;
+	float CameraFOV = 50.f;
 
 	/** Possesses the teammate nearest the ball (not the current player). False if there is none. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")

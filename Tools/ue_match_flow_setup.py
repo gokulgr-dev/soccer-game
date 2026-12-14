@@ -9,10 +9,10 @@ Safe to run twice (it sets absolute positions).
 """
 import unreal
 
-GOAL_LINE_X = 5250.0
-BALL_DIAMETER = 22.0
+GOAL_LINE_X = 3100.0
+BALL_DIAMETER = 50.0
 BOX_HALF_DEPTH = 50.0
-CENTRE_X = GOAL_LINE_X + BALL_DIAMETER + BOX_HALF_DEPTH  # 5322
+CENTRE_X = GOAL_LINE_X + BALL_DIAMETER + BOX_HALF_DEPTH  # 3200
 
 les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
