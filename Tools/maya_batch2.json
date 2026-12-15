@@ -1,0 +1,81 @@
+{
+  "_doc": "P2 Maya batch 2. One entry per delivered clip. 'rig' is the Maya namespace that was exported (the performer closest to the other character in the action, not the first rig in the file). 'src' is the FBX stem under Exports/Anim/<char>/. 'frames' is null: the whole playback range, start included, nothing trimmed. 'name' is the asset under /Game/Animations/Maya/<char>/. Paired characters share the shot range so they stay in sync.",
+  "shots": {
+    "SH05": {"start": 653, "end": 745, "moment": "Stomp"},
+    "SH06": {"start": 746, "end": 795, "moment": "FlyingKick"},
+    "SH08": {"start": 849, "end": 886, "moment": "FlyingKick"},
+    "SH09": {"start": 887, "end": 956, "moment": "JudoFlip"},
+    "SH10": {"start": 957, "end": 990, "moment": "HeadKick"},
+    "SH11": {"start": 991, "end": 1058, "moment": "ShowCard"},
+    "SH17": {"start": 1, "end": 56, "moment": "Dive"},
+    "SH20": {"start": 153, "end": 206, "moment": "Dive"},
+    "SH22": {"start": 207, "end": 317, "moment": "Dive"},
+    "SH24": {"start": 2274, "end": 2328, "moment": "FlyingKick"},
+    "SH25": {"start": 2329, "end": 2383, "moment": "JudoFlip"},
+    "SH26": {"start": 2384, "end": 2417, "moment": "Stomp"},
+    "SH27": {"start": 2418, "end": 2466, "moment": "HeadKick"},
+    "SH28": {"start": 1, "end": 55, "moment": "Argue"},
+    "SH29": {"start": 2520, "end": 2551, "moment": "ShowCard"},
+    "SH30": {"start": 2552, "end": 2604, "moment": "ShowCard"},
+    "SH31": {"start": 2605, "end": 2627, "moment": "ShowCard"},
+    "SH38": {"start": 3562, "end": 3655, "moment": "ShowCard+Argue"},
+    "SH39": {"start": 3656, "end": 3740, "moment": "Argue"}
+  },
+  "clips": [
+    {"name": "AS_Cat_Stomp_SH05", "char": "Cat", "shot": "SH05", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH05_Cat", "frames": null, "note": "standing cat over the downed duck"},
+    {"name": "AS_Duck_Stomp_SH05", "char": "Duck", "shot": "SH05", "rig": "Ready_Duck_v1", "src": "SH05_Duck", "frames": null, "note": "duck on the ground under the cat"},
+
+    {"name": "AS_Cat_FlyingKick_SH06", "char": "Cat", "shot": "SH06", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH06_Cat", "frames": null, "note": "cat next to duck v1; duck v2 stays off the contact"},
+    {"name": "AS_Duck_FlyingKick_SH06", "char": "Duck", "shot": "SH06", "rig": "Ready_Duck_v1", "src": "SH06_Duck_r1", "frames": null, "note": "duck in contact with the cat"},
+
+    {"name": "AS_Cat_FlyingKick_SH08", "char": "Cat", "shot": "SH08", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH08_Cat", "frames": null, "note": "cat receiving the kick"},
+    {"name": "AS_Duck_FlyingKick_SH08", "char": "Duck", "shot": "SH08", "rig": "Ready_Duck_v3", "src": "SH08_Duck_r3", "frames": null, "note": "airborne duck next to the cat; duck v1 is farther away"},
+
+    {"name": "AS_Cat_FlyingKick_SH24", "char": "Cat", "shot": "SH24", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH24_Cat", "frames": null, "note": "cat lifted during the flying kick"},
+    {"name": "AS_Duck_FlyingKick_SH24", "char": "Duck", "shot": "SH24", "rig": "Ready_Duck_v1", "src": "SH24_Duck", "frames": null, "note": "duck in the flying kick"},
+
+    {"name": "AS_Cheetah_ShowCard_SH11", "char": "Cheetah", "shot": "SH11", "rig": "male_cheeta_rig_008", "src": "SH11_Cheetah", "frames": null, "note": "referee; no cat in this shot"},
+    {"name": "AS_Duck_Carded_SH11", "char": "Duck", "shot": "SH11", "rig": "Ready_Duck_v1", "src": "SH11_Duck_r1", "frames": null, "note": "duck nearest the referee; duck v3 is farther"},
+
+    {"name": "AS_Cheetah_Argue_SH28", "char": "Cheetah", "shot": "SH28", "rig": "male_cheeta_rig_008", "src": "SH28_Cheetah", "frames": null, "note": "referee inside the group"},
+    {"name": "AS_Cat_Argue_SH28", "char": "Cat", "shot": "SH28", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH28_Cat_r1", "frames": null, "note": "cat closest to the referee"},
+
+    {"name": "AS_Cheetah_ShowCard_SH29", "char": "Cheetah", "shot": "SH29", "rig": "male_cheeta_rig_008", "src": "SH29_Cheetah", "frames": null, "note": "referee card arm"},
+    {"name": "AS_Duck_Carded_SH29", "char": "Duck", "shot": "SH29", "rig": "Ready_Duck_v1", "src": "SH29_Duck_r1", "frames": null, "note": "duck beside the referee; the cats barely move"},
+
+    {"name": "AS_Cheetah_ShowCard_SH30", "char": "Cheetah", "shot": "SH30", "rig": "male_cheeta_rig_008", "src": "SH30_Cheetah", "frames": null, "note": "referee stays put while the card arm moves"},
+    {"name": "AS_Duck_Carded_SH30", "char": "Duck", "shot": "SH30", "rig": "Ready_Duck_v3", "src": "SH30_Duck_r3", "frames": null, "note": "duck that stays next to the referee"},
+
+    {"name": "AS_Cheetah_ShowCard_SH31", "char": "Cheetah", "shot": "SH31", "rig": "male_cheeta_rig_008", "src": "SH31_Cheetah", "frames": null, "note": "referee with the only duck in the shot"},
+    {"name": "AS_Duck_Carded_SH31", "char": "Duck", "shot": "SH31", "rig": "Ready_Duck_v1", "src": "SH31_Duck", "frames": null, "note": "the carded duck"},
+
+    {"name": "AS_Cheetah_ShowCard_SH38", "char": "Cheetah", "shot": "SH38", "rig": "male_cheeta_rig_008", "src": "SH38_Cheetah", "frames": null, "note": "same full clip covers the card moment and the confrontation; cats in this shot do not move"},
+    {"name": "AS_Duck_Argue_SH38", "char": "Duck", "shot": "SH38", "rig": "Ready_Duck_v1", "src": "SH38_Duck", "frames": null, "note": "the duck that moves with the referee"},
+
+    {"name": "AS_Cheetah_Argue_SH39", "char": "Cheetah", "shot": "SH39", "rig": "male_cheeta_rig_008", "src": "SH39_Cheetah", "frames": null, "note": "referee moving with the duck; no cat in this shot"},
+    {"name": "AS_Duck_Argue_SH39", "char": "Duck", "shot": "SH39", "rig": "Ready_Duck_v1", "src": "SH39_Duck", "frames": null, "note": "duck in the argument"},
+
+    {"name": "AS_Cat_HeadKick_SH10", "char": "Cat", "shot": "SH10", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH10_Cat", "frames": null, "note": "cat stays on the ground"},
+    {"name": "AS_Duck_HeadKick_SH10", "char": "Duck", "shot": "SH10", "rig": "Ready_Duck_v3", "src": "SH10_Duck_r3", "frames": null, "note": "duck next to the downed cat"},
+
+    {"name": "AS_Cat_HeadKick_SH27", "char": "Cat", "shot": "SH27", "rig": "Ready_cat_Rig_v2advanceddkeleton", "src": "SH27_Cat", "frames": null, "note": "downed cat"},
+    {"name": "AS_Duck_HeadKick_SH27", "char": "Duck", "shot": "SH27", "rig": "Ready_Duck_v2", "src": "SH27_Duck_r2", "frames": null, "note": "duck closest to the downed cat"},
+
+    {"name": "AS_Cat_JudoFlip_SH09", "char": "Cat", "shot": "SH09", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH09_Cat", "frames": null, "note": "cat lifted during the flip"},
+    {"name": "AS_Duck_JudoFlip_SH09", "char": "Duck", "shot": "SH09", "rig": "Ready_Duck_v1", "src": "SH09_Duck", "frames": null, "note": "duck that throws the cat"},
+
+    {"name": "AS_Cat_JudoFlip_SH25", "char": "Cat", "shot": "SH25", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH25_Cat", "frames": null, "note": "cat in the flip"},
+    {"name": "AS_Duck_JudoFlip_SH25", "char": "Duck", "shot": "SH25", "rig": "Ready_Duck_v1", "src": "SH25_Duck", "frames": null, "note": "duck in the flip"},
+
+    {"name": "AS_Cat_Stomp_SH26", "char": "Cat", "shot": "SH26", "rig": "Ready_cat_Rig_v2advanceddkeleton", "src": "SH26_Cat", "frames": null, "note": "cat over the downed duck"},
+    {"name": "AS_Duck_Stomp_SH26", "char": "Duck", "shot": "SH26", "rig": "Ready_Duck_v1", "src": "SH26_Duck", "frames": null, "note": "duck on the ground"},
+
+    {"name": "AS_Duck_Dive_SH17_R1", "char": "Duck", "shot": "SH17", "rig": "Ready_Duck_v1", "src": "SH17_Duck_r1", "frames": null, "note": "no cat in this shot; this duck drops to the ground"},
+    {"name": "AS_Duck_Dive_SH17_R2", "char": "Duck", "shot": "SH17", "rig": "Ready_Duck_v2", "src": "SH17_Duck_r2", "frames": null, "note": "second duck in the same shot"},
+
+    {"name": "AS_Duck_Dive_SH20", "char": "Duck", "shot": "SH20", "rig": "Ready_Duck_v1", "src": "SH20_Duck", "frames": null, "note": "only duck in the shot; no cat"},
+
+    {"name": "AS_Duck_Dive_SH22_R1", "char": "Duck", "shot": "SH22", "rig": "Ready_Duck_v1", "src": "SH22_Duck_r1", "frames": null, "note": "no cat in this shot"},
+    {"name": "AS_Duck_Dive_SH22_R2", "char": "Duck", "shot": "SH22", "rig": "Ready_Duck_v2", "src": "SH22_Duck_r2", "frames": null, "note": "second duck in the same shot"}
+  ]
+}
