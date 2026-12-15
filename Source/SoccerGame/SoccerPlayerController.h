@@ -9,6 +9,7 @@ class ACameraActor;
 class ASoccerCharacter;
 class UInputAction;
 class UInputMappingContext;
+class UUserWidget;
 struct FInputActionValue;
 enum class EConfrontationChoice : uint8;
 
@@ -115,6 +116,10 @@ public:
 	/** Stick direction in world space (camera relative), or the player's facing when the stick is idle. */
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	FVector GetAimDirection() const;
+
+	/** Shows or hides the Argue / Shove ref button hints on WBP_Prompts (SEN-110). No-op if the widget is missing. */
+	UFUNCTION(BlueprintCallable, Category = "HUD")
+	void SetConfrontationPrompts(bool bShow);
 
 	/**
 	 * Console / Home key: plays the whole control set hands-free in L_Match (run to the ball, dribble, pass, switch, shoot,
@@ -241,6 +246,11 @@ private:
 	TMap<FName, FVector> ProbeFootPrev;
 	TArray<float> ProbeBackSpeeds;
 	FTransform ParkedCamera;
+
+	/** WBP_Prompts, kept so SetConfrontationPrompts can reach it. */
+	UPROPERTY(Transient)
+	TObjectPtr<UUserWidget> PromptsWidget;
+	bool bConfrontationPromptsShown = false;
 	float ShootPressTime = -1.f;
 
 	// SoccerDebugControls

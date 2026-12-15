@@ -1,4 +1,5 @@
 #include "SoccerPlayerController.h"
+#include "Blueprint/UserWidget.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "EngineUtils.h"
@@ -57,9 +58,41 @@ ASoccerPlayerController::ASoccerPlayerController()
 	TauntAction = TauntIA;
 }
 
+void ASoccerPlayerController::SetConfrontationPrompts(bool bShow)
+{
+	bConfrontationPromptsShown = bShow;
+	UFunction* Function = PromptsWidget ? PromptsWidget->FindFunction(TEXT("SetConfrontationPrompts")) : nullptr;
+	if (!Function)
+	{
+		return; // WBP_Prompts missing: already logged in BeginPlay
+	}
+	struct { bool bShow; } Params{ bShow };
+	PromptsWidget->ProcessEvent(Function, &Params);
+}
+
 void ASoccerPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
+	// SEN-110: Asmita's UMG screens. WBP_Start is not added here: nothing gates kickoff on "Press Start" yet.
+	if (IsLocalController())
+	{
+		for (const TCHAR* Name : { TEXT("HUD"), TEXT("Prompts"), TEXT("CardPopup"), TEXT("FullTime") })
+		{
+			const FString Path = FString::Printf(TEXT("/Game/UI/WBP_%s.WBP_%s_C"), Name, Name);
+			UClass* WidgetClass = LoadClass<UUserWidget>(nullptr, *Path);
+			UUserWidget* Widget = WidgetClass ? CreateWidget<UUserWidget>(this, WidgetClass) : nullptr;
+			if (!Widget)
+			{
+				UE_LOG(LogSoccerInput, Error, TEXT("%s missing or failed to create: the %s screen will not show."), *Path, Name);
+				continue;
+			}
+			Widget->AddToViewport(10);
+			if (FCString::Strcmp(Name, TEXT("Prompts")) == 0)
+			{
+				PromptsWidget = Widget;
+			}
+		}
+	}
 
 	if (!MappingContext)
 	{
@@ -408,6 +441,13 @@ void ASoccerPlayerController::PlayerTick(float DeltaTime)
 		if (ASoccerCharacter* C = GetSoccerPawn()) { C->SetSprinting(true); }
 	}
 	bWasPlayAllowed = bAllowed;
+	// Prompts follow the red-card window (the component has no event for it): flip them when it opens or closes for this player.
+	const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	const bool bWindowOpen = Mode && Mode->Confrontation && Mode->Confrontation->IsWindowOpenFor(GetSoccerPawn());
+	if (bWindowOpen != bConfrontationPromptsShown)
+	{
+		SetConfrontationPrompts(bWindowOpen);
+	}
 	if (bDebugControls)
 	{
 		TickDebugControls(DeltaTime);
