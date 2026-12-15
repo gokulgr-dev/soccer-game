@@ -3,9 +3,12 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "SoccerTypes.h"
+#include "Rules/SoccerFoulRules.h"
 #include "SoccerGameMode.generated.h"
 
 class ASoccerCharacter;
+class ASoccerReferee;
+class USoccerFoulComponent;
 class ASoccerBall;
 class ASoccerGameState;
 class USoccerFormation;
@@ -41,6 +44,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	void OnGoalScored(ETeam Team, FVector Location);
 
+	/** The last goal scorer, for the camera cut onto the celebration (SEN-115). */
+	TWeakObjectPtr<ASoccerCharacter> LastScorer;
+
 	/** Reloads the level: a fresh 0-0 match from kickoff. The full-time screen's Restart button calls this. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	void RestartMatch();
@@ -63,6 +69,34 @@ public:
 	/** Slots for each team (DA_Formation_2_2). Empty means the built-in 2-2 defaults. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Teams")
 	TObjectPtr<USoccerFormation> Formation;
+
+	/** The Blueprint spawned as the referee (BP_Referee). Empty: no referee, and a card is shown after a short pause. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Teams")
+	TSubclassOf<ASoccerReferee> RefereeClass;
+
+	/** Judges every tackle (SEN-113). Thresholds come from DA_FoulRules. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Rules")
+	TObjectPtr<USoccerFoulComponent> Fouls;
+
+	/** Without a referee, the card goes up after this long (s), and play restarts CardHoldSeconds after that. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
+	float NoRefereeCardDelay = 1.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
+	float NoRefereeCardHold = 2.5f;
+
+	/**
+	 * A foul stops play (called by USoccerFoulComponent). Phase becomes Stoppage, everyone freezes, the whistle and Foul events fire,
+	 * and the referee shows the card; then the fouled team gets a free kick and play resumes. Ignored unless the phase is Playing.
+	 */
+	void BeginFoulStoppage(const FFoulCall& Call);
+
+	/** True for FoulRules.RestartGraceSeconds after a free kick: plain contact tackles are not called (see USoccerFoulRules). */
+	bool IsInFoulGrace() const { return GetWorld() && GetWorld()->GetTimeSeconds() < FoulGraceUntil; }
+
+	/** Console / -ExecCmds: "SoccerDebugFoul plain|yellow|red|stomp [DelaySeconds]" has the Cat nearest the ball foul the Duck nearest it. */
+	UFUNCTION(Exec)
+	void SoccerDebugFoul(const FString& Args = TEXT("yellow"));
 
 	/** Spawns 5 Cats and 5 Ducks on their formation slots, each with an ASoccerAIController. Once only; skipped in maps with no ball. */
 	void SpawnTeams();
@@ -180,6 +214,12 @@ protected:
 	bool GiveBall(ETeam Team, const FVector& BallSpot, const FVector& Facing);
 
 	FTimerHandle PhaseTimer;
+	FTimerHandle FoulTimer;
+	FFoulCall ActiveFoul;
+	float FoulGraceUntil = 0.f;
+	/** Ends a foul stoppage: free kick to the fouled team, opponents back 4 m, everyone released. Safe to call twice. */
+	void ResumeAfterFoul();
+	ASoccerReferee* FindReferee() const;
 	bool bDebugShots = false;
 	int32 DebugFrameIndex = 0;
 	float DebugShotsEndTime = -1.f;

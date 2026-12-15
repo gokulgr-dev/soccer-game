@@ -56,7 +56,7 @@ void ASoccerAIController::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	ASoccerCharacter* Me = Cast<ASoccerCharacter>(GetPawn());
-	if (!Me)
+	if (!Me || Me->IsDowned()) // a downed player lies still until the get-up (SEN-112)
 	{
 		return;
 	}
@@ -85,7 +85,7 @@ void ASoccerAIController::Decide(ASoccerCharacter& Me)
 	Foes.Reset();
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		if (*It != &Me)
+		if (*It != &Me && !It->bIsReferee)
 		{
 			(It->Team == Me.Team ? Mates : Foes).Add(*It);
 		}
@@ -301,7 +301,7 @@ void ASoccerAIController::ActTackle(ASoccerCharacter& Me)
 			NextTackleTime = Now + 1.2f; // roll once per 1.2 s, so a carrier gets a chance to get away
 			if (FMath::FRand() < TackleChance)
 			{
-				Me.Tackle();
+				Me.Tackle(FMath::FRand() < AggressiveTackleChance);
 			}
 		}
 	}

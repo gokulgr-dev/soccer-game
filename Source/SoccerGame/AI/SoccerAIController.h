@@ -64,6 +64,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
 	float TackleChance = 0.5f;
 
+	/** Of the AI tackles that go in, the share that is the aggressive flying kick (SEN-112). Always a foul. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
+	float AggressiveTackleChance = 0.1f;
+
 	/** The carrier shoots from this far (cm) when facing the goal. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
 	float ShootRange = 2000.f;
