@@ -28,17 +28,15 @@ ASoccerReferee::ASoccerReferee()
 	CardProp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	CardProp->SetCastShadow(false);
 	CardProp->SetVisibility(false);
-	// shortcut: engine cube scaled flat, coloured at runtime, until SM_Card arrives with SEN-111.
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Flat(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
-	if (Cube.Succeeded())
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Card(TEXT("/Game/Props/Card/SM_Card.SM_Card")); // SEN-111; pivot at the grip
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Yellow(TEXT("/Game/Props/Card/MI_Card_Yellow.MI_Card_Yellow"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Red(TEXT("/Game/Props/Card/MI_Card_Red.MI_Card_Red"));
+	if (Card.Succeeded())
 	{
-		CardProp->SetStaticMesh(Cube.Object);
+		CardProp->SetStaticMesh(Card.Object);
 	}
-	if (Flat.Succeeded())
-	{
-		CardProp->SetMaterial(0, Flat.Object);
-	}
+	YellowCardMaterial = Yellow.Object;
+	RedCardMaterial = Red.Object;
 }
 
 bool ASoccerReferee::ComputeFollowTarget(const FVector& Referee, const FVector& Ball, const FVector2f& Band, FVector& OutTarget)
@@ -120,14 +118,12 @@ void ASoccerReferee::OnCardRaised()
 	{
 		CardProp->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale, CardBone);
 	}
-	CardProp->SetRelativeScale3D(CardSize / 100.f); // the engine cube is 100 cm
-	if (!CardMaterial)
+	CardProp->SetRelativeScale3D(FVector(CardScale));
+	// SM_Card holds both colours in two slots; show the one asked for by putting its material on both.
+	UMaterialInterface* Mat = PendingCard == ECardType::Red ? RedCardMaterial.Get() : YellowCardMaterial.Get();
+	for (int32 Slot = 0; Mat && Slot < CardProp->GetNumMaterials(); ++Slot)
 	{
-		CardMaterial = CardProp->CreateAndSetMaterialInstanceDynamic(0);
-	}
-	if (CardMaterial)
-	{
-		CardMaterial->SetVectorParameterValue(TEXT("Color"), PendingCard == ECardType::Red ? FLinearColor(0.9f, 0.02f, 0.02f) : FLinearColor(1.f, 0.8f, 0.f));
+		CardProp->SetMaterial(Slot, Mat);
 	}
 	CardProp->SetVisibility(true);
 	if (ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>())
