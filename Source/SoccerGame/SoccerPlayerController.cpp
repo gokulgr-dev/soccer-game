@@ -10,6 +10,8 @@
 #include "UnrealClient.h"
 #include "UObject/ConstructorHelpers.h"
 #include "AI/SoccerAIController.h"
+#include "AI/SoccerFormation.h"
+#include "TimerManager.h"
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
 #include "SoccerGameState.h"
@@ -56,6 +58,10 @@ void ASoccerPlayerController::BeginPlay()
 	if (!MappingContext)
 	{
 		UE_LOG(LogSoccerInput, Error, TEXT("IMC_Soccer missing: run Tools/ue_controls_setup.py. Controls are unbound."));
+	}
+	if (ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>())
+	{
+		GS->OnMatchEvent.AddDynamic(this, &ASoccerPlayerController::OnCutEvent);
 	}
 }
 
@@ -626,5 +632,63 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 		break;
 	default:
 		break;
+	}
+}
+
+bool ASoccerPlayerController::ComputeCut(EMatchEvent Event, const FVector& Location, FVector& OutPosition, FVector& OutLookAt)
+{
+	switch (Event)
+	{
+	case EMatchEvent::Goal:
+	{
+		// Behind the goal the ball went into, looking back up the pitch at the net.
+		const float Sign = Location.X >= 0.f ? 1.f : -1.f;
+		OutPosition = FVector(Sign * (SoccerPitch::HalfLength + 700.f), FMath::Clamp(Location.Y, -400.f, 400.f), 260.f);
+		OutLookAt = FVector(Sign * (SoccerPitch::HalfLength - 150.f), Location.Y * 0.5f, 150.f);
+		return true;
+	}
+	case EMatchEvent::Card:
+		// Close on the carded player (the referee stands beside them).
+		OutPosition = Location + FVector(300.f, -450.f, 170.f);
+		OutLookAt = Location + FVector(0.f, 0.f, 100.f);
+		return true;
+	default:
+		return false;
+	}
+}
+
+void ASoccerPlayerController::OnCutEvent(EMatchEvent Event, FVector Location)
+{
+	FVector Position, LookAt;
+	if (ComputeCut(Event, Location, Position, LookAt))
+	{
+		PlayCinematic(Position, LookAt, CutHoldSeconds);
+	}
+}
+
+void ASoccerPlayerController::PlayCinematic(FVector Position, FVector LookAt, float Hold)
+{
+	if (!FollowCamera)
+	{
+		return; // no soccer pawn yet (test map): nothing to return to
+	}
+	if (!CutCamera)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		CutCamera = GetWorld()->SpawnActor<ACameraActor>(Params);
+		CutCamera->GetCameraComponent()->SetFieldOfView(CameraFOV);
+		CutCamera->GetCameraComponent()->bConstrainAspectRatio = false;
+	}
+	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation());
+	SetViewTargetWithBlend(CutCamera, CutBlendSeconds);
+	GetWorldTimerManager().SetTimer(CutTimer, this, &ASoccerPlayerController::EndCinematic, FMath::Max(Hold, 0.1f), false);
+}
+
+void ASoccerPlayerController::EndCinematic()
+{
+	if (FollowCamera)
+	{
+		SetViewTargetWithBlend(FollowCamera, CutBlendSeconds);
 	}
 }

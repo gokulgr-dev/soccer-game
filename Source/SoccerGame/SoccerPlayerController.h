@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "SoccerTypes.h"
 #include "SoccerPlayerController.generated.h"
 
 class ACameraActor;
@@ -125,6 +126,20 @@ public:
 	UFUNCTION(Exec)
 	void SoccerCamAt(float X, float Y, float Z, float Pitch, float Yaw);
 
+	/** Cinematic cuts (SEN-115): seconds to blend to the cut camera and back, and how long a cut holds. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0"))
+	float CutBlendSeconds = 0.3f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.1"))
+	float CutHoldSeconds = 2.5f;
+
+	/** Cuts to a camera at Position looking at LookAt, holds Hold seconds, then blends back to the broadcast camera. */
+	UFUNCTION(BlueprintCallable, Category = "Camera")
+	void PlayCinematic(FVector Position, FVector LookAt, float Hold = 2.5f);
+
+	/** Where the cut camera goes for an event (goal: behind the goal; card: close on the player). False if the event has no cut. Pure, for the test. */
+	static bool ComputeCut(EMatchEvent Event, const FVector& Location, FVector& OutPosition, FVector& OutLookAt);
+
 	/** The candidate nearest Target, skipping Exclude. INDEX_NONE if none. Static for the automation test. */
 	static int32 ChooseNearest(const FVector& Target, const TArray<FVector>& Candidates, int32 Exclude);
 
@@ -164,6 +179,14 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<ACameraActor> FollowCamera;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ACameraActor> CutCamera;
+
+	UFUNCTION()
+	void OnCutEvent(EMatchEvent Event, FVector Location);
+	void EndCinematic();
+	FTimerHandle CutTimer;
 
 	FVector2D MoveInput = FVector2D::ZeroVector;
 	bool bSprintHeld = false;
