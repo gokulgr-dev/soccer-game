@@ -14,7 +14,8 @@ class ASoccerCharacter;
  *   OnScoreChanged(Cats, Ducks)        After every goal, and once at kickoff with 0-0.
  *   OnMatchTimeChanged(SecondsLeft)    Once per second while the phase is Playing, and once at the start of each half
  *                                        (during Kickoff) with the full half length.
- *   OnMatchPhaseChanged(Phase)         Kickoff (start of each half and after every goal), Playing, HalfTime, FullTime.
+ *   OnMatchPhaseChanged(Phase)         Kickoff (start of each half and after every goal), Playing, HalfTime, FullTime,
+ *                                        Stoppage (a foul: whistle, card, then Playing again at the free kick).
  *   OnCardShown(Player, Card)          When the referee shows Yellow or Red. Player->CardState is already updated.
  *   OnMatchEvent(Event, Location)      One-shot cue for audio, crowd and camera. Location is in world space:
  *                                        Goal     ball position as it crosses the line

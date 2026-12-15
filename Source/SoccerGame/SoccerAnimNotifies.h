@@ -17,3 +17,17 @@ public:
 	virtual void Notify(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& EventReference) override;
 	virtual FString GetNotifyName_Implementation() const override { return TEXT("KickContact"); }
 };
+
+/**
+ * Placed on the referee's card montage at the frame the arm is up (Tools/ue_referee_setup.py, SEN-113).
+ * ASoccerReferee::OnCardRaised attaches the card prop and tells the GameState; without this notify it fires at 40% of the clip.
+ */
+UCLASS(meta = (DisplayName = "Soccer Card Show"))
+class SOCCERGAME_API USoccerCardShowNotify : public UAnimNotify
+{
+	GENERATED_BODY()
+
+public:
+	virtual void Notify(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& EventReference) override;
+	virtual FString GetNotifyName_Implementation() const override { return TEXT("CardShow"); }
+};

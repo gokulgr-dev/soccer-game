@@ -285,7 +285,7 @@ bool ASoccerPlayerController::SwitchPlayer()
 	TArray<FVector> Locations;
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		if (It->Team == Current->Team)
+		if (It->Team == Current->Team && !It->bIsReferee)
 		{
 			Mates.Add(*It);
 			Locations.Add(It->GetActorLocation());
@@ -654,7 +654,7 @@ bool ASoccerPlayerController::ComputeCut(EMatchEvent Event, const FVector& Locat
 	}
 	case EMatchEvent::Card:
 		// Close on the carded player (the referee stands beside them).
-		OutPosition = Location + FVector(300.f, -450.f, 170.f);
+		OutPosition = Location + CardCutOffset;
 		OutLookAt = Location + FVector(0.f, 0.f, 100.f);
 		return true;
 	default:

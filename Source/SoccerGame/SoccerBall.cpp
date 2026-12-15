@@ -98,7 +98,7 @@ void ASoccerBall::Tick(float DeltaSeconds)
 	float BestDist = PickupRadius;
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		if ((*It == IgnoredKicker.Get() && Now < IgnoreKickerUntil) || It->GetVelocity().Size2D() < PickupMinSpeed)
+		if (It->bIsReferee || (*It == IgnoredKicker.Get() && Now < IgnoreKickerUntil) || It->GetVelocity().Size2D() < PickupMinSpeed)
 		{
 			continue;
 		}

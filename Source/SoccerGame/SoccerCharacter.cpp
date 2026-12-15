@@ -11,6 +11,8 @@
 #include "SoccerBall.h"
 #include "SoccerGoal.h"
 #include "SoccerGameState.h"
+#include "SoccerGameMode.h"
+#include "Rules/SoccerFoulComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerPlayer, Log, All);
 
@@ -191,6 +193,13 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 			{
 				GS->BroadcastMatchEvent(EMatchEvent::BigHit, Ball->GetActorLocation());
 			}
+			ReportTackle(Victim, true); // a clean ball win is only a foul if it was the aggressive tackle
+		}
+		else if (ASoccerCharacter* Hit = FindTackleContact())
+		{
+			UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s hits %s without the ball"), *GetName(), *Hit->GetName());
+			TackleWindowEnd = 0.f;
+			ReportTackle(Hit, false);
 		}
 	}
 
@@ -344,7 +353,7 @@ bool ASoccerCharacter::Pass(FVector AimDir)
 	TArray<FVector> MateLocations;
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		if (*It != this && It->Team == Team)
+		if (*It != this && It->Team == Team && !It->bIsReferee)
 		{
 			Mates.Add(*It);
 			MateLocations.Add(It->GetActorLocation());
@@ -404,12 +413,51 @@ bool ASoccerCharacter::Tackle(bool bAggressive)
 	TackleWindowEnd = Now + (bAggressive ? AggressiveWindow : TackleWindow);
 	ActiveKnockSpeed = bAggressive ? AggressiveKnockSpeed : TackleKnockSpeed;
 	ActiveReachBonus = bAggressive ? AggressiveReachBonus : 0.f;
+	bActiveAggressive = bAggressive;
 	// shortcut: lunge from code because montage root motion doesn't move the capsule yet (see PlaySoccerMontage).
 	LaunchCharacter(GetActorForwardVector() * (bAggressive ? AggressiveLungeSpeed : TackleLungeSpeed), true, false);
 	// The slide clip is the barge stand-in; the aggressive one plays it slower so the slide reads longer.
 	const float Length = PlaySoccerMontage(BargeMontage, bAggressive ? 0.8f : 1.f);
 	UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s %s, montage %.2fs"), *GetName(), bAggressive ? TEXT("slides") : TEXT("lunges"), Length);
 	return true;
+}
+
+ASoccerCharacter* ASoccerCharacter::FindTackleContact() const
+{
+	const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	if (!Mode || !Mode->Fouls)
+	{
+		return nullptr;
+	}
+	const USoccerFoulRules& Rules = Mode->Fouls->GetRules();
+	if (!bActiveAggressive && !IsPlayerControlled() && !Rules.bAIPlainContactIsFoul)
+	{
+		return nullptr; // an AI plain tackle that only bumps someone is a missed tackle, not a foul
+	}
+	const float Reach = Rules.ContactReach + ActiveReachBonus;
+	ASoccerCharacter* Best = nullptr;
+	float BestDist = Reach;
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		const float Dist = FVector::Dist2D(It->GetActorLocation(), GetActorLocation());
+		if (!It->bIsReferee && It->Team != Team && Dist <= BestDist)
+		{
+			Best = *It;
+			BestDist = Dist;
+		}
+	}
+	return Best;
+}
+
+void ASoccerCharacter::ReportTackle(ASoccerCharacter* Victim, bool bTouchedBallFirst)
+{
+	ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	if (!Mode || !Mode->Fouls || !Victim)
+	{
+		return; // test maps with the default game mode have no referee to tell
+	}
+	const bool bFromBehind = Mode->Fouls->GetRules().IsFromBehind(GetActorLocation(), Victim->GetActorLocation(), Victim->GetActorForwardVector());
+	Mode->Fouls->ReportTackle(this, Victim, bTouchedBallFirst, bFromBehind, bActiveAggressive);
 }
 
 int32 ASoccerCharacter::ChoosePassTarget(const FVector& From, const FVector& AimDir, const TArray<FVector>& Candidates, float MinDot)
