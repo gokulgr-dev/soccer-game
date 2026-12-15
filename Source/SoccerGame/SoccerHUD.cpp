@@ -2,6 +2,8 @@
 #include "SoccerPlayerController.h"
 #include "SoccerCharacter.h"
 #include "SoccerGameState.h"
+#include "SoccerGameMode.h"
+#include "Confrontation/SoccerConfrontationComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 
@@ -49,6 +51,7 @@ void ASoccerHUD::DrawHUD()
 			TEXT("TACKLE  Q / X"),
 			TEXT("SLIDE TACKLE  F / Y"),
 			TEXT("SWITCH PLAYER  Tab / LB"),
+			TEXT("TAUNT  T / R3  (near the touchline)"),
 		};
 		const float Line = 38.f * Scale;
 		const float X = 24.f * Scale;
@@ -72,6 +75,18 @@ void ASoccerHUD::DrawHUD()
 		float TextW = 0.f, TextH = 0.f;
 		GetTextSize(Text, TextW, TextH, GEngine->GetSmallFont(), Scale * 2.f);
 		DrawText(Text, FLinearColor::White, (Canvas->ClipX - TextW) * 0.5f, Y + H + 18.f * Scale, GEngine->GetSmallFont(), Scale * 2.f);
+	}
+
+	// shortcut: canvas prompts until SEN-110's WBP_Prompts.SetConfrontationPrompts(true) replaces them.
+	const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	if (Mode && Mode->Confrontation && Mode->Confrontation->IsWindowOpenFor(Cast<ASoccerCharacter>(PC->GetPawn())))
+	{
+		const FString Text = FString::Printf(TEXT("RED CARD    E  ARGUE      F  SHOVE THE REF      %.1f"), Mode->Confrontation->GetWindowRemaining());
+		float TextW = 0.f, TextH = 0.f;
+		GetTextSize(Text, TextW, TextH, GEngine->GetSmallFont(), Scale * 2.f);
+		const float X = (Canvas->ClipX - TextW) * 0.5f, Y = Canvas->ClipY * 0.72f;
+		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.7f), X - 20.f * Scale, Y - 12.f * Scale, TextW + 40.f * Scale, TextH + 24.f * Scale);
+		DrawText(Text, FLinearColor(1.f, 0.35f, 0.35f), X, Y, GEngine->GetSmallFont(), Scale * 2.f);
 	}
 
 	const float Charge = PC->GetShootCharge();

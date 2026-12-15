@@ -14,6 +14,7 @@ ASoccerPlayerController loads these by path (/Game/Input/...), so don't rename t
   IA_Tackle            Bool    Q         X (face left)
   IA_AggressiveTackle  Bool    F         Y (face top), Phase 3 (SEN-112)
   IA_Switch            Bool    Tab       LB
+  IA_Taunt             Bool    T         R3, Phase 3 (SEN-114), only near a touchline
 
 IA_Move's X is right and Y is forward (away from the camera), the usual Enhanced Input layout.
 M_PlayerRing (Content/Gameplay): deferred decal, an emissive yellow ring for ASoccerCharacter::SelectionRing.
@@ -39,6 +40,7 @@ ACTIONS = {
     "IA_Tackle": (unreal.InputActionValueType.BOOLEAN, [("Q", []), ("Gamepad_FaceButton_Left", [])]),
     "IA_AggressiveTackle": (unreal.InputActionValueType.BOOLEAN, [("F", []), ("Gamepad_FaceButton_Top", [])]),
     "IA_Switch": (unreal.InputActionValueType.BOOLEAN, [("Tab", []), ("Gamepad_LeftShoulder", [])]),
+    "IA_Taunt": (unreal.InputActionValueType.BOOLEAN, [("T", []), ("Gamepad_RightThumbstick", [])]),
 }
 
 
@@ -103,6 +105,8 @@ def build_input():
 
 
 def build_ring():
+    if EAL.does_asset_exist(GAMEPLAY + "/M_PlayerRing"):
+        return  # built once; rebuilding it crashes UnrealEditor-Cmd (MaterialEditor) and the ring never changes
     f = unreal.MaterialFactoryNew()
     mat = get_or_create("M_PlayerRing", GAMEPLAY, unreal.Material, f)
     MEL.delete_all_material_expressions(mat)

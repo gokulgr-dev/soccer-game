@@ -10,6 +10,7 @@ class ASoccerCharacter;
 class UInputAction;
 class UInputMappingContext;
 struct FInputActionValue;
+enum class EConfrontationChoice : uint8;
 
 /*
  * SEN-106: the human player. Enhanced Input (IMC_Soccer, keyboard and gamepad) drives the possessed ASoccerCharacter's
@@ -56,6 +57,10 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> SwitchAction;
+
+	/** SEN-114: T / right stick click, near a touchline. */
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> TauntAction;
 
 	/** Holding Shoot this long (s) gives full power. */
 	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0.05"))
@@ -190,6 +195,9 @@ private:
 	void OnTackle(const FInputActionValue& Value);
 	void OnAggressiveTackle(const FInputActionValue& Value);
 	void OnSwitch(const FInputActionValue& Value);
+	void OnTaunt(const FInputActionValue& Value);
+	/** The E / F press while the red-card window is open for this pawn: consumed by the confrontation. */
+	bool TryConfront(EConfrontationChoice Choice);
 
 	ASoccerCharacter* GetSoccerPawn() const;
 	/** False while the match is frozen (kickoff, celebration, half time, full time): movement and ball actions are ignored. */
