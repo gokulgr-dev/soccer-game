@@ -31,3 +31,17 @@ public:
 	virtual void Notify(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& EventReference) override;
 	virtual FString GetNotifyName_Implementation() const override { return TEXT("CardShow"); }
 };
+
+/**
+ * Placed on the flying-kick / stomp montages at the frame the foot lands (Tools/ue_combat_setup.py, SEN-112).
+ * USoccerCombatComponent::Impact then knocks the victim down. Without it the tackle's contact test does the same.
+ */
+UCLASS(meta = (DisplayName = "Soccer Impact"))
+class SOCCERGAME_API USoccerImpactNotify : public UAnimNotify
+{
+	GENERATED_BODY()
+
+public:
+	virtual void Notify(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& EventReference) override;
+	virtual FString GetNotifyName_Implementation() const override { return TEXT("Impact"); }
+};
