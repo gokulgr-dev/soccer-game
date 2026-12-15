@@ -255,6 +255,7 @@ void ASoccerGameMode::OnGoalScored(ETeam Team, FVector Location)
 			}
 		}
 	}
+	LastScorer = Scorer;
 	if (Scorer)
 	{
 		Scorer->PlaySoccerMontage(Scorer->CelebrationMontage);

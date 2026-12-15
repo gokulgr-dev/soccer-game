@@ -133,6 +133,28 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.1"))
 	float CutHoldSeconds = 2.5f;
 
+	/** Goal cut: after this many seconds the camera jumps from behind the goal onto the scorer, for ScorerHoldSeconds. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0"))
+	float CutScorerDelay = 1.2f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.1"))
+	float ScorerHoldSeconds = 1.8f;
+
+	/** The broadcast camera pulls in to this fraction of its distance while the controlled player has the ball (1 = no zoom). */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.3", ClampMax = "1"))
+	float CameraBallZoom = 0.75f;
+
+	/** How fast the zoom eases in and out (per second). */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.1"))
+	float CameraZoomSpeed = 3.f;
+
+	/** Where the camera goes for the scorer shot: in front of them, looking at their face. Pure, for the test. */
+	static void ComputeScorerCut(const FVector& ScorerLocation, const FVector& ScorerForward, FVector& OutPosition, FVector& OutLookAt);
+
+	/** QA: fires a Cat goal through the GameMode and saves a screenshot at each stage of the cut (Saved/Screenshots/.../CUT_*.png). */
+	UFUNCTION(Exec)
+	void SoccerDebugCuts();
+
 	/** Cuts to a camera at Position looking at LookAt, holds Hold seconds, then blends back to the broadcast camera. */
 	UFUNCTION(BlueprintCallable, Category = "Camera")
 	void PlayCinematic(FVector Position, FVector LookAt, float Hold = 2.5f);
@@ -187,6 +209,9 @@ private:
 	void OnCutEvent(EMatchEvent Event, FVector Location);
 	void EndCinematic();
 	FTimerHandle CutTimer;
+	FTimerHandle ScorerCutTimer;
+	float CurrentZoom = 1.f;
+	void CutToScorer();
 
 	FVector2D MoveInput = FVector2D::ZeroVector;
 	bool bSprintHeld = false;

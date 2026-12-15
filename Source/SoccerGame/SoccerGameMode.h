@@ -41,6 +41,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	void OnGoalScored(ETeam Team, FVector Location);
 
+	/** The last goal scorer, for the camera cut onto the celebration (SEN-115). */
+	TWeakObjectPtr<ASoccerCharacter> LastScorer;
+
 	/** Reloads the level: a fresh 0-0 match from kickoff. The full-time screen's Restart button calls this. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	void RestartMatch();

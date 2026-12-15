@@ -66,6 +66,13 @@ bool FSoccerCutCameraTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("A card has a cut"), ASoccerPlayerController::ComputeCut(EMatchEvent::Card, Player, Pos, Look));
 	TestTrue(TEXT("Card camera is within 6 m of the player"), FVector::Dist(Pos, Player) < 600.f);
 
+	FVector ScorerPos, ScorerLook;
+	const FVector Scorer(1000.f, 200.f, 0.f);
+	ASoccerPlayerController::ComputeScorerCut(Scorer, FVector(0.f, 1.f, 0.f), ScorerPos, ScorerLook);
+	TestTrue(TEXT("Scorer camera is in front of the scorer"), ScorerPos.Y > Scorer.Y);
+	TestTrue(TEXT("Scorer camera is 5 m away or less"), FVector::Dist2D(ScorerPos, Scorer) <= 500.f);
+	TestTrue(TEXT("Scorer camera looks back at them"), (ScorerLook - ScorerPos).Y < 0.f);
+
 	TestFalse(TEXT("A whistle has no cut"), ASoccerPlayerController::ComputeCut(EMatchEvent::Whistle, FVector::ZeroVector, Pos, Look));
 	TestFalse(TEXT("A taunt has no cut"), ASoccerPlayerController::ComputeCut(EMatchEvent::Taunt, FVector::ZeroVector, Pos, Look));
 	return true;
