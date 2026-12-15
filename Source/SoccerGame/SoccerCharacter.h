@@ -111,6 +111,18 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UAnimMontage> FlyingKickMontage;
 
+	/** The plain (clean) tackle: a real slide along the grass. Falls back to the barge if unset. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> SlideTackleMontage;
+
+	/** Characters closer than this (cm, 2D) are pushed apart so capsules and meshes never pin or clip into each other. 0 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Movement", meta = (ClampMin = "0"))
+	float SeparationRadius = 95.f;
+
+	/** Speed (cm/s) of the push at full overlap. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Movement", meta = (ClampMin = "0"))
+	float SeparationSpeed = 220.f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UAnimMontage> StompMontage;
 

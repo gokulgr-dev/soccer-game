@@ -90,7 +90,7 @@ public:
 
 	/** How far (0..1) the rest of the team's formation slides toward the ball along X. Lower = players hold their zones instead of bunching. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
-	float HoldBallPull = 0.2f;
+	float HoldBallPull = 0.3f;
 
 	/** Keeper: the ball must come within this distance (cm) to be saved. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
@@ -115,7 +115,7 @@ public:
 private:
 	void Decide(ASoccerCharacter& Me);
 	void Act(ASoccerCharacter& Me);
-	void SteerTo(ASoccerCharacter& Me, FVector Target, bool bSprint, float StopRadius, float EdgeMargin = 150.f) const;
+	void SteerTo(ASoccerCharacter& Me, FVector Target, bool bSprint, float StopRadius, float EdgeMargin = 150.f, const ASoccerCharacter* Ignore = nullptr);
 	void ActCarry(ASoccerCharacter& Me);
 	void ActTackle(ASoccerCharacter& Me);
 	void ActKeeper(ASoccerCharacter& Me);
@@ -132,5 +132,9 @@ private:
 	float DiveBusyUntil = 0.f;  // the clip ends: the keeper stands still until then
 	bool bDiveLocked = false;
 	float NextTackleTime = 0.f;
+	bool bWantedMove = false;  // SteerTo asked for movement this frame
+	float StuckTime = 0.f;     // how long it wanted to move but did not
+	float NudgeUntil = 0.f;    // sidestep to break out of a pin until then
+	FVector NudgeDir = FVector::ZeroVector;
 	bool bSaveRolled = false;
 };

@@ -175,6 +175,32 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 	}
 	UpdateMaxWalkSpeed();
 
+	// Soft separation: two players never stand inside each other (the pinned pair that froze at the ball, clipped meshes).
+	// Not while a tackle is on: the lunge has to reach its man.
+	if (SeparationRadius > 0.f && !bIsReferee && !IsDowned() && !IsTackling())
+	{
+		FVector Push = FVector::ZeroVector;
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+		{
+			if (*It == this || It->bIsReferee || It->IsDowned() || It->IsTackling())
+			{
+				continue;
+			}
+			FVector Away = GetActorLocation() - It->GetActorLocation();
+			Away.Z = 0.f;
+			const float Dist = Away.Size();
+			if (Dist < SeparationRadius)
+			{
+				// Dead-centre overlap has no direction: split on a stable side (by name) so the two don't both pick the same one.
+				Push += (Dist > 1.f ? Away / Dist : FVector(0.f, GetName() < It->GetName() ? 1.f : -1.f, 0.f)) * (1.f - Dist / SeparationRadius);
+			}
+		}
+		if (!Push.IsNearlyZero())
+		{
+			AddActorWorldOffset(Push.GetClampedToMaxSize(1.f) * SeparationSpeed * DeltaSeconds, true);
+		}
+	}
+
 	// Standing tackle: the first frame inside the window that an opponent's ball is within reach knocks it loose.
 	const float Now = GetWorld()->GetTimeSeconds();
 	if (bKickPending && Now >= KickDeadline)
@@ -437,6 +463,12 @@ bool ASoccerCharacter::Tackle(bool bAggressive)
 	if (bAggressive && FlyingKickMontage)
 	{
 		Length = Combat->BeginFlyingKick(Combat->FindKickVictim());
+	}
+	else if (!bAggressive && SlideTackleMontage)
+	{
+		// Squeeze the slide clip into about a second so the lunge, the window and the clip line up.
+		const float Rate = FMath::Max(1.f, SlideTackleMontage->GetPlayLength());
+		Length = PlaySoccerMontage(SlideTackleMontage, Rate) / Rate;
 	}
 	else
 	{

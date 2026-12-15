@@ -32,6 +32,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
 	float PickupMinSpeed = 50.f;
 
+	/** A standing player (slower than PickupMinSpeed) still takes a free ball that rolls this close (cm): two players pinned together must not leave the ball dead between them. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
+	float StandingPickupRadius = 75.f;
+
 	/** Only a ball lower than this above the player's feet (cm) can be picked up. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
 	float PickupMaxHeight = 50.f;

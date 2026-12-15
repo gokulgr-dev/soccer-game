@@ -621,10 +621,26 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 		{
 			const bool bHad = Me->HasBall();
 			Me->SetSprinting(false);
-			FVector ToMate = FVector::ZeroVector;
+			// The nearest outfield team-mate (AI is off, so he stands still) is set up 9 m ahead and a little to the side, facing us:
+			// a clear pass the camera can follow, which he then takes at his feet.
+			ASoccerCharacter* Mate = nullptr;
+			float BestMate = TNumericLimits<float>::Max();
 			for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 			{
-				if (*It != Me && It->Team == Me->Team) { ToMate = (It->GetActorLocation() - Me->GetActorLocation()).GetSafeNormal2D(); }
+				const float Dist = FVector::DistSquared2D(It->GetActorLocation(), Me->GetActorLocation());
+				if (*It != Me && It->Team == Me->Team && !It->bIsReferee && It->FormationRole != EFormationRole::Keeper && Dist < BestMate)
+				{
+					BestMate = Dist;
+					Mate = *It;
+				}
+			}
+			FVector ToMate = Me->GetActorForwardVector();
+			if (Mate)
+			{
+				const FVector Spot = Me->GetActorLocation() + Me->GetActorForwardVector() * 900.f + Me->GetActorRightVector() * 250.f;
+				Mate->SetActorLocation(Spot, false, nullptr, ETeleportType::TeleportPhysics);
+				Mate->SetActorRotation((Me->GetActorLocation() - Spot).Rotation());
+				ToMate = (Mate->GetActorLocation() - Me->GetActorLocation()).GetSafeNormal2D();
 			}
 			// Two results in one frame: this logs step 1 and step 2, so the next case is 3.
 			Next(TEXT("dribble 3 s"), bHad);
