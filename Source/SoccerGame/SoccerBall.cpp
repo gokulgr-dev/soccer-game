@@ -98,11 +98,15 @@ void ASoccerBall::Tick(float DeltaSeconds)
 	float BestDist = PickupRadius;
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		if (It->bIsReferee || (*It == IgnoredKicker.Get() && Now < IgnoreKickerUntil) || It->GetVelocity().Size2D() < PickupMinSpeed)
+		if (It->bIsReferee || (*It == IgnoredKicker.Get() && Now < IgnoreKickerUntil) || It->IsDowned())
 		{
 			continue;
 		}
 		const float Dist = FVector::Dist2D(BallLocation, It->GetActorLocation());
+		if (It->GetVelocity().Size2D() < PickupMinSpeed && Dist > StandingPickupRadius)
+		{
+			continue;
+		}
 		// Only at the feet: a shot or lofted pass flying past at head height is not controlled.
 		const float AboveFeet = BallLocation.Z - (It->GetActorLocation().Z - It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
 		if (Dist <= BestDist && AboveFeet < PickupMaxHeight)

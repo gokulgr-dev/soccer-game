@@ -69,7 +69,7 @@ public:
 
 	/** Camera position relative to the point it watches: out past the +Y touchline and up, so screen right is +X. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera")
-	FVector CameraOffset = FVector(0.f, 1350.f, 750.f);
+	FVector CameraOffset = FVector(0.f, 1700.f, 950.f);
 
 	/** The camera watches the player's Y scaled by this. 1 keeps the player level on screen (no drift toward the touchlines). */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0", ClampMax = "1"))
@@ -99,7 +99,7 @@ public:
 	float CameraLag = 6.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "5", ClampMax = "170"))
-	float CameraFOV = 50.f;
+	float CameraFOV = 56.f;
 
 	/** A pass or tackle press that can't act yet is retried for this long (s). */
 	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0"))
