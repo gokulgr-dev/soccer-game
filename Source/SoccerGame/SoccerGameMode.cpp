@@ -7,6 +7,7 @@
 #include "AI/SoccerAIController.h"
 #include "AI/SoccerFormation.h"
 #include "SoccerGoal.h"
+#include "Camera/SoccerCrowdManager.h"
 #include "Animation/AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -119,6 +120,7 @@ void ASoccerGameMode::StartPlay()
 {
 	SpawnTeams(); // no-op when the first player already triggered it
 	Super::StartPlay();
+	GetWorld()->SpawnActor<ASoccerCrowdManager>(); // before StartMatch so it hears the first Kickoff event
 	StartMatch();
 }
 
@@ -253,6 +255,7 @@ void ASoccerGameMode::OnGoalScored(ETeam Team, FVector Location)
 			}
 		}
 	}
+	LastScorer = Scorer;
 	if (Scorer)
 	{
 		Scorer->PlaySoccerMontage(Scorer->CelebrationMontage);

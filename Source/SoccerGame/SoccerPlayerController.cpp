@@ -10,10 +10,14 @@
 #include "UnrealClient.h"
 #include "UObject/ConstructorHelpers.h"
 #include "AI/SoccerAIController.h"
+#include "AI/SoccerFormation.h"
+#include "TimerManager.h"
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
 #include "SoccerGameState.h"
 #include "SoccerGoal.h"
+#include "SoccerGameMode.h"
+#include "Kismet/GameplayStatics.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerInput, Log, All);
 
@@ -56,6 +60,10 @@ void ASoccerPlayerController::BeginPlay()
 	if (!MappingContext)
 	{
 		UE_LOG(LogSoccerInput, Error, TEXT("IMC_Soccer missing: run Tools/ue_controls_setup.py. Controls are unbound."));
+	}
+	if (ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>())
+	{
+		GS->OnMatchEvent.AddDynamic(this, &ASoccerPlayerController::OnCutEvent);
 	}
 }
 
@@ -342,7 +350,10 @@ void ASoccerPlayerController::UpdateCamera(float DeltaTime, bool bSnap)
 		return;
 	}
 	const FVector Focus = CameraFocus();
-	const FVector Wanted = Focus + CameraOffset;
+	const ASoccerCharacter* ControlledSoccer = GetSoccerPawn();
+	const float WantedZoom = (ControlledSoccer && ControlledSoccer->HasBall()) ? CameraBallZoom : 1.f;
+	CurrentZoom = bSnap ? WantedZoom : FMath::FInterpTo(CurrentZoom, WantedZoom, DeltaTime, CameraZoomSpeed);
+	const FVector Wanted = Focus + CameraOffset * CurrentZoom;
 	const FVector Location = bSnap ? Wanted : FMath::VInterpTo(FollowCamera->GetActorLocation(), Wanted, DeltaTime, CameraLag);
 	FollowCamera->SetActorLocationAndRotation(Location, (Focus - Wanted).Rotation()); // fixed angle: only the position lags
 }
@@ -627,4 +638,119 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 	default:
 		break;
 	}
+}
+
+bool ASoccerPlayerController::ComputeCut(EMatchEvent Event, const FVector& Location, FVector& OutPosition, FVector& OutLookAt)
+{
+	switch (Event)
+	{
+	case EMatchEvent::Goal:
+	{
+		// Behind the goal the ball went into, looking back up the pitch at the net.
+		const float Sign = Location.X >= 0.f ? 1.f : -1.f;
+		OutPosition = FVector(Sign * (SoccerPitch::HalfLength + 700.f), FMath::Clamp(Location.Y, -400.f, 400.f), 260.f);
+		OutLookAt = FVector(Sign * (SoccerPitch::HalfLength - 150.f), Location.Y * 0.5f, 150.f);
+		return true;
+	}
+	case EMatchEvent::Card:
+		// Close on the carded player (the referee stands beside them).
+		OutPosition = Location + FVector(300.f, -450.f, 170.f);
+		OutLookAt = Location + FVector(0.f, 0.f, 100.f);
+		return true;
+	default:
+		return false;
+	}
+}
+
+void ASoccerPlayerController::OnCutEvent(EMatchEvent Event, FVector Location)
+{
+	FVector Position, LookAt;
+	if (!ComputeCut(Event, Location, Position, LookAt))
+	{
+		return;
+	}
+	if (Event == EMatchEvent::Goal)
+	{
+		PlayCinematic(Position, LookAt, CutScorerDelay + ScorerHoldSeconds);
+		GetWorldTimerManager().SetTimer(ScorerCutTimer, this, &ASoccerPlayerController::CutToScorer, FMath::Max(CutScorerDelay, 0.05f), false);
+	}
+	else
+	{
+		PlayCinematic(Position, LookAt, CutHoldSeconds);
+	}
+}
+
+void ASoccerPlayerController::PlayCinematic(FVector Position, FVector LookAt, float Hold)
+{
+	if (!FollowCamera)
+	{
+		return; // no soccer pawn yet (test map): nothing to return to
+	}
+	if (!CutCamera)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		CutCamera = GetWorld()->SpawnActor<ACameraActor>(Params);
+		CutCamera->GetCameraComponent()->SetFieldOfView(CameraFOV);
+		CutCamera->GetCameraComponent()->bConstrainAspectRatio = false;
+	}
+	GetWorldTimerManager().ClearTimer(ScorerCutTimer); // a new cut replaces a pending scorer shot
+	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation());
+	SetViewTargetWithBlend(CutCamera, CutBlendSeconds);
+	GetWorldTimerManager().SetTimer(CutTimer, this, &ASoccerPlayerController::EndCinematic, FMath::Max(Hold, 0.1f), false);
+}
+
+void ASoccerPlayerController::EndCinematic()
+{
+	if (FollowCamera)
+	{
+		SetViewTargetWithBlend(FollowCamera, CutBlendSeconds);
+	}
+}
+
+void ASoccerPlayerController::ComputeScorerCut(const FVector& ScorerLocation, const FVector& ScorerForward, FVector& OutPosition, FVector& OutLookAt)
+{
+	const FVector Forward = ScorerForward.GetSafeNormal2D(UE_SMALL_NUMBER, FVector::ForwardVector);
+	OutPosition = ScorerLocation + Forward * 500.f + FVector(0.f, 0.f, 60.f);
+	OutLookAt = ScorerLocation + FVector(0.f, 0.f, 20.f);
+}
+
+void ASoccerPlayerController::CutToScorer()
+{
+	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	const ASoccerCharacter* Scorer = GM ? GM->LastScorer.Get() : nullptr;
+	if (!Scorer || !CutCamera)
+	{
+		return; // no scorer found: stay on the goal shot
+	}
+	FVector Position, LookAt;
+	ComputeScorerCut(Scorer->GetActorLocation(), Scorer->GetActorForwardVector(), Position, LookAt);
+	UE_LOG(LogSoccerInput, Display, TEXT("CutToScorer: %s at %s facing %s, camera at %s"), *Scorer->GetName(), *Scorer->GetActorLocation().ToString(), *Scorer->GetActorForwardVector().ToString(), *Position.ToString());
+	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation()); // already the view target: a hard cut
+}
+
+void ASoccerPlayerController::SoccerDebugCuts()
+{
+	if (!FollowCamera) // run from -ExecCmds before the pawn is possessed: try again shortly
+	{
+		FTimerHandle Retry;
+		GetWorldTimerManager().SetTimer(Retry, this, &ASoccerPlayerController::SoccerDebugCuts, 1.f, false);
+		return;
+	}
+	ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
+	if (!GM || !GS)
+	{
+		return;
+	}
+	GS->SetMatchPhase(EMatchPhase::Playing); // OnGoalScored ignores goals outside play
+	GM->OnGoalScored(ETeam::Cat, FVector(SoccerPitch::HalfLength, 0.f, 50.f));
+	const float Times[] = { 0.15f, 1.0f, 1.6f, 2.8f, 4.5f }; // blending in, goal shot, scorer shot, still scorer, back on the broadcast camera
+	for (int32 i = 0; i < UE_ARRAY_COUNT(Times); ++i)
+	{
+		FTimerHandle Handle;
+		const FString Name = FString::Printf(TEXT("CUT_%d"), i);
+		GetWorldTimerManager().SetTimer(Handle, [Name]() { FScreenshotRequest::RequestScreenshot(Name, false, false); }, Times[i], false);
+	}
+	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts: Cat goal fired, screenshots CUT_0..CUT_4 over 4.5 s"));
 }
