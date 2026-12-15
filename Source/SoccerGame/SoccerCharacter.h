@@ -71,6 +71,28 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
 	TObjectPtr<UAnimMontage> CelebrationMontage;
 
+	/** SEN-114: goal celebrations are picked at random from these (the scorer, and the teammate who runs in). Empty falls back to CelebrationMontage. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Confrontation")
+	TArray<TObjectPtr<UAnimMontage>> CelebrationMontages;
+
+	// SEN-114. shortcut: Mixamo stand-ins (Argue, Taunt, WalkOff, ShovedBack; the shove is the Barge) until the SEN-111 paired clips land.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Confrontation")
+	TObjectPtr<UAnimMontage> ArgueMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Confrontation")
+	TObjectPtr<UAnimMontage> ShoveMontage;
+
+	/** The referee's stumble when it is shoved. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Confrontation")
+	TObjectPtr<UAnimMontage> ShovedBackMontage;
+
+	/** The sad walk to the tunnel after a red card; replayed until the player arrives. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Confrontation")
+	TObjectPtr<UAnimMontage> WalkOffMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Confrontation")
+	TObjectPtr<UAnimMontage> TauntMontage;
+
 	// shortcut: Mixamo Pass / Shot stand-ins until SEN-101. Pass plays on the UpperBody slot (legs keep running), Shot on FullBody.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
 	TObjectPtr<UAnimMontage> PassMontage;

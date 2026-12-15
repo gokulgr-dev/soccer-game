@@ -26,7 +26,7 @@ void ASoccerGameState::ShowCard(ASoccerCharacter* Player, ECardType Card)
 	{
 		return;
 	}
-	// Never lower it: a red-carded player is still on the pitch until SEN-114 sends them off, and a later yellow must not undo the red.
+	// Never lower it: a red-carded player stays marked red until USoccerConfrontationComponent sends them off (SEN-114), and a later yellow must not undo the red.
 	Player->CardState = static_cast<uint8>(Card) > static_cast<uint8>(Player->CardState) ? Card : Player->CardState;
 	OnCardShown.Broadcast(Player, Card);
 	OnMatchEvent.Broadcast(EMatchEvent::Card, Player->GetActorLocation());
