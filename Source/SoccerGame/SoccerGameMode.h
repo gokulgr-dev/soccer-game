@@ -9,6 +9,7 @@
 class ASoccerCharacter;
 class ASoccerReferee;
 class USoccerFoulComponent;
+class USoccerConfrontationComponent;
 class ASoccerBall;
 class ASoccerGameState;
 class USoccerFormation;
@@ -78,6 +79,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Rules")
 	TObjectPtr<USoccerFoulComponent> Fouls;
 
+	/** Red-card confrontation, goal celebrations and the taunt (SEN-114). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Rules")
+	TObjectPtr<USoccerConfrontationComponent> Confrontation;
+
 	/** Without a referee, the card goes up after this long (s), and play restarts CardHoldSeconds after that. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
 	float NoRefereeCardDelay = 1.f;
@@ -93,6 +98,10 @@ public:
 
 	/** True for FoulRules.RestartGraceSeconds after a free kick: plain contact tackles are not called (see USoccerFoulRules). */
 	bool IsInFoulGrace() const { return GetWorld() && GetWorld()->GetTimeSeconds() < FoulGraceUntil; }
+
+	/** Console / -ExecCmds: "SoccerDebugConfront argue|shove|none|window [Delay] [human]" forces the next red card's choice ("window" forces nothing: a human gets the 4 s window), then has the Cat nearest the ball foul a Duck for a red card; "human" makes the player-controlled Cat the offender (SEN-114). */
+	UFUNCTION(Exec)
+	void SoccerDebugConfront(const FString& Choice = TEXT("argue"));
 
 	/** Console / -ExecCmds: "SoccerDebugFoul plain|yellow|red|stomp [DelaySeconds]" has the Cat nearest the ball foul the Duck nearest it. */
 	UFUNCTION(Exec)
@@ -219,6 +228,8 @@ protected:
 	float FoulGraceUntil = 0.f;
 	/** Ends a foul stoppage: free kick to the fouled team, opponents back 4 m, everyone released. Safe to call twice. */
 	void ResumeAfterFoul();
+	/** The referee has shown the card: a red one goes on to the confrontation and the send-off, anything else resumes at once. */
+	void AfterCardSequence();
 	ASoccerReferee* FindReferee() const;
 	bool bDebugShots = false;
 	int32 DebugFrameIndex = 0;

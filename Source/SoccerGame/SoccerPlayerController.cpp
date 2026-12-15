@@ -15,6 +15,7 @@
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
 #include "Combat/SoccerCombatComponent.h"
+#include "Confrontation/SoccerConfrontationComponent.h"
 #include "SoccerGameState.h"
 #include "SoccerGoal.h"
 #include "SoccerGameMode.h"
@@ -44,6 +45,7 @@ ASoccerPlayerController::ASoccerPlayerController()
 	static UInputAction* TackleIA = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_Tackle.IA_Tackle"));
 	static UInputAction* Aggressive = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_AggressiveTackle.IA_AggressiveTackle"));
 	static UInputAction* Switch = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_Switch.IA_Switch"));
+	static UInputAction* TauntIA = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_Taunt.IA_Taunt"));
 	MappingContext = IMC;
 	MoveAction = Move;
 	SprintAction = Sprint;
@@ -52,6 +54,7 @@ ASoccerPlayerController::ASoccerPlayerController()
 	TackleAction = TackleIA;
 	AggressiveTackleAction = Aggressive;
 	SwitchAction = Switch;
+	TauntAction = TauntIA;
 }
 
 void ASoccerPlayerController::BeginPlay()
@@ -96,6 +99,7 @@ void ASoccerPlayerController::SetupInputComponent()
 	Bind(TackleAction, ETriggerEvent::Started, &ASoccerPlayerController::OnTackle);
 	Bind(AggressiveTackleAction, ETriggerEvent::Started, &ASoccerPlayerController::OnAggressiveTackle);
 	Bind(SwitchAction, ETriggerEvent::Started, &ASoccerPlayerController::OnSwitch);
+	Bind(TauntAction, ETriggerEvent::Started, &ASoccerPlayerController::OnTaunt);
 }
 
 void ASoccerPlayerController::OnPossess(APawn* InPawn)
@@ -213,6 +217,7 @@ void ASoccerPlayerController::PressBuffered(EBufferedAction Action)
 
 void ASoccerPlayerController::OnPass(const FInputActionValue&)
 {
+	if (TryConfront(EConfrontationChoice::Argue)) { return; } // after a red card E is "argue"
 	PressBuffered(EBufferedAction::Pass);
 }
 
@@ -245,6 +250,7 @@ void ASoccerPlayerController::OnTackle(const FInputActionValue&)
 
 void ASoccerPlayerController::OnAggressiveTackle(const FInputActionValue&)
 {
+	if (TryConfront(EConfrontationChoice::Shove)) { return; } // after a red card F is "shove the ref"
 	PressBuffered(EBufferedAction::Aggressive);
 }
 
@@ -256,6 +262,21 @@ float ASoccerPlayerController::GetShootCharge() const
 void ASoccerPlayerController::OnSwitch(const FInputActionValue&)
 {
 	SwitchPlayer();
+}
+
+bool ASoccerPlayerController::TryConfront(EConfrontationChoice Choice)
+{
+	ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	return Mode && Mode->Confrontation && Mode->Confrontation->Choose(GetSoccerPawn(), Choice);
+}
+
+void ASoccerPlayerController::OnTaunt(const FInputActionValue&)
+{
+	ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	if (Mode && Mode->Confrontation)
+	{
+		Mode->Confrontation->TryTaunt(GetSoccerPawn());
+	}
 }
 
 int32 ASoccerPlayerController::ChooseNearest(const FVector& Target, const TArray<FVector>& Candidates, int32 Exclude)
