@@ -17,9 +17,11 @@ import unreal
 
 POSE, WORLD, LOCAL = unreal.AnimPoseExtensions, unreal.AnimPoseSpaces.WORLD, unreal.AnimPoseSpaces.LOCAL
 EAL = unreal.EditorAssetLibrary
-MESH = {"Cat": "/Game/Cat_Mdl/2N/body_lod0", "Duck": "/Game/MetaHumans/Duck_MH/Body/SKM_Duck_MH_BodyMesh"}
+MESH = {"Cat": "/Game/Cat_Mdl/2N/body_lod0", "Cheetah": "/Game/Cat_Mdl/2N/body_lod0", "Duck": "/Game/MetaHumans/Duck_MH/Body/SKM_Duck_MH_BodyMesh"}
 OUT = "/Game/Animations/Maya/%s"
 FORWARD_YAW = 90.0  # mesh space: the MetaHuman skeleton faces +Y
+MANIFEST = os.environ.get("MAYA_MANIFEST", "maya_batch1.json")
+RM_ONLY = MANIFEST != "maya_batch1.json"  # batch 2 clips are Asmita's full-shot assets: add the _RM copy, leave the source named clip alone
 
 
 def log(msg):
@@ -27,7 +29,7 @@ def log(msg):
 
 
 def manifest():
-    return json.load(open(os.path.join(unreal.Paths.project_dir(), "Tools", "maya_batch1.json")))
+    return json.load(open(os.path.join(unreal.Paths.project_dir(), "Tools", MANIFEST)))
 
 
 def pose_options(mesh):
@@ -172,9 +174,10 @@ def process(clip, shots):
     if max(lift) > 0.25 * pelvis_h:
         log("WARNING %s: floor lift up to %.1f cm (%.0f%% of pelvis height), check the clip" % (clip["name"], max(lift), 100 * max(lift) / pelvis_h))
 
-    trimmed = get_or_duplicate(src, clip["name"], dest)
-    write_keys(trimmed, keys)
-    EAL.save_loaded_asset(trimmed)
+    if not RM_ONLY:
+        trimmed = get_or_duplicate(src, clip["name"], dest)
+        write_keys(trimmed, keys)
+        EAL.save_loaded_asset(trimmed)
 
     rm = get_or_duplicate(src, clip["name"] + "_RM", dest)
     rm_keys, theta = root_motion_keys(src, mesh, keys, i0)

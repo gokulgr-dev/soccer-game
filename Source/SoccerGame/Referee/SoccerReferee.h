@@ -20,7 +20,7 @@ class SOCCERGAME_API ASoccerReferee : public ASoccerCharacter
 public:
 	ASoccerReferee();
 
-	/** shortcut: Mixamo Point stand-in until the Cheetah clips (SEN-111). Needs a SoccerCardShow notify at the raised-arm frame; without one the card is raised at 40% of the clip. */
+	/** The Cheetah SH11 clip (SEN-111). Needs a SoccerCardShow notify at the raised-arm frame; without one the card is raised at 40% of the clip. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee")
 	TObjectPtr<UAnimMontage> CardMontage;
 
@@ -28,9 +28,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee")
 	FName CardBone = TEXT("hand_r");
 
-	/** Card size in cm (the stand-in is the engine cube scaled flat). Big enough to read from the broadcast camera. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee")
-	FVector CardSize = FVector(30.f, 20.f, 1.f);
+	/** Scale of SM_Card (19 x 35 cm at 1). Big enough to read from the broadcast camera. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee", meta = (ClampMin = "0.1"))
+	float CardScale = 1.5f;
 
 	/** The card stays up this long after it is raised (s): the camera cut and the HUD popup run for about this long. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee", meta = (ClampMin = "0"))
@@ -89,5 +89,7 @@ private:
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> CardProp;
 	UPROPERTY()
-	TObjectPtr<UMaterialInstanceDynamic> CardMaterial;
+	TObjectPtr<UMaterialInterface> YellowCardMaterial;
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> RedCardMaterial;
 };
