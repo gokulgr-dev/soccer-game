@@ -104,7 +104,9 @@ def main():
     rig_filter = set(args[args.index("--rigs") + 1].split(",")) if "--rigs" in args else None
 
     mc.loadPlugin("fbxmaya", quiet=True)
-    mc.file(shot, open=True, force=True, ignoreVersion=True, prompt=False)
+    # Shots reference the rigs. Batch Maya does not load those references unless asked, and the
+    # source files stay untouched (this open is never saved).
+    mc.file(shot, open=True, force=True, ignoreVersion=True, prompt=False, loadReferenceDepth="all")
     start = mc.playbackOptions(q=True, min=True)
     end = mc.playbackOptions(q=True, max=True)
     shot_name = os.path.splitext(os.path.basename(shot))[0].replace("Soccer06_", "")
