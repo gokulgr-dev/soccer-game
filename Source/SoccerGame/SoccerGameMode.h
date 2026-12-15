@@ -125,7 +125,7 @@ public:
 	void SoccerDebugMatch(const FString& HalfSeconds);
 
 	/**
-	 * -ExecCmds: saves a game screenshot every frame to Saved/Screenshots (SEN108_0000.png ...) until the match reaches
+	 * -ExecCmds: saves a game screenshot (UI included) every frame to Saved/Screenshots (SEN108_0000.png ...) until the match reaches
 	 * full time. With -benchmark -fps=30 the frames play back at real speed: the source for a test video.
 	 */
 	UFUNCTION(Exec)

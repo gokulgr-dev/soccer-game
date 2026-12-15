@@ -601,7 +601,7 @@ void ASoccerGameMode::Tick(float DeltaSeconds)
 	const ASoccerGameState* GS = GetSoccerState();
 	if (bDebugShots)
 	{
-		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("SEN108_%04d"), DebugFrameIndex++), false, false);
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("SEN108_%04d"), DebugFrameIndex++), true, false);
 		if (GS && GS->MatchPhase == EMatchPhase::FullTime)
 		{
 			// Keep filming 2 s of the frozen full-time pose, then stop.
