@@ -159,6 +159,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Camera")
 	void PlayCinematic(FVector Position, FVector LookAt, float Hold = 2.5f);
 
+	/** Where the card cut puts the camera, relative to the carded player. The referee stands to the side of this shot (SEN-113). */
+	static inline const FVector CardCutOffset = FVector(300.f, -450.f, 170.f);
+
 	/** Where the cut camera goes for an event (goal: behind the goal; card: close on the player). False if the event has no cut. Pure, for the test. */
 	static bool ComputeCut(EMatchEvent Event, const FVector& Location, FVector& OutPosition, FVector& OutLookAt);
 

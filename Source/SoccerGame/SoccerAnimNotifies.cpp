@@ -1,6 +1,16 @@
 #include "SoccerAnimNotifies.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "SoccerCharacter.h"
+#include "Referee/SoccerReferee.h"
+
+void USoccerCardShowNotify::Notify(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& EventReference)
+{
+	Super::Notify(MeshComp, Animation, EventReference);
+	if (ASoccerReferee* Referee = MeshComp ? Cast<ASoccerReferee>(MeshComp->GetOwner()) : nullptr)
+	{
+		Referee->OnCardRaised();
+	}
+}
 
 void USoccerKickContactNotify::Notify(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& EventReference)
 {

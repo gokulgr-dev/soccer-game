@@ -41,6 +41,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Soccer")
 	ECardType CardState = ECardType::None;
 
+	/** True for ASoccerReferee: it is not on a team, so every loop over the players skips it. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer")
+	bool bIsReferee = false;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer", meta = (ClampMin = "0"))
 	float MaxStamina = 100.f;
 
@@ -268,6 +272,12 @@ private:
 	float TackleWindowEnd = 0.f;
 	float ActiveKnockSpeed = 0.f;
 	float ActiveReachBonus = 0.f;
+	bool bActiveAggressive = false;
+
+	/** An opponent (not the referee) within the rules' ContactReach of this tackle, or null. */
+	ASoccerCharacter* FindTackleContact() const;
+	/** Tells the foul judge about a tackle that connected with Victim (SEN-113). */
+	void ReportTackle(ASoccerCharacter* Victim, bool bTouchedBallFirst);
 
 	/** Plays Montage and holds the kick until its KickContact notify; with no montage the ball goes now. Returns the montage length. */
 	float QueueKick(const FVector& Velocity, UAnimMontage* Montage);

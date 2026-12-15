@@ -32,7 +32,9 @@ enum class EMatchPhase : uint8
 	Kickoff,
 	Playing,
 	HalfTime,
-	FullTime
+	FullTime,
+	/** A foul has stopped play: whistle, referee, card, free kick (SEN-113). Frozen like every phase but Playing. Appended last so existing values keep their numbers. */
+	Stoppage
 };
 
 UENUM(BlueprintType)

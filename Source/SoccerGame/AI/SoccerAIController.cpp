@@ -85,7 +85,7 @@ void ASoccerAIController::Decide(ASoccerCharacter& Me)
 	Foes.Reset();
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		if (*It != &Me)
+		if (*It != &Me && !It->bIsReferee)
 		{
 			(It->Team == Me.Team ? Mates : Foes).Add(*It);
 		}
