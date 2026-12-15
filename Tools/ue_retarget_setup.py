@@ -6,6 +6,7 @@ Run inside the UE editor after ue_import_maya.py. Output: /Game/Retarget/ (rigs)
 Re-running is additive: the IK rigs and retargeter are left alone once they exist, and only clips that
 have no retargeted output yet are processed. Set MAYA_REIMPORT=1 in the environment to rebuild everything.
 """
+import json
 import os
 
 import unreal
@@ -29,6 +30,16 @@ CHARACTERS = {
     "Duck": dict(
         maya="/Game/Imported/Maya/Duck",
         mh_body="/Game/MetaHumans/Duck_MH/Body/SKM_Duck_MH_BodyMesh",
+        toes="Toes",
+        neck_end="NeckPart2_M",
+        spine_end="Chest_M",
+    ),
+    # Deformation joints checked on male_cheeta_rig_008.ma: Toes_L/R (not Cat's Toes1),
+    # NeckPart1_M/NeckPart2_M (not Cat's Neck2_M), arm Shoulder->Elbow->Wrist, fingers *Finger1..3.
+    # Target is the Cat MetaHuman body, the same skeleton BP_Referee is built on.
+    "Cheetah": dict(
+        maya="/Game/Imported/Maya/Cheetah",
+        mh_body="/Game/Cat_Mdl/2N/body_lod0",
         toes="Toes",
         neck_end="NeckPart2_M",
         spine_end="Chest_M",
@@ -103,11 +114,30 @@ def setup_retargeter(name, c, maya_mesh, mh_mesh, first_clip):
         EAL.save_loaded_asset(a)
     return rtg
 
+def allowed_sources():
+    """When MAYA_BATCH2_ONLY=1, retarget the batch manifests and leave older stray FBX alone."""
+    if os.environ.get("MAYA_BATCH2_ONLY") != "1":
+        return None
+    names = set()
+    for fn in ("maya_batch1.json", "maya_batch2.json"):
+        path = os.path.join(unreal.Paths.project_dir(), "Tools", fn)
+        if os.path.exists(path):
+            names.update(c["src"] for c in json.load(open(path))["clips"])
+    return names
+
+
 def build(name, c):
     maya_mesh = unreal.load_asset(c["maya"] + "/" + c["maya"].rsplit("/", 1)[-1] + "_SKM")
     mh_mesh = unreal.load_asset(c["mh_body"])
     out_dir = "/Game/Animations/Maya/" + name
-    clips = [a for a in EAL.list_assets(c["maya"] + "/Anims", recursive=False) if isinstance(unreal.load_asset(a), unreal.AnimSequence)]
+    allowed = allowed_sources()
+    clips = []
+    for a in EAL.list_assets(c["maya"] + "/Anims", recursive=False):
+        stem = a.rsplit("/", 1)[-1].split(".")[0]
+        if allowed is not None and stem not in allowed:
+            continue
+        if isinstance(unreal.load_asset(a), unreal.AnimSequence):
+            clips.append(a)
     todo = [a for a in clips if REBUILD or not EAL.does_asset_exist("%s/AS_%s_%s" % (out_dir, name, a.rsplit("/", 1)[-1].split(".")[0]))]
     unreal.log("RTG %s: %d imported clips, %d to retarget" % (name, len(clips), len(todo)))
     if not todo:
@@ -128,5 +158,53 @@ def build(name, c):
         EAL.save_asset(str(o.package_name))
         unreal.log("RTG %s retargeted -> %s" % (name, o.package_name))
 
+def card_arm(clip):
+    """Log whether a show-card clip lifts the right hand above the head. Numeric check, not a viewport look."""
+    if "ShowCard" not in clip["name"] or clip["char"] != "Cheetah":
+        return
+    anim = unreal.load_asset("/Game/Animations/Maya/Cheetah/" + clip["name"])
+    mesh = unreal.load_asset("/Game/Cat_Mdl/2N/body_lod0")
+    opts = unreal.AnimPoseEvaluationOptions()
+    opts.optional_skeletal_mesh = mesh
+    fps = 25.0
+    n = int(round(anim.get_play_length() * fps)) + 1
+    best = None
+    for i in range(n):
+        pose = unreal.AnimPoseExtensions.get_anim_pose_at_time(anim, min(i / fps, anim.get_play_length()), opts)
+        def bone(b):
+            return unreal.AnimPoseExtensions.get_bone_pose(pose, b, unreal.AnimPoseSpaces.WORLD).translation
+        hand_r, hand_l = bone("hand_r"), bone("hand_l")
+        head, shoulder, elbow = bone("head"), bone("upperarm_r"), bone("lowerarm_r")
+        hand = hand_r if hand_r.z >= hand_l.z else hand_l
+        side = "r" if hand_r.z >= hand_l.z else "l"
+        if best is None or hand.z > best[0]:
+            best = (hand.z, head.z, shoulder.z, elbow.z, i, side, hand_r.z, hand_l.z)
+    unreal.log("CARDARM %s frame=%d side=%s hand_z=%.1f hand_r=%.1f hand_l=%.1f head_z=%.1f shoulder_z=%.1f elbow_z=%.1f above_head=%s" % (
+        clip["name"], best[4], best[5], best[0], best[6], best[7], best[1], best[2], best[3], best[0] > best[1]))
+
+
+def publish_batch2():
+    """Copy full-length retargeted clips to AS_<Char>_<Action>_<Variant>. No trim: frames stay the whole shot."""
+    path = os.path.join(unreal.Paths.project_dir(), "Tools", "maya_batch2.json")
+    if not os.path.exists(path):
+        return
+    data = json.load(open(path))
+    for clip in data["clips"]:
+        ch = clip["char"]
+        src_path = "/Game/Animations/Maya/%s/AS_%s_%s" % (ch, ch, clip["src"])
+        dest = "/Game/Animations/Maya/%s/%s" % (ch, clip["name"])
+        src = unreal.load_asset(src_path)
+        if src is None:
+            unreal.log_error("NAME missing %s for %s" % (src_path, clip["name"]))
+            continue
+        if EAL.does_asset_exist(dest):
+            EAL.delete_asset(dest)
+        dup = ASSET_TOOLS.duplicate_asset(clip["name"], "/Game/Animations/Maya/" + ch, src)
+        EAL.save_loaded_asset(dup)
+        unreal.log("NAME %s <- %s frames full shot %s (%.2fs)" % (clip["name"], clip["src"], clip["shot"], dup.get_play_length()))
+        card_arm(clip)
+
+
 for n, cfg in CHARACTERS.items():
     build(n, cfg)
+publish_batch2()
