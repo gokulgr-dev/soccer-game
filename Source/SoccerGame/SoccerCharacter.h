@@ -10,6 +10,8 @@ class UBlendSpace;
 class UDecalComponent;
 class ASoccerBall;
 class ASoccerGoal;
+class USoccerCombatComponent;
+class UMotionWarpingComponent;
 
 /*
  * Base for BP_Cat_Player and BP_Duck_Player (SEN-100), which are BP_Cat_MH1 / BP_Duck_MH reparented here
@@ -82,6 +84,37 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
 	TObjectPtr<UAnimMontage> DiveRightMontage;
+
+	// SEN-112 combat. shortcut: Mixamo stand-ins (FlyingKick, FallBack, FallenIdle, GetUp, Shot/Pass kicks) until the SEN-111 Maya clips land.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> FlyingKickMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> StompMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> HeadKickMontage;
+
+	/** The victim's fall. Then FallenIdle replays until the lie time is up, then GetUp. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> HitFallMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> FallenIdleMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> GetUpMontage;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<USoccerCombatComponent> Combat;
+
+	/** Warp target "AttackTarget" is set on this for the flying kick; the montage's MotionWarping window uses it. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UMotionWarpingComponent> MotionWarping;
+
+	/** True while knocked down (SEN-112). Downed players cannot pass, shoot or tackle, and the AI stands still. */
+	UFUNCTION(BlueprintPure, Category = "Soccer|Combat")
+	bool IsDowned() const;
 
 	/** Ring under the player-controlled character; hidden on everyone else. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer")

@@ -13,6 +13,8 @@
 #include "SoccerGameState.h"
 #include "SoccerGameMode.h"
 #include "Rules/SoccerFoulComponent.h"
+#include "Combat/SoccerCombatComponent.h"
+#include "MotionWarpingComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerPlayer, Log, All);
 
@@ -30,6 +32,9 @@ ASoccerCharacter::ASoccerCharacter()
 	Move->RotationRate = FRotator(0.f, 900.f, 0.f);
 	Move->MaxWalkSpeed = RunSpeed;
 	Move->MaxAcceleration = 2400.f;
+
+	Combat = CreateDefaultSubobject<USoccerCombatComponent>(TEXT("Combat"));
+	MotionWarping = CreateDefaultSubobject<UMotionWarpingComponent>(TEXT("MotionWarping"));
 
 	// Decals project along their X axis: pitch -90 points it down at the grass under the capsule.
 	SelectionRing = CreateDefaultSubobject<UDecalComponent>(TEXT("SelectionRing"));
@@ -189,17 +194,28 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 			Ball->Kick(GetActorForwardVector() * ActiveKnockSpeed, Victim);
 			Ball->LastToucher = this; // the tackler won it, so an out-of-bounds knock-on gives it to the other team
 			TackleWindowEnd = 0.f;
-			if (ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>())
+			if (!bActiveAggressive) // the aggressive one fires BigHit from Combat->Impact
 			{
-				GS->BroadcastMatchEvent(EMatchEvent::BigHit, Ball->GetActorLocation());
+				if (ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>())
+				{
+					GS->BroadcastMatchEvent(EMatchEvent::BigHit, Ball->GetActorLocation());
+				}
 			}
 			ReportTackle(Victim, true); // a clean ball win is only a foul if it was the aggressive tackle
+			if (bActiveAggressive)
+			{
+				Combat->Impact(Victim);
+			}
 		}
 		else if (ASoccerCharacter* Hit = FindTackleContact())
 		{
 			UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s hits %s without the ball"), *GetName(), *Hit->GetName());
 			TackleWindowEnd = 0.f;
 			ReportTackle(Hit, false);
+			if (bActiveAggressive)
+			{
+				Combat->Impact(Hit);
+			}
 		}
 	}
 
@@ -263,7 +279,7 @@ bool ASoccerCharacter::HasBall() const
 bool ASoccerCharacter::CanKick(const ASoccerBall* Ball) const
 {
 	// An opponent's ball can only be won by a tackle (with its cooldown), not by passing it away from them.
-	return Ball && (Ball->Dribbler == this
+	return Ball && !IsDowned() && (Ball->Dribbler == this
 		|| (!Ball->Dribbler && FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach));
 }
 
@@ -405,7 +421,7 @@ bool ASoccerCharacter::IsTackling() const
 bool ASoccerCharacter::Tackle(bool bAggressive)
 {
 	const float Now = GetWorld()->GetTimeSeconds();
-	if (Now < TackleReadyTime)
+	if (Now < TackleReadyTime || IsDowned())
 	{
 		return false;
 	}
@@ -416,8 +432,16 @@ bool ASoccerCharacter::Tackle(bool bAggressive)
 	bActiveAggressive = bAggressive;
 	// shortcut: lunge from code because montage root motion doesn't move the capsule yet (see PlaySoccerMontage).
 	LaunchCharacter(GetActorForwardVector() * (bAggressive ? AggressiveLungeSpeed : TackleLungeSpeed), true, false);
-	// The slide clip is the barge stand-in; the aggressive one plays it slower so the slide reads longer.
-	const float Length = PlaySoccerMontage(BargeMontage, bAggressive ? 0.8f : 1.f);
+	// Aggressive = the flying kick (falls back to the slide stand-in if the Blueprint has no kick montage); plain = the barge.
+	float Length = 0.f;
+	if (bAggressive && FlyingKickMontage)
+	{
+		Length = Combat->BeginFlyingKick(Combat->FindKickVictim());
+	}
+	else
+	{
+		Length = PlaySoccerMontage(BargeMontage, bAggressive ? 0.8f : 1.f);
+	}
 	UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s %s, montage %.2fs"), *GetName(), bAggressive ? TEXT("slides") : TEXT("lunges"), Length);
 	return true;
 }
@@ -502,4 +526,9 @@ FVector ASoccerCharacter::ComputeShotVelocity(const FVector& BallLocation, const
 	// rolls on, instead of turning into a lob.
 	const float Vz = FMath::Clamp((Target.Z - BallLocation.Z) / Time + 0.5f * Gravity * Time, 0.f, 0.35f * Speed);
 	return Flat.GetSafeNormal() * Speed + FVector(0.f, 0.f, Vz);
+}
+
+bool ASoccerCharacter::IsDowned() const
+{
+	return Combat && Combat->IsDowned();
 }

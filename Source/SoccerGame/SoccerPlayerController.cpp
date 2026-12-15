@@ -14,6 +14,7 @@
 #include "TimerManager.h"
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
+#include "Combat/SoccerCombatComponent.h"
 #include "SoccerGameState.h"
 #include "SoccerGoal.h"
 #include "SoccerGameMode.h"
@@ -196,7 +197,7 @@ bool ASoccerPlayerController::TryBuffered(EBufferedAction Action)
 	{
 	case EBufferedAction::Pass:       return C->Pass(GetAimDirection());
 	case EBufferedAction::Tackle:     return C->Tackle(false);
-	case EBufferedAction::Aggressive: return C->Tackle(true);
+	case EBufferedAction::Aggressive: return C->Combat->TryStomp() || C->Tackle(true); // near a downed opponent the button is the stomp
 	}
 	return false;
 }
@@ -631,6 +632,34 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 			const bool bSlid = Me->Tackle(true);
 			Next(TEXT("slide tackle opens its window"), bSlid && Me->IsTackling());
 			Next(TEXT("slide tackle refused during recovery"), !Me->Tackle(true));
+		}
+		break;
+	case 11: // SEN-112: flying kick a standing opponent once the slide cooldown is over
+		if (ASoccerCharacter* Duck = DebugOpponent.Get(); Duck && !Duck->IsDowned() && DebugTime > 2.5f)
+		{
+			Duck->SetActorLocation(Me->GetActorLocation() + Me->GetActorForwardVector() * 220.f, false, nullptr, ETeleportType::TeleportPhysics);
+			Next(TEXT("flying kick starts"), Me->Tackle(true));
+		}
+		else if (!Duck || DebugTime > 15.f) { Next(TEXT("flying kick starts"), false); EndDebugControls(); }
+		break;
+	case 12: // the kick lands: the victim is down
+		if (DebugTime > 1.2f)
+		{
+			const ASoccerCharacter* Duck = DebugOpponent.Get();
+			Next(TEXT("victim is downed"), Duck && Duck->IsDowned());
+		}
+		break;
+	case 13: // stomp from beside the downed victim
+		if (ASoccerCharacter* Duck = DebugOpponent.Get())
+		{
+			Me->SetActorLocation(Duck->GetActorLocation() + FVector(90.f, 0.f, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+			Next(TEXT("stomp the downed opponent"), Me->Combat->TryStomp());
+		}
+		break;
+	case 14: // the victim gets back up and everyone runs at normal time again
+		if (const ASoccerCharacter* Duck = DebugOpponent.Get(); Duck && (!Duck->IsDowned() || DebugTime > 9.f))
+		{
+			Next(TEXT("victim gets up, hit-stop released"), !Duck->IsDowned() && Duck->CustomTimeDilation == 1.f && Me->CustomTimeDilation == 1.f);
 			UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugControls RESULT done (check the step lines above for FAIL)"));
 			EndDebugControls();
 		}
