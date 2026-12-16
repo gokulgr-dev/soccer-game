@@ -77,6 +77,8 @@ ASoccerCharacter* USoccerCombatComponent::FindKickVictim() const
 float USoccerCombatComponent::BeginFlyingKick(ASoccerCharacter* Victim)
 {
 	ASoccerCharacter* Me = Self();
+	GetWorld()->GetTimerManager().ClearTimer(StompTimer); // a stomp still waiting for its hit must not consume this kick's victim
+	bStompPending = false;
 	PendingVictim = Victim;
 	if (Victim)
 	{
@@ -116,19 +118,43 @@ bool USoccerCombatComponent::TryStomp()
 	FaceTowards(Target->GetActorLocation());
 	const bool bHead = FMath::RandBool();
 	UAnimMontage* Montage = bHead ? Me->HeadKickMontage.Get() : Me->StompMontage.Get();
-	const float Length = Me->PlaySoccerMontage(Montage ? Montage : Me->StompMontage.Get());
-	UE_LOG(LogSoccerCombat, Display, TEXT("Stomp: %s %s %s, montage %.2fs"), *Me->GetName(), bHead ? TEXT("head-kicks") : TEXT("stomps"), *Target->GetName(), Length);
+	if (!Montage)
+	{
+		Montage = bHead ? Me->StompMontage.Get() : Me->HeadKickMontage.Get(); // Maya has no Duck stomp or Cat head kick: use the character's other attack
+	}
+	const float Length = Me->PlaySoccerMontage(Montage);
+	UE_LOG(LogSoccerCombat, Display, TEXT("Stomp: %s %s %s, montage %s %.2fs"), *Me->GetName(), bHead ? TEXT("head-kicks") : TEXT("stomps"), *Target->GetName(),
+		*GetNameSafe(Montage), Length);
 	if (ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); Mode && Mode->Fouls)
 	{
 		Mode->Fouls->ReportTackle(Me, Target, false, false, false, true); // a stomp is always a red (DA_FoulRules)
 	}
-	Impact(Target);
+	if (Length > 0.f)
+	{
+		// The montage's Impact notify lands the hit on Maya's contact frame; this timer is the cap if it comes late or the montage has none (Impact is safe to call twice).
+		PendingVictim = Target;
+		bStompPending = true;
+		GetWorld()->GetTimerManager().SetTimer(StompTimer, FTimerDelegate::CreateWeakLambda(this, [this]() { Impact(); }),
+			FMath::Max(FMath::Min(Length, StompMaxImpactDelay), 0.01f), false); // a rate of 0 would clear the timer instead of firing it
+	}
+	else
+	{
+		Impact(Target);
+	}
 	return true;
 }
 
 void USoccerCombatComponent::Impact(ASoccerCharacter* Victim)
 {
 	ASoccerCharacter* Me = Self();
+	const bool bWasStomp = bStompPending;
+	GetWorld()->GetTimerManager().ClearTimer(StompTimer);
+	bStompPending = false;
+	if (bWasStomp && Me->IsDowned())
+	{
+		PendingVictim.Reset(); // the stomper was knocked down before its foot landed
+		return;
+	}
 	if (!Victim)
 	{
 		Victim = PendingVictim.Get();
@@ -138,8 +164,17 @@ void USoccerCombatComponent::Impact(ASoccerCharacter* Victim)
 		}
 	}
 	PendingVictim.Reset();
+	if (bWasStomp && !Victim->IsDowned())
+	{
+		return; // the target got up during the wind-up: a stomp must not floor a standing player
+	}
 	const bool bStomp = Victim->IsDowned(); // a stomp lands on someone already down: no new fall, just the feel
-	if (!bStomp)
+	UE_LOG(LogSoccerCombat, Display, TEXT("Impact: %s lands on %s (%s)"), *Me->GetName(), *Victim->GetName(), bStomp ? TEXT("already down") : TEXT("falls"));
+	if (bStomp)
+	{
+		Victim->Combat->ReceiveStomp();
+	}
+	else
 	{
 		Victim->Combat->ReceiveHit(Me);
 	}
@@ -185,6 +220,8 @@ void USoccerCombatComponent::ReceiveHit(ASoccerCharacter* Attacker)
 		return;
 	}
 	bDowned = true;
+	GetWorld()->GetTimerManager().ClearTimer(StompTimer); // knocked down mid-stomp: the stomp is off
+	bStompPending = false;
 	if (Attacker)
 	{
 		FaceTowards(Attacker->GetActorLocation()); // the fall clip is a fall onto the back
@@ -194,13 +231,51 @@ void USoccerCombatComponent::ReceiveHit(ASoccerCharacter* Attacker)
 	Move->DisableMovement();
 	Me->SetSprinting(false);
 
-	const float NaturalFall = Me->HitFallMontage ? Me->HitFallMontage->GetPlayLength() : 0.f;
-	const float FallRate = FMath::Max(1.f, NaturalFall / MaxFallTime);
-	const float Fall = Me->PlaySoccerMontage(Me->HitFallMontage, FallRate) / FallRate; // the returned length is at rate 1
+	// The paired Maya fall starts at its contact frame; a character without one falls with the Mixamo clip from the start.
+	UAnimMontage* FallMontage = Me->HitFromKickMontage ? Me->HitFromKickMontage.Get() : Me->HitFallMontage.Get();
+	float Start = Me->HitFromKickMontage ? Me->HitFromKickStart : 0.f;
+	if (FallMontage && Start >= FallMontage->GetPlayLength()) // a start at or past the end would play nothing
+	{
+		UE_LOG(LogSoccerCombat, Warning, TEXT("%s: HitFromKickStart %.2fs is past the end of %s, using HitFallMontage"), *Me->GetName(), Start, *FallMontage->GetName());
+		FallMontage = Me->HitFallMontage.Get();
+		Start = 0.f;
+	}
+	float FallRate = 1.f;
+	float Fall = 0.f;
+	if (FallMontage)
+	{
+		ComputeFall(FallMontage->GetPlayLength(), Start, MaxFallTime, FallRate, Fall);
+		Me->PlaySoccerMontage(FallMontage, FallRate, NAME_None, Start);
+	}
 	const float Lie = PickDownTime(DownTimeRange, FMath::FRand());
-	LieUntil = GetWorld()->GetTimeSeconds() + Fall + Lie;
-	UE_LOG(LogSoccerCombat, Display, TEXT("Hit: %s is down for %.1fs after a %.2fs fall"), *Me->GetName(), Lie, Fall);
+	LieStart = GetWorld()->GetTimeSeconds() + Fall;
+	LieUntil = LieStart + Lie;
+	UE_LOG(LogSoccerCombat, Display, TEXT("Hit: %s is down for %.1fs after a %.2fs fall (%s from %.2fs)"), *Me->GetName(), Lie, Fall, *GetNameSafe(FallMontage), Start);
 	GetWorld()->GetTimerManager().SetTimer(LieTimer, this, &USoccerCombatComponent::StartLying, FMath::Max(Fall, 0.01f), false);
+}
+
+void USoccerCombatComponent::ComputeFall(float Length, float Start, float MaxFall, float& OutRate, float& OutDuration)
+{
+	const float Left = FMath::Max(Length - Start, 0.f);
+	OutRate = FMath::Max(1.f, Left / FMath::Max(MaxFall, 0.1f)); // MaxFallTime has ClampMin 0.1, the same floor keeps the rate sane
+	OutDuration = Left / OutRate;
+}
+
+void USoccerCombatComponent::ReceiveStomp()
+{
+	ASoccerCharacter* Me = Self();
+	const float Now = GetWorld()->GetTimeSeconds();
+	UAnimMontage* Reaction = Me->HitFromStompMontage;
+	if (!bDowned || !Reaction || Now < LieStart || Now >= LieUntil) // only while lying: not mid-fall, not getting up
+	{
+		return;
+	}
+	const float Left = FMath::Max(Reaction->GetPlayLength() - Me->HitFromStompStart, 0.f);
+	Me->PlaySoccerMontage(Reaction, 1.f, NAME_None, Me->HitFromStompStart);
+	UE_LOG(LogSoccerCombat, Display, TEXT("Stomp reaction: %s plays %s from %.2fs"), *Me->GetName(), *GetNameSafe(Reaction), Me->HitFromStompStart);
+	// The reaction replaces the FallenIdle that was playing: lie again once it ends (the get-up time LieUntil stays as it was).
+	// Never hold the victim past LieUntil: StartLying goes to the get-up once the time is up.
+	GetWorld()->GetTimerManager().SetTimer(LieTimer, this, &USoccerCombatComponent::StartLying, FMath::Clamp(Left, 0.01f, FMath::Max(LieUntil - Now, 0.01f)), false);
 }
 
 void USoccerCombatComponent::StartLying()
@@ -239,6 +314,7 @@ void USoccerCombatComponent::EndPlay(const EEndPlayReason::Type Reason)
 	{
 		ReleaseHitStop();
 		World->GetTimerManager().ClearTimer(LieTimer);
+		World->GetTimerManager().ClearTimer(StompTimer);
 	}
 	Super::EndPlay(Reason);
 }

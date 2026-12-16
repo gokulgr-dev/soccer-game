@@ -722,8 +722,13 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 	case 12: // the kick lands: the victim is down
 		if (DebugTime > 1.2f)
 		{
-			const ASoccerCharacter* Duck = DebugOpponent.Get();
-			Next(TEXT("victim is downed"), Duck && Duck->IsDowned());
+			// The kick takes the nearest opponent in reach, which can be another Duck than the one teleported in front: any downed opponent counts.
+			bool bDowned = false;
+			for (TActorIterator<ASoccerCharacter> It(GetWorld()); It && !bDowned; ++It)
+			{
+				bDowned = It->Team != Me->Team && !It->bIsReferee && It->IsDowned();
+			}
+			Next(TEXT("victim is downed"), bDowned);
 		}
 		break;
 	case 13: // stomp from beside the downed victim
@@ -734,13 +739,22 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 		}
 		break;
 	case 14: // the victim gets back up and everyone runs at normal time again
-		if (const ASoccerCharacter* Duck = DebugOpponent.Get(); Duck && (!Duck->IsDowned() || DebugTime > 9.f))
+	{
+		bool bAnyDown = false;
+		float WorstDilation = 1.f;
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 		{
-			Next(TEXT("victim gets up, hit-stop released"), !Duck->IsDowned() && Duck->CustomTimeDilation == 1.f && Me->CustomTimeDilation == 1.f);
+			bAnyDown |= It->Team != Me->Team && !It->bIsReferee && It->IsDowned();
+			WorstDilation = FMath::Min(WorstDilation, It->CustomTimeDilation);
+		}
+		if (!bAnyDown || DebugTime > 9.f)
+		{
+			Next(TEXT("victim gets up, hit-stop released"), !bAnyDown && WorstDilation == 1.f);
 			UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugControls RESULT done (check the step lines above for FAIL)"));
 			EndDebugControls();
 		}
 		break;
+	}
 	default:
 		break;
 	}

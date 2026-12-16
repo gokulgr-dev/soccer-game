@@ -30,4 +30,20 @@ bool FSoccerDownTimeTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerFallTimingTest, "SoccerGame.Combat.FallTiming", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerFallTimingTest::RunTest(const FString& Parameters)
+{
+	float Rate = 0.f, Duration = 0.f;
+	USoccerCombatComponent::ComputeFall(4.6f, 0.f, 1.6f, Rate, Duration); // the Mixamo FallBack: played 2.9x faster to fit
+	TestEqual(TEXT("Long fall is sped up to MaxFall"), Duration, 1.6f);
+	TestTrue(TEXT("...at a rate above 1"), Rate > 1.f);
+	USoccerCombatComponent::ComputeFall(2.16f, 1.08f, 1.6f, Rate, Duration); // a Maya fall that starts at its contact frame: 1.08 s left
+	TestEqual(TEXT("A fall that fits plays at rate 1"), Rate, 1.f);
+	TestEqual(TEXT("...for what is left after the start"), Duration, 1.08f);
+	USoccerCombatComponent::ComputeFall(1.f, 3.f, 1.6f, Rate, Duration); // a start past the end
+	TestEqual(TEXT("Nothing left is a zero-length fall"), Duration, 0.f);
+	return true;
+}
+
 #endif

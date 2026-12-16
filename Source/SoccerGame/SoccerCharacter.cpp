@@ -267,7 +267,7 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 	AddMovementInput(FVector(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f), Scale);
 }
 
-float ASoccerCharacter::PlaySoccerMontage(UAnimMontage* Montage, float PlayRate, FName Section)
+float ASoccerCharacter::PlaySoccerMontage(UAnimMontage* Montage, float PlayRate, FName Section, float StartPosition)
 {
 	// shortcut: no queueing or priority; a new montage interrupts the current one. Upgrade when combat (SEN-112) needs layering.
 	// shortcut: montage root motion is extracted on Body but CharacterMovement reads CharacterMesh0, so it never moves the
@@ -278,7 +278,7 @@ float ASoccerCharacter::PlaySoccerMontage(UAnimMontage* Montage, float PlayRate,
 	{
 		return 0.f;
 	}
-	const float Length = Anim->Montage_Play(Montage, PlayRate);
+	const float Length = Anim->Montage_Play(Montage, PlayRate, EMontagePlayReturnType::MontageLength, StartPosition);
 	if (Length > 0.f && Section != NAME_None)
 	{
 		Anim->Montage_JumpToSection(Section, Montage);
