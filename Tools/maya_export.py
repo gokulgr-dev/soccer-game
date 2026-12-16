@@ -3,6 +3,7 @@
 Usage (headless):
   mayapy maya_export.py <shot.mb> <out_dir> [--only <namespace substring>] [--rigs <ns>,<ns>]   (animation)
   mayapy maya_export.py <rig.mb>  <out_dir> --mesh                           (skeleton, from the rig file: neutral pose)
+  mayapy maya_export.py <rig.mb>  <out_dir> --mesh --skin-meshes             (same skeleton plus the rig's real skinned geometry)
 
 Writes <out_dir>/<Char>/<SHOT>_<Char>[_r<tag>].fbx (animation; _r<tag> only when the shot holds several rigs of that
 character, tag = the namespace's trailing number, '0' if none), or <Char>_SKM.fbx with --mesh
@@ -83,6 +84,39 @@ def clean_skeleton(grp):
     return root, list(copies.values()), constraints, length
 
 
+def skin_meshes(root, joints):
+    """Un-rigged copies of the scene's skinned meshes, bound to the clean skeleton with the original weights.
+
+    Used by --skin-meshes so the exported rig carries its real geometry instead of the stand-in box. Copies keep their
+    shading groups (the material slot names UE shows), are frozen at the rig's neutral pose, and sit at the world origin
+    like the joints do. Meshes with no skinCluster are rig controls and are skipped.
+    """
+    out = []
+    for shape in mc.ls(type="mesh", long=True, noIntermediate=True):
+        skin = (mc.ls(mc.listHistory(shape) or [], type="skinCluster") or [None])[0]
+        if not skin or not mc.getAttr(shape + ".visibility"):
+            continue
+        src = mc.listRelatives(shape, parent=True, fullPath=True)[0]
+        sgs = mc.listConnections(shape, type="shadingEngine") or []
+        dup = mc.duplicate(src, name=src.split("|")[-1] + "_exp", returnRootsOnly=True)[0]
+        if mc.listRelatives(dup, parent=True):
+            dup = mc.parent(dup, world=True)[0]
+        for extra in mc.listRelatives(dup, children=True, type="transform", fullPath=True) or []:
+            mc.delete(extra)
+        for attr in ("tx", "ty", "tz", "rx", "ry", "rz", "sx", "sy", "sz", "v"):  # the rig locks these on the originals
+            mc.setAttr("%s.%s" % (dup, attr), lock=False)
+        mc.makeIdentity(dup, apply=True, translate=True, rotate=True, scale=True, normal=0)
+        mc.delete(dup, constructionHistory=True)
+        if sgs:
+            mc.sets(dup, edit=True, forceElement=sgs[0])
+        new = mc.skinCluster([root] + joints, dup, toSelectedBones=True, maximumInfluences=8, normalizeWeights=1)[0]
+        mc.copySkinWeights(sourceSkin=skin, destinationSkin=new, noMirror=True, surfaceAssociation="closestPoint",
+                           influenceAssociation=["name", "closestJoint"])
+        out.append(dup)
+    assert out, "no skinned meshes found: nothing to export with --skin-meshes"
+    return out
+
+
 def fbx_settings(bake, start, end):
     mel.eval("FBXResetExport")
     mel.eval("FBXExportUpAxis y")
@@ -91,6 +125,7 @@ def fbx_settings(bake, start, end):
     mel.eval("FBXExportConstraints -v false")
     mel.eval("FBXExportSkins -v true")
     mel.eval("FBXExportShapes -v false")
+    mel.eval("FBXExportSmoothingGroups -v true")  # without it UE rebuilds normals per face: a faceted mesh
     mel.eval("FBXExportBakeComplexAnimation -v %s" % ("true" if bake else "false"))
     mel.eval("FBXExportBakeComplexStart -v %d" % start)
     mel.eval("FBXExportBakeComplexEnd -v %d" % end)
@@ -144,10 +179,13 @@ def main():
             sys.exit("Export the %s rig first (--mesh from its rig file): missing %s" % (rig, rig_info))
         sel = [root] + joints
         if with_mesh:
-            # UE needs geometry to create a skeleton; weight a small box fully to 'root'.
-            box = mc.polyCube(name="SkeletonCarrier", width=10, height=10, depth=10)[0]
-            mc.skinCluster(root, box, toSelectedBones=True)
-            sel.append(box)
+            if "--skin-meshes" in args:
+                sel += skin_meshes(root, joints)
+            else:
+                # UE needs geometry to create a skeleton; weight a small box fully to 'root'.
+                box = mc.polyCube(name="SkeletonCarrier", width=10, height=10, depth=10)[0]
+                mc.skinCluster(root, box, toSelectedBones=True)
+                sel.append(box)
         else:
             mc.bakeResults(sel, t=(start, end), simulation=True, preserveOutsideKeys=False,
                            sparseAnimCurveBake=False, minimizeRotation=True)

@@ -82,6 +82,6 @@ for char in ("Cat", "Duck"):
         celebrations.append(build_montage("AM_%s_%s" % (char, name), "%s/Celebrations/AS_%s_%s" % (ANIMS, char, clip)))
     set_props("/Game/Characters/Player/BP_%s_Player" % char, props, {"celebration_montages": celebrations})
     unreal.log("SEN114 %s montages set: %s" % (char, ", ".join(m.get_name() for m in list(props.values()) + celebrations)))
-    if char == "Cat":  # the referee is a Cat BP copy: it argues and stumbles with the Cat clips
-        set_props("/Game/Characters/Referee/BP_Referee", {k: props[k] for k in ("argue_montage", "shoved_back_montage")}, {})
+    # BP_Referee is not touched here: it is the Cheetah now, on its own skeleton, and ue_cheetah_blueprint.py gives it
+    # retargeted copies of these montages (a MetaHuman-skeleton montage on it would not play).
 unreal.log("SEN114 confrontation setup done")

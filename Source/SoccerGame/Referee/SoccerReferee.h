@@ -28,6 +28,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee")
 	FName CardBone = TEXT("hand_r");
 
+	/** Where the card sits in CardBone's space when it goes up (the bone axes differ per rig: MetaHuman hand_r vs the Cheetah's Wrist_R). SM_Card's pivot is the grip, its length runs along +Z. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee")
+	FVector CardOffset = FVector::ZeroVector;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee")
+	FRotator CardRotation = FRotator::ZeroRotator;
+
 	/** Scale of SM_Card (19 x 35 cm at 1). Big enough to read from the broadcast camera. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee", meta = (ClampMin = "0.1"))
 	float CardScale = 1.5f;

@@ -8,6 +8,8 @@ Safe to rerun; it logs "SEN113 referee setup done" on success.
 Stand-ins until SEN-111 / SEN-119 land (tracked on the Linear issue):
   * card clip   = Mixamo Point (AS_Cat_Point)  -> the Cheetah SH11 / SH29-31 clips
   * referee body = BP_Cat_Player copy          -> Cheetah mesh + kit material
+UPDATE: both are done for the body. BP_Referee is now built on the real Cheetah mesh by Tools/ue_cheetah_mesh.py,
+ue_cheetah_referee.py and ue_cheetah_blueprint.py; this script only creates DA_FoulRules and a first BP on a clean project.
 To swap the clip: delete AM_Referee_ShowCard.uasset with the editor closed, change CLIP, rerun.
 """
 import unreal
@@ -68,7 +70,11 @@ def make_montage():
 
 def make_blueprint(montage):
     path = REF_DIR + "/BP_Referee"
-    bp = unreal.load_asset(path) if EAL.does_asset_exist(path) else EAL.duplicate_asset(SOURCE_BP, path)
+    if EAL.does_asset_exist(path):
+        # BP_Referee is the Cheetah now (Tools/ue_cheetah_*.py). Rerunning this would put the stand-in montage back on it.
+        unreal.log("SEN113 %s exists (built by ue_cheetah_blueprint.py): left alone" % path)
+        return
+    bp = EAL.duplicate_asset(SOURCE_BP, path)
     assert bp, "could not create " + path
     if not isinstance(unreal.get_default_object(bp.generated_class()), unreal.SoccerReferee):
         unreal.BlueprintEditorLibrary.reparent_blueprint(bp, unreal.SoccerReferee)

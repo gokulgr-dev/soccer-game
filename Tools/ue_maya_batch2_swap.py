@@ -107,19 +107,9 @@ for ch, plan in PLAN.items():
     set_props("/Game/Characters/Player/BP_%s_Player" % ch, props)
     unreal.log("SEN111 %s: %s" % (ch, ", ".join("%s=%s" % (k, v.get_name()) for k, v in props.items())))
 
-card = unreal.load_asset(clip("Cheetah", "ShowCard_SH30"))
-peak = hand_peak(card)
-cm = montage("AM_Referee_ShowCardMayaSH30", card.get_path_name().split(".")[0], "/Game/Characters/Referee")
-lib = unreal.AnimationLibrary
-lib.remove_animation_notify_events_by_name(cm, "CardShow")
-if "Card" not in [str(n) for n in lib.get_animation_notify_track_names(cm)]:
-    lib.add_animation_notify_track(cm, "Card")
-lib.add_animation_notify_event(cm, "Card", peak, unreal.SoccerCardShowNotify)
-save(cm)
-ref_args = {"card_montage": cm, "argue_montage": unreal.load_asset("%s/AM_Cat_ArgueMaya" % MONTAGES)}
-ref_args["argue_montage"] = montage("AM_Referee_ArgueMaya", clip("Cheetah", "Argue_SH28"), "/Game/Characters/Referee")
-set_props("/Game/Characters/Referee/BP_Referee", ref_args)
-unreal.log("SEN111 referee card montage %.2fs, CardShow at %.2fs" % (card.get_play_length(), peak))
+# The referee is the Cheetah now (Tools/ue_cheetah_*.py builds BP_Referee on its own skeleton). This MetaHuman-skeleton argue
+# montage stays only as the source ue_cheetah_referee.py retargets; the card show is built there from SH29 + SH30.
+montage("AM_Referee_ArgueMaya", clip("Cheetah", "Argue_SH28"), "/Game/Characters/Referee")
 
 sm = unreal.load_asset("/Game/Props/Card/SM_Card")
 b = sm.get_bounding_box()
