@@ -134,6 +134,8 @@ void ASoccerAIController::Decide(ASoccerCharacter& Me)
 		}
 		C.bNearestToBall = Ahead == 0;
 		C.bSecondNearest = Ahead == 1;
+		// Only the closest man goes in for the tackle; a second one a metre behind him just crowds the carrier.
+		C.bFoeCarrierInTackleRange &= C.bNearestToBall;
 	}
 
 	State = ChooseState(C);
@@ -144,11 +146,42 @@ FVector ASoccerAIController::HoldTarget(const ASoccerCharacter& Me) const
 	// While playing, slide the formation part of the way toward the ball so the team moves as one block, not onto the ball.
 	if (bPlaying && Ball.IsValid())
 	{
-		// Y too (half as much): the team shifts toward the ball side instead of standing in fixed lanes.
+		// The block steps up further when its team has the ball. Y too (half as much): it shifts toward the ball side instead of standing in fixed lanes.
+		const bool bAttacking = Carrier.IsValid() && Carrier->Team == Me.Team;
+		const float Pull = HoldBallPull * (bAttacking ? 1.7f : 1.f);
 		const FVector ToBall = Ball->GetActorLocation() - Me.HomeLocation;
-		return Me.HomeLocation + FVector(ToBall.X * HoldBallPull, ToBall.Y * HoldBallPull * 0.5f, 0.f);
+		FVector Spot = Me.HomeLocation + FVector(ToBall.X * Pull, ToBall.Y * Pull * 0.5f, 0.f);
+		// Lines: defenders stay on their own side of halfway (+3 m), forwards stop short of the box.
+		const float Sign = AttackSign(Me);
+		const float MaxProgress = Me.FormationRole == EFormationRole::Defender ? 300.f : SoccerPitch::HalfLength - 700.f;
+		Spot.X = FMath::Min(Spot.X * Sign, MaxProgress) * Sign;
+		return Spot;
 	}
 	return Me.HomeLocation;
+}
+
+FVector ASoccerAIController::SpreadFromMates(const ASoccerCharacter& Me, FVector Target) const
+{
+	// Push the spot away from every team-mate standing near it, so two players never take the same patch of grass.
+	FVector Push = FVector::ZeroVector;
+	for (const TWeakObjectPtr<ASoccerCharacter>& Mate : Mates)
+	{
+		if (!Mate.IsValid() || Mate->FormationRole == EFormationRole::Keeper)
+		{
+			continue;
+		}
+		FVector Away = Target - Mate->GetActorLocation();
+		Away.Z = 0.f;
+		const float D = Away.Size();
+		if (D >= SpacingRadius)
+		{
+			continue;
+		}
+		// Dead on top of each other: split along the pitch width, toward my own side.
+		Away = D > 1.f ? Away / D : FVector(0.f, Me.HomeLocation.Y >= 0.f ? 1.f : -1.f, 0.f);
+		Push += Away * (SpacingRadius - D);
+	}
+	return Target + Push.GetClampedToMaxSize2D(SpacingRadius);
 }
 
 void ASoccerAIController::SteerTo(ASoccerCharacter& Me, FVector Target, bool bSprint, float StopRadius, float EdgeMargin, const ASoccerCharacter* Ignore)
@@ -202,7 +235,7 @@ void ASoccerAIController::Act(ASoccerCharacter& Me)
 	switch (State)
 	{
 	case EAIState::ReturnToPosition:
-		SteerTo(Me, HoldTarget(Me), false, 60.f);
+		SteerTo(Me, SpreadFromMates(Me, HoldTarget(Me)), false, 60.f);
 		break;
 	case EAIState::ChaseBall:
 		if (Ball.IsValid())
@@ -214,7 +247,9 @@ void ASoccerAIController::Act(ASoccerCharacter& Me)
 	case EAIState::Support:
 		if (Carrier.IsValid())
 		{
-			SteerTo(Me, FVector(Carrier->GetActorLocation().X + AttackSign(Me) * SupportAhead, Me.HomeLocation.Y, 0.f), true, 100.f);
+			// Ahead of the carrier in my own lane, but never camped on the goal line.
+			const float Ahead = FMath::Min((Carrier->GetActorLocation().X + AttackSign(Me) * SupportAhead) * AttackSign(Me), SoccerPitch::HalfLength - 700.f) * AttackSign(Me);
+			SteerTo(Me, SpreadFromMates(Me, FVector(Ahead, Me.HomeLocation.Y, 0.f)), true, 100.f);
 		}
 		break;
 	case EAIState::Mark:
@@ -235,11 +270,11 @@ void ASoccerAIController::Act(ASoccerCharacter& Me)
 		{
 			const FVector OwnGoal(-AttackSign(Me) * SoccerPitch::HalfLength, 0.f, 0.f);
 			const FVector Pos = Man->GetActorLocation();
-			SteerTo(Me, Pos + (OwnGoal - Pos).GetSafeNormal2D() * MarkOffset, false, 60.f);
+			SteerTo(Me, SpreadFromMates(Me, Pos + (OwnGoal - Pos).GetSafeNormal2D() * MarkOffset), false, 60.f);
 		}
 		else
 		{
-			SteerTo(Me, HoldTarget(Me), false, 60.f);
+			SteerTo(Me, SpreadFromMates(Me, HoldTarget(Me)), false, 60.f);
 		}
 		break;
 	}
@@ -249,7 +284,10 @@ void ASoccerAIController::Act(ASoccerCharacter& Me)
 			// Ball-side of my own goal, CoverBehind back from the ball: a second line the chaser can lose the ball to.
 			const FVector BallLoc = Ball->GetActorLocation();
 			const FVector OwnGoal(-AttackSign(Me) * SoccerPitch::HalfLength, 0.f, 0.f);
-			SteerTo(Me, BallLoc + (OwnGoal - BallLoc).GetSafeNormal2D() * CoverBehind, true, 100.f);
+			// ...and off to my own side of the chaser, so the two of them don't queue up behind each other.
+			FVector Spot = BallLoc + (OwnGoal - BallLoc).GetSafeNormal2D() * CoverBehind;
+			Spot.Y += (Me.HomeLocation.Y >= 0.f ? 1.f : -1.f) * 450.f;
+			SteerTo(Me, SpreadFromMates(Me, Spot), true, 100.f);
 		}
 		break;
 	case EAIState::Carry:
