@@ -14,6 +14,7 @@
 #include "AI/SoccerFormation.h"
 #include "TimerManager.h"
 #include "SoccerBall.h"
+#include "Components/StaticMeshComponent.h"
 #include "SoccerCharacter.h"
 #include "Combat/SoccerCombatComponent.h"
 #include "Confrontation/SoccerConfrontationComponent.h"
@@ -76,7 +77,8 @@ void ASoccerPlayerController::BeginPlay()
 	// SEN-110: Asmita's UMG screens. WBP_Start is not added here: nothing gates kickoff on "Press Start" yet.
 	if (IsLocalController())
 	{
-		for (const TCHAR* Name : { TEXT("HUD"), TEXT("Prompts"), TEXT("CardPopup"), TEXT("FullTime") })
+		// The match HUD and the full-time screen are drawn by ASoccerHUD now (WBP_HUD / WBP_FullTime are retired).
+		for (const TCHAR* Name : { TEXT("Prompts"), TEXT("CardPopup") })
 		{
 			const FString Path = FString::Printf(TEXT("/Game/UI/WBP_%s.WBP_%s_C"), Name, Name);
 			UClass* WidgetClass = LoadClass<UUserWidget>(nullptr, *Path);
@@ -133,6 +135,19 @@ void ASoccerPlayerController::SetupInputComponent()
 	Bind(AggressiveTackleAction, ETriggerEvent::Started, &ASoccerPlayerController::OnAggressiveTackle);
 	Bind(SwitchAction, ETriggerEvent::Started, &ASoccerPlayerController::OnSwitch);
 	Bind(TauntAction, ETriggerEvent::Started, &ASoccerPlayerController::OnTaunt);
+	// Full-time screen: Enter or the gamepad's bottom face button plays again.
+	InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &ASoccerPlayerController::OnRematch);
+	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Bottom, IE_Pressed, this, &ASoccerPlayerController::OnRematch);
+}
+
+void ASoccerPlayerController::OnRematch()
+{
+	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
+	ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	if (GS && Mode && GS->MatchPhase == EMatchPhase::FullTime)
+	{
+		Mode->RestartMatch();
+	}
 }
 
 void ASoccerPlayerController::OnPossess(APawn* InPawn)
@@ -328,32 +343,67 @@ int32 ASoccerPlayerController::ChooseNearest(const FVector& Target, const TArray
 	return Best;
 }
 
-bool ASoccerPlayerController::SwitchPlayer()
+ASoccerCharacter* ASoccerPlayerController::PickSwitchTarget(const ASoccerCharacter* Current, bool bAuto) const
 {
-	ASoccerCharacter* Current = GetSoccerPawn();
 	ASoccerBall* Ball = Current ? Current->GetBall() : nullptr;
-	if (!Current || !Ball)
+	if (!Ball)
 	{
-		return false;
+		return nullptr;
+	}
+	// The ball where it will be in a moment, so a pass in flight already points at the receiver.
+	FVector BallLoc = Ball->GetActorLocation();
+	if (!Ball->Dribbler && Ball->Mesh)
+	{
+		BallLoc += Ball->Mesh->GetPhysicsLinearVelocity() * 0.35f;
+	}
+	if (bAuto && Ball->Dribbler && Ball->Dribbler != Current && Ball->Dribbler->Team == Current->Team
+		&& Ball->Dribbler->FormationRole != EFormationRole::Keeper && !Ball->Dribbler->IsDowned())
+	{
+		return Ball->Dribbler; // a team-mate has the ball: you play the man on the ball
 	}
 	TArray<ASoccerCharacter*> Mates;
 	TArray<FVector> Locations;
+	int32 CurrentIndex = INDEX_NONE;
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		if (It->Team == Current->Team && !It->bIsReferee)
+		if (It->Team != Current->Team || It->bIsReferee || It->FormationRole == EFormationRole::Keeper || It->IsDowned())
 		{
-			Mates.Add(*It);
-			Locations.Add(It->GetActorLocation());
+			continue;
 		}
+		if (*It == Current)
+		{
+			CurrentIndex = Mates.Num();
+		}
+		Mates.Add(*It);
+		Locations.Add(It->GetActorLocation());
 	}
-	const int32 Pick = ChooseNearest(Ball->GetActorLocation(), Locations, Mates.IndexOfByKey(Current));
+	const int32 Pick = ChooseNearest(BallLoc, Locations, CurrentIndex);
 	if (!Mates.IsValidIndex(Pick))
+	{
+		return nullptr;
+	}
+	if (bAuto && !ShouldAutoSwitch(FVector::Dist2D(Current->GetActorLocation(), BallLoc), FVector::Dist2D(Locations[Pick], BallLoc), AutoSwitchCloser))
+	{
+		return nullptr;
+	}
+	return Mates[Pick];
+}
+
+bool ASoccerPlayerController::ShouldAutoSwitch(float CurrentDist, float CandidateDist, float Closer)
+{
+	return CandidateDist <= CurrentDist * Closer && CurrentDist - CandidateDist > 200.f;
+}
+
+bool ASoccerPlayerController::SwitchTo(ASoccerCharacter* Target)
+{
+	ASoccerCharacter* Current = GetSoccerPawn();
+	if (!Current || !Target || Target == Current)
 	{
 		return false;
 	}
 	// Hand the new player's AI controller to the old player, so SEN-107's AI drives it and no controller is orphaned.
-	AController* FreedAI = Mates[Pick]->GetController();
-	Possess(Mates[Pick]);
+	AController* FreedAI = Target->GetController();
+	Possess(Target);
 	if (FreedAI)
 	{
 		FreedAI->Possess(Current);
@@ -362,8 +412,36 @@ bool ASoccerPlayerController::SwitchPlayer()
 	{
 		Current->SpawnDefaultController();
 	}
-	UE_LOG(LogSoccerInput, Display, TEXT("Switch: %s -> %s"), *Current->GetName(), *Mates[Pick]->GetName());
+	NextSwitchTime = GetWorld()->GetTimeSeconds() + AutoSwitchCooldown;
+	UE_LOG(LogSoccerInput, Display, TEXT("Switch: %s -> %s"), *Current->GetName(), *Target->GetName());
 	return true;
+}
+
+bool ASoccerPlayerController::SwitchPlayer()
+{
+	ASoccerCharacter* Target = PickSwitchTarget(GetSoccerPawn(), false);
+	if (!SwitchTo(Target))
+	{
+		return false;
+	}
+	NextSwitchTime = GetWorld()->GetTimeSeconds() + AutoSwitchCooldown * 1.5f; // after a manual switch, leave the choice alone a little longer
+	return true;
+}
+
+void ASoccerPlayerController::TickAutoSwitch()
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (!bAutoSwitch || bDebugControls || bCameraParked || Now < NextSwitchTime || Now < NextAutoCheck || !IsPlayAllowed())
+	{
+		return;
+	}
+	NextAutoCheck = Now + 0.1f;
+	const ASoccerCharacter* Current = GetSoccerPawn();
+	if (!Current || Current->bIsReferee || Current->IsDowned() || Current->IsTackling() || Current->HasBall())
+	{
+		return; // never take the ball away from the player you are running with
+	}
+	SwitchTo(PickSwitchTarget(Current, true));
 }
 
 FVector ASoccerPlayerController::CameraFocus() const
@@ -425,6 +503,8 @@ void ASoccerPlayerController::SoccerCamAt(float X, float Y, float Z, float Pitch
 void ASoccerPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
+	TickAutoSwitch();
+	TickScorerDolly();
 	UpdateCamera(DeltaTime, false);
 	const float Now = GetWorld()->GetTimeSeconds();
 	for (int32 i = 0; i < BufferedUntil.Num(); ++i)
@@ -823,6 +903,7 @@ void ASoccerPlayerController::PlayCinematic(FVector Position, FVector LookAt, fl
 		CutCamera->GetCameraComponent()->bConstrainAspectRatio = false;
 	}
 	GetWorldTimerManager().ClearTimer(ScorerCutTimer); // a new cut replaces a pending scorer shot
+	bScorerDolly = false;
 	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation());
 	SetViewTargetWithBlend(CutCamera, CutBlendSeconds);
 	GetWorldTimerManager().SetTimer(CutTimer, this, &ASoccerPlayerController::EndCinematic, FMath::Max(Hold, 0.1f), false);
@@ -830,17 +911,35 @@ void ASoccerPlayerController::PlayCinematic(FVector Position, FVector LookAt, fl
 
 void ASoccerPlayerController::EndCinematic()
 {
+	bScorerDolly = false;
 	if (FollowCamera)
 	{
 		SetViewTargetWithBlend(FollowCamera, CutBlendSeconds);
 	}
 }
 
-void ASoccerPlayerController::ComputeScorerCut(const FVector& ScorerLocation, const FVector& ScorerForward, FVector& OutPosition, FVector& OutLookAt)
+void ASoccerPlayerController::ComputeScorerCut(const FVector& ScorerLocation, const FVector& ScorerForward, FVector& OutPosition, FVector& OutLookAt, float Distance)
 {
 	const FVector Forward = ScorerForward.GetSafeNormal2D(UE_SMALL_NUMBER, FVector::ForwardVector);
-	OutPosition = ScorerLocation + Forward * 500.f + FVector(0.f, 0.f, 60.f);
-	OutLookAt = ScorerLocation + FVector(0.f, 0.f, 20.f);
+	// Front-on if there is room, else turn away in steps: a scorer at the goal line faces the stands, and a camera out there sees a wall.
+	const float MaxX = SoccerPitch::HalfLength + 500.f, MaxY = SoccerPitch::HalfWidth + 500.f;
+	FVector Spot = FVector::ZeroVector;
+	bool bFound = false;
+	for (const float Turn : { 0.f, 40.f, -40.f, 80.f, -80.f, 120.f, -120.f, 180.f })
+	{
+		Spot = ScorerLocation + Forward.RotateAngleAxis(Turn, FVector::UpVector) * Distance;
+		if (FMath::Abs(Spot.X) <= MaxX && FMath::Abs(Spot.Y) <= MaxY)
+		{
+			bFound = true;
+			break;
+		}
+	}
+	if (!bFound)
+	{
+		Spot = ScorerLocation + (-ScorerLocation).GetSafeNormal2D(UE_SMALL_NUMBER, FVector::ForwardVector) * Distance; // toward the centre spot
+	}
+	OutPosition = FVector(Spot.X, Spot.Y, 150.f);
+	OutLookAt = ScorerLocation + FVector(0.f, 0.f, 95.f); // chest height: the whole player, arms up, with room above
 }
 
 void ASoccerPlayerController::CutToScorer()
@@ -852,9 +951,35 @@ void ASoccerPlayerController::CutToScorer()
 		return; // no scorer found: stay on the goal shot
 	}
 	FVector Position, LookAt;
-	ComputeScorerCut(Scorer->GetActorLocation(), Scorer->GetActorForwardVector(), Position, LookAt);
+	ComputeScorerCut(Scorer->GetActorLocation(), Scorer->GetActorForwardVector(), Position, LookAt, ScorerCutDistance);
 	UE_LOG(LogSoccerInput, Display, TEXT("CutToScorer: %s at %s facing %s, camera at %s"), *Scorer->GetName(), *Scorer->GetActorLocation().ToString(), *Scorer->GetActorForwardVector().ToString(), *Position.ToString());
 	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation()); // already the view target: a hard cut
+	bScorerDolly = true;
+	ScorerDollyBase = Position;
+	ScorerDollyStart = GetWorld()->GetTimeSeconds();
+	ScorerDollyHold = FMath::Max(ScorerHoldSeconds, 0.1f);
+}
+
+void ASoccerPlayerController::TickScorerDolly()
+{
+	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	const ASoccerCharacter* Scorer = GM ? GM->LastScorer.Get() : nullptr;
+	if (!bScorerDolly || !CutCamera || !Scorer)
+	{
+		return;
+	}
+	// Slow push-in while the camera keeps the scorer framed as they run off to celebrate.
+	const float Alpha = FMath::Clamp((GetWorld()->GetTimeSeconds() - ScorerDollyStart) / ScorerDollyHold, 0.f, 1.f);
+	const FVector LookAt = Scorer->GetActorLocation() + FVector(0.f, 0.f, 95.f);
+	const FVector Push = (LookAt - ScorerDollyBase).GetSafeNormal2D() * ScorerPushIn * FMath::InterpEaseInOut(0.f, 1.f, Alpha, 2.f);
+	const FVector Position = ScorerDollyBase + Push;
+	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation());
+}
+
+void ASoccerPlayerController::SoccerShot(const FString& Name, float Delay)
+{
+	FTimerHandle Handle;
+	GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [Name]() { FScreenshotRequest::RequestScreenshot(Name, true, false); }), FMath::Max(Delay, 0.05f), false);
 }
 
 void ASoccerPlayerController::SoccerDebugCuts()
@@ -878,7 +1003,7 @@ void ASoccerPlayerController::SoccerDebugCuts()
 	{
 		FTimerHandle Handle;
 		const FString Name = FString::Printf(TEXT("CUT_%d"), i);
-		GetWorldTimerManager().SetTimer(Handle, [Name]() { FScreenshotRequest::RequestScreenshot(Name, false, false); }, Times[i], false);
+		GetWorldTimerManager().SetTimer(Handle, [Name]() { FScreenshotRequest::RequestScreenshot(Name, true, false); }, Times[i], false);
 	}
 	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts: Cat goal fired, screenshots CUT_0..CUT_4 over 4.5 s"));
 }

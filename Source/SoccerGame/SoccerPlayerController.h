@@ -69,7 +69,7 @@ public:
 
 	/** Camera position relative to the point it watches: out past the +Y touchline and up, so screen right is +X. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera")
-	FVector CameraOffset = FVector(0.f, 1700.f, 950.f);
+	FVector CameraOffset = FVector(0.f, 2200.f, 1700.f);
 
 	/** The camera watches the player's Y scaled by this. 1 keeps the player level on screen (no drift toward the touchlines). */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0", ClampMax = "1"))
@@ -99,7 +99,7 @@ public:
 	float CameraLag = 6.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "5", ClampMax = "170"))
-	float CameraFOV = 56.f;
+	float CameraFOV = 58.f;
 
 	/** A pass or tackle press that can't act yet is retried for this long (s). */
 	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0"))
@@ -152,14 +152,40 @@ public:
 
 	/** The broadcast camera pulls in to this fraction of its distance while the controlled player has the ball (1 = no zoom). */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.3", ClampMax = "1"))
-	float CameraBallZoom = 0.75f;
+	float CameraBallZoom = 0.85f;
 
 	/** How fast the zoom eases in and out (per second). */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.1"))
 	float CameraZoomSpeed = 3.f;
 
-	/** Where the camera goes for the scorer shot: in front of them, looking at their face. Pure, for the test. */
-	static void ComputeScorerCut(const FVector& ScorerLocation, const FVector& ScorerForward, FVector& OutPosition, FVector& OutLookAt);
+	/** Scorer shot: how far (cm) the camera starts from the scorer, and how far it pushes in over the hold. Wide enough to see the whole celebration. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "300"))
+	float ScorerCutDistance = 1050.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0"))
+	float ScorerPushIn = 220.f;
+
+	/** Where the camera goes for the scorer shot: Distance away, in front of them if the pitch and stands allow, looking at their chest. Pure, for the test. */
+	static void ComputeScorerCut(const FVector& ScorerLocation, const FVector& ScorerForward, FVector& OutPosition, FVector& OutLookAt, float Distance = 1050.f);
+
+	/** Auto-switch: the player nearest the ball becomes yours when you are not the one on the ball (like every football game). */
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	bool bAutoSwitch = true;
+
+	/** The candidate must be this fraction of your own distance to the ball (or less) before the switch happens. */
+	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0.1", ClampMax = "1"))
+	float AutoSwitchCloser = 0.65f;
+
+	/** Minimum seconds between two switches, manual or automatic, so control doesn't flicker. */
+	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0"))
+	float AutoSwitchCooldown = 1.2f;
+
+	/** Pure rule for the test: should control move from a player at CurrentDist to one at CandidateDist (both from the ball)? */
+	static bool ShouldAutoSwitch(float CurrentDist, float CandidateDist, float Closer);
+
+	/** QA: saves Saved/Screenshots/.../<Name>.png (with the HUD) after Delay seconds. */
+	UFUNCTION(Exec)
+	void SoccerShot(const FString& Name, float Delay = 1.f);
 
 	/** QA: fires a Cat goal through the GameMode and saves a screenshot at each stage of the cut (Saved/Screenshots/.../CUT_*.png). */
 	UFUNCTION(Exec)
@@ -228,6 +254,18 @@ private:
 	FTimerHandle ScorerCutTimer;
 	float CurrentZoom = 1.f;
 	void CutToScorer();
+	void TickScorerDolly();
+	/** The teammate control should go to, or null. Never the keeper, a downed player or the referee. */
+	ASoccerCharacter* PickSwitchTarget(const ASoccerCharacter* Current, bool bAuto) const;
+	bool SwitchTo(ASoccerCharacter* Target);
+	void TickAutoSwitch();
+	void OnRematch();
+	float NextSwitchTime = 0.f;
+	float NextAutoCheck = 0.f;
+	bool bScorerDolly = false;
+	float ScorerDollyStart = 0.f;
+	float ScorerDollyHold = 1.f;
+	FVector ScorerDollyBase = FVector::ZeroVector;
 
 	FVector2D MoveInput = FVector2D::ZeroVector;
 	bool bSprintHeld = false;
