@@ -55,7 +55,7 @@ public:
 	 * A stomp or head kick lands on the montage's Impact notify, but never later than this (s) after the press: Maya's Cat stomp (SH05) is a
 	 * 3.7 s leap that only comes down at about 3 s, by when the victim would be up and gone.
 	 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Combat", meta = (ClampMin = "0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Combat", meta = (ClampMin = "0.01"))
 	float StompMaxImpactDelay = 1.f;
 
 	/** The notify path (USoccerImpactNotify) only lands if the victim is this close (cm). */
@@ -120,6 +120,7 @@ private:
 	FTimerHandle LieTimer;
 	FTimerHandle HitStopTimer;
 	FTimerHandle StompTimer;
+	bool bStompPending = false; // TryStomp's hit has not landed yet (it needs a downed victim and a standing attacker)
 	float LieStart = 0.f;
 	float LieUntil = 0.f;
 };
