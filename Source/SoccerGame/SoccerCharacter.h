@@ -133,6 +133,23 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UAnimMontage> HitFallMontage;
 
+	/**
+	 * SEN-168: the victim half of a paired Maya shot (same shot as the attacker's FlyingKickMontage). It starts at HitFromKickStart (s),
+	 * the contact frame, so the victim is hit as the attacker's foot lands. Empty = HitFallMontage.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> HitFromKickMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat", meta = (ClampMin = "0"))
+	float HitFromKickStart = 0.f;
+
+	/** What someone already lying does when a stomp or head kick lands on them (from the Maya shot), starting at HitFromStompStart (s). Empty = keeps lying. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> HitFromStompMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat", meta = (ClampMin = "0"))
+	float HitFromStompStart = 0.f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UAnimMontage> FallenIdleMontage;
 
@@ -303,9 +320,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	USkeletalMeshComponent* GetBodyMesh() const;
 
-	/** Plays a montage on the body mesh; the other parts follow through Leader Pose. Returns the length, 0 on failure. */
+	/** Plays a montage on the body mesh from StartPosition (s); the other parts follow through Leader Pose. Returns the full length at rate 1, 0 on failure. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
-	float PlaySoccerMontage(UAnimMontage* Montage, float PlayRate = 1.f, FName Section = NAME_None);
+	float PlaySoccerMontage(UAnimMontage* Montage, float PlayRate = 1.f, FName Section = NAME_None, float StartPosition = 0.f);
 
 	/**
 	 * Debug only, so locomotion can be checked before SEN-106 input exists. SoccerDebugRun: runs in a circle,

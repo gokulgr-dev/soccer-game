@@ -154,11 +154,10 @@ void USoccerConfrontationComponent::StartReaction(EConfrontationChoice Choice)
 	O->GetCharacterMovement()->StopMovementImmediately();
 	if (Choice == EConfrontationChoice::Argue)
 	{
-		O->PlaySoccerMontage(O->ArgueMontage);
-		if (R)
-		{
-			R->PlaySoccerMontage(R->ArgueMontage);
-		}
+		const float OffenderLength = O->PlaySoccerMontage(O->ArgueMontage);
+		const float RefereeLength = R ? R->PlaySoccerMontage(R->ArgueMontage) : 0.f;
+		UE_LOG(LogSoccerConfront, Display, TEXT("Confrontation: argue montages %s %.2fs, referee %s %.2fs"), *GetNameSafe(O->ArgueMontage), OffenderLength,
+			R ? *GetNameSafe(R->ArgueMontage) : TEXT("none"), RefereeLength);
 	}
 	else
 	{

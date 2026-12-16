@@ -51,6 +51,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Combat")
 	TSubclassOf<UCameraShakeBase> ImpactShake;
 
+	/**
+	 * A stomp or head kick lands on the montage's Impact notify, but never later than this (s) after the press: Maya's Cat stomp (SH05) is a
+	 * 3.7 s leap that only comes down at about 3 s, by when the victim would be up and gone.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Combat", meta = (ClampMin = "0"))
+	float StompMaxImpactDelay = 1.f;
+
 	/** The notify path (USoccerImpactNotify) only lands if the victim is this close (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Combat", meta = (ClampMin = "0"))
 	float ImpactMaxDistance = 220.f;
@@ -82,8 +89,14 @@ public:
 	 */
 	void Impact(ASoccerCharacter* Victim = nullptr);
 
-	/** Victim side: falls, lies for a random time, gets up. */
+	/** Victim side: falls (the paired Maya clip if the character has one), lies for a random time, gets up. */
 	void ReceiveHit(ASoccerCharacter* Attacker);
+
+	/** Victim side of a stomp or head kick: someone already lying reacts (HitFromStompMontage), then goes on lying. */
+	void ReceiveStomp();
+
+	/** Playback rate and real duration (s) of a fall clip of Length that starts at Start: played faster if what is left exceeds MaxFall. */
+	static void ComputeFall(float Length, float Start, float MaxFall, float& OutRate, float& OutDuration);
 
 	/** Stomp target rule (pure, for the tests): a downed opponent that is not the referee and is within Range. */
 	static bool IsStompable(bool bVictimDowned, bool bSameTeam, bool bVictimIsReferee, float Distance2D, float Range);
@@ -106,5 +119,7 @@ private:
 	TWeakObjectPtr<ASoccerCharacter> HitStopOther;
 	FTimerHandle LieTimer;
 	FTimerHandle HitStopTimer;
+	FTimerHandle StompTimer;
+	float LieStart = 0.f;
 	float LieUntil = 0.f;
 };
