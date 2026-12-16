@@ -13,6 +13,11 @@ SEN-168 follow-up (needs the C++ with HitFromKick*/HitFromStomp* built first):
   - The victim half of each pair is a montage of the same shot: Cat falls from the Duck's SH08 kick, Duck falls from the Cat's SH24 kick, the downed Cat
     reacts to the Duck's SH10 head kick. They start at that contact time (HitFromKickStart / HitFromStompStart).
   - Duck has no stomp clip and Cat no head kick: both properties are cleared and USoccerCombatComponent::TryStomp uses the character's other attack.
+
+SEN-169 (Maya batch 3, partly covered by shots already delivered): SH26 is a 1.4 s stomp from standing with the Duck on the ground.
+  - Cat stomp = SH26 Cat (replaces the SH05 leap), Impact on its foot contact.
+  - Lying Duck reaction = SH26 Duck as AM_Duck_HitFromStompMaya, started at that contact.
+  Still no Maya clip: Duck stomp, Cat head kick, shove, shoved-back, walk-off, taunt, hug (stand-ins stay, Placeholder label stays).
 """
 import unreal
 
@@ -142,7 +147,7 @@ def clip(ch, name):
 # (char) -> {property: (montage name, clip)}
 PLAN = {
     "Cat": {"flying_kick_montage": ("AM_Cat_FlyingKickMaya", clip("Cat", "FlyingKick_SH24")),
-            "stomp_montage": ("AM_Cat_StompMaya", clip("Cat", "Stomp_SH05")),
+            "stomp_montage": ("AM_Cat_StompMayaSH26", clip("Cat", "Stomp_SH26")),  # SEN-169: SH26 (1.4 s, from standing) replaces the 3.7 s SH05 leap
             "argue_montage": ("AM_Cat_ArgueMaya", clip("Cat", "Argue_SH28"))},
     "Duck": {"flying_kick_montage": ("AM_Duck_FlyingKickMaya", clip("Duck", "FlyingKick_SH08")),
              "head_kick_montage": ("AM_Duck_HeadKickMaya", clip("Duck", "HeadKick_SH10")),
@@ -169,9 +174,10 @@ kick_contact = {  # attacker -> when its kick lands (s): where the paired victim
     "Duck": hit_onset(shot_space("Cat", "FlyingKick_SH08"), "Cat"),
     "Cat": hit_onset(shot_space("Duck", "FlyingKick_SH24"), "Duck"),
 }
-# Only the Duck head kick (SH10) has a contact inside gameplay time. The Cat stomp (SH05) is a 3.7 s leap that comes down at ~3 s: it gets no
-# notify, and USoccerCombatComponent::StompMaxImpactDelay lands the hit 1 s after the press instead.
-stomp_contact = {"Duck": foot_contact(load(clip("Duck", "HeadKick_SH10")), "Duck")}
+# Duck head kick (SH10) and Cat stomp (SH26, SEN-169; SH05 was a 3.7 s leap that came down at ~3 s) both land inside gameplay time:
+# the Impact notify sits on the foot contact frame. USoccerCombatComponent::StompMaxImpactDelay stays as the cap.
+stomp_contact = {"Duck": foot_contact(load(clip("Duck", "HeadKick_SH10")), "Duck"),
+                 "Cat": foot_contact(load(clip("Cat", "Stomp_SH26")), "Cat")}
 
 for ch, plan in PLAN.items():
     props = {}
@@ -182,9 +188,7 @@ for ch, plan in PLAN.items():
         elif prop == "head_kick_montage":
             impact_notify(m, stomp_contact[ch])
         elif prop == "stomp_montage":
-            if "Combat" in [str(n) for n in unreal.AnimationLibrary.get_animation_notify_track_names(m)]:
-                unreal.AnimationLibrary.remove_animation_notify_events_by_track(m, "Combat")  # an earlier run put an Impact at 0.92 s
-                save(m)
+            impact_notify(m, stomp_contact["Cat"])  # replaces any Impact an earlier run put there
         props[prop] = m
     kind, shot_clip = VICTIM[ch]
     props["hit_from_kick_montage"] = montage("AM_%s_%sMaya" % (ch, kind), clip(ch, shot_clip))
@@ -193,7 +197,9 @@ for ch, plan in PLAN.items():
         props["hit_from_stomp_montage"] = montage("AM_Cat_HitFromStompMaya", clip("Cat", CAT_DOWNED[1]))
         props["hit_from_stomp_start"] = stomp_contact["Duck"]
         props["head_kick_montage"] = None  # no Cat head kick clip: TryStomp plays the stomp
-    else:
+    else:  # the lying Duck reacts to the Cat's SH26 stomp (SEN-169), from where that stomp lands
+        props["hit_from_stomp_montage"] = montage("AM_Duck_HitFromStompMaya", clip("Duck", "Stomp_SH26"))
+        props["hit_from_stomp_start"] = stomp_contact["Cat"]
         props["stomp_montage"] = None  # no Duck stomp clip: TryStomp plays the head kick
     set_props("/Game/Characters/Player/BP_%s_Player" % ch, props)
     unreal.log("SEN111 %s: %s" % (ch, ", ".join("%s=%s" % (k, getattr(v, "get_name", lambda: v)()) for k, v in props.items())))
