@@ -732,12 +732,20 @@ void ASoccerPlayerController::TickDebugControls(float DeltaTime)
 		}
 		break;
 	case 13: // stomp from beside the downed victim
-		if (ASoccerCharacter* Duck = DebugOpponent.Get())
+	{
+		// The flying kick can down a different Duck than DebugOpponent: stand beside whichever opponent is down.
+		ASoccerCharacter* Duck = nullptr;
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It && !Duck; ++It)
+		{
+			if (It->Team != Me->Team && !It->bIsReferee && It->IsDowned()) { Duck = *It; }
+		}
+		if (Duck)
 		{
 			Me->SetActorLocation(Duck->GetActorLocation() + FVector(90.f, 0.f, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
 			Next(TEXT("stomp the downed opponent"), Me->Combat->TryStomp());
 		}
 		break;
+	}
 	case 14: // the victim gets back up and everyone runs at normal time again
 	{
 		bool bAnyDown = false;
