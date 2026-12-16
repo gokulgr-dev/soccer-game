@@ -304,8 +304,9 @@ bool ASoccerCharacter::HasBall() const
 
 bool ASoccerCharacter::CanKick(const ASoccerBall* Ball) const
 {
+	// A swing already queued means no second kick: the AI asked every frame and restarted the montage, so the ball never left.
 	// An opponent's ball can only be won by a tackle (with its cooldown), not by passing it away from them.
-	return Ball && !IsDowned() && (Ball->Dribbler == this
+	return Ball && !IsDowned() && !bKickPending && (Ball->Dribbler == this
 		|| (!Ball->Dribbler && FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach));
 }
 
