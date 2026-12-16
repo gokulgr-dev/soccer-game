@@ -67,8 +67,8 @@
     {"name": "AS_Cat_JudoFlip_SH25", "char": "Cat", "shot": "SH25", "rig": "Ready_cat_Rig_v2advanceddkeleton1", "src": "SH25_Cat", "frames": null, "note": "cat in the flip"},
     {"name": "AS_Duck_JudoFlip_SH25", "char": "Duck", "shot": "SH25", "rig": "Ready_Duck_v1", "src": "SH25_Duck", "frames": null, "note": "duck in the flip"},
 
-    {"name": "AS_Cat_Stomp_SH26", "char": "Cat", "shot": "SH26", "rig": "Ready_cat_Rig_v2advanceddkeleton", "src": "SH26_Cat", "frames": null, "note": "cat over the downed duck"},
-    {"name": "AS_Duck_Stomp_SH26", "char": "Duck", "shot": "SH26", "rig": "Ready_Duck_v1", "src": "SH26_Duck", "frames": null, "note": "duck on the ground"},
+    {"name": "AS_Cat_Stomp_SH26", "char": "Cat", "shot": "SH26", "rig": "Ready_cat_Rig_v2advanceddkeleton", "src": "SH26_Cat", "frames": null, "note": "WRONG LABEL: this is the cat lying under the stomping duck (SEN-169 checked it)"},
+    {"name": "AS_Duck_Stomp_SH26", "char": "Duck", "shot": "SH26", "rig": "Ready_Duck_v1", "src": "SH26_Duck", "frames": null, "note": "WRONG LABEL: this is the duck stomping the lying cat (SEN-169 checked it)"},
 
     {"name": "AS_Duck_Dive_SH17_R1", "char": "Duck", "shot": "SH17", "rig": "Ready_Duck_v1", "src": "SH17_Duck_r1", "frames": null, "note": "no cat in this shot; this duck drops to the ground"},
     {"name": "AS_Duck_Dive_SH17_R2", "char": "Duck", "shot": "SH17", "rig": "Ready_Duck_v2", "src": "SH17_Duck_r2", "frames": null, "note": "second duck in the same shot"},

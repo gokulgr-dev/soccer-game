@@ -161,7 +161,8 @@ void USoccerConfrontationComponent::StartReaction(EConfrontationChoice Choice)
 	}
 	else
 	{
-		O->PlaySoccerMontage(O->ShoveMontage);
+		const float ShoveLength = O->PlaySoccerMontage(O->ShoveMontage);
+		UE_LOG(LogSoccerConfront, Display, TEXT("Confrontation: shove montage %s %.2fs, lands after %.2fs"), *GetNameSafe(O->ShoveMontage), ShoveLength, ShoveImpactDelay);
 	}
 	UE_LOG(LogSoccerConfront, Display, TEXT("Confrontation: %s"), Choice == EConfrontationChoice::Argue ? TEXT("argue") : TEXT("shove the referee"));
 }
@@ -285,7 +286,8 @@ void USoccerConfrontationComponent::TickComponent(float DeltaTime, ELevelTick Ti
 			if (ASoccerReferee* R = Referee.Get())
 			{
 				const FVector Away = (R->GetActorLocation() - O->GetActorLocation()).GetSafeNormal2D();
-				R->PlaySoccerMontage(R->ShovedBackMontage);
+				const float ShovedLength = R->PlaySoccerMontage(R->ShovedBackMontage);
+				UE_LOG(LogSoccerConfront, Display, TEXT("Confrontation: referee shoved back, montage %s %.2fs"), *GetNameSafe(R->ShovedBackMontage), ShovedLength);
 				R->LaunchCharacter(Away * ShoveKnockback, true, false);
 				if (ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>())
 				{
