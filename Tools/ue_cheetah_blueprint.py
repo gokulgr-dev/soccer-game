@@ -338,7 +338,7 @@ def blueprint(mesh, bs, speed_scale):
     montages = {
         "card_montage": card_montage(mesh),
         "argue_montage": unreal.load_asset(CH + "/Cheetah_AM_Referee_ArgueMaya"),
-        "shoved_back_montage": unreal.load_asset(CH + "/Cheetah_AM_Cat_ShovedBack"),
+        "shoved_back_montage": unreal.load_asset(CH + "/Cheetah_AM_Referee_ShovedBackMayaSH36") or unreal.load_asset(CH + "/Cheetah_AM_Cat_ShovedBack"),  # SEN-169: the Maya SH36 fall, built by ue_maya_batch2_swap.py
     }
     cdo = unreal.get_default_object(bp.generated_class())
     grip_offset, grip_rotation = card_grip(mesh, unreal.load_asset(CH + "/Cheetah_AS_ShowCard_Raise_Hold_Lower"),

@@ -1,0 +1,10 @@
+{
+  "_doc": "SEN-169 clips cut by us from shots Asmita already delivered (no new Maya export request). Run ue_trim_clips.py with MAYA_MANIFEST=maya_batch3.json to write the _RM copies, then ue_maya_batch3.py. SH36 (exported by Tools/maya_export.py, frames 1-193): Ready_Duck_v1 body-checks Ready_cat_Rig_v2advanceddkeleton and the cat falls back; the other duck and cat stand still. The Duck clip starts 10 frames before the contact so it lands 0.4 s in (USoccerConfrontationComponent::ShoveImpactDelay); the Cat clip starts on the hit.",
+  "shots": {
+    "SH36": {"start": 1, "end": 193, "moment": "Shove"}
+  },
+  "clips": [
+    {"name": "AS_Duck_Shove_SH36", "char": "Duck", "shot": "SH36", "rig": "Ready_Duck_v1", "src": "SH36_Duck_r1", "frames": [67, 105], "note": "duck body-checks the cat; contact about frame 76"},
+    {"name": "AS_Cat_ShovedBack_SH36", "char": "Cat", "shot": "SH36", "rig": "Ready_cat_Rig_v2advanceddkeleton", "src": "SH36_Cat_r0", "frames": [73, 129], "note": "cat knocked back and down; starts on the hit"}
+  ]
+}

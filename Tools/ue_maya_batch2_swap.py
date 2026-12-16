@@ -13,6 +13,13 @@ SEN-168 follow-up (needs the C++ with HitFromKick*/HitFromStomp* built first):
   - The victim half of each pair is a montage of the same shot: Cat falls from the Duck's SH08 kick, Duck falls from the Cat's SH24 kick, the downed Cat
     reacts to the Duck's SH10 head kick. They start at that contact time (HitFromKickStart / HitFromStompStart).
   - Duck has no stomp clip and Cat no head kick: both properties are cleared and USoccerCombatComponent::TryStomp uses the character's other attack.
+
+SEN-169 (Maya batch 3, built by us from shots already delivered). In SH26 the DUCK stomps and the CAT lies (the batch 2 notes had them backwards).
+  - Duck stomp = Duck SH26. Cat stomp (short) = Duck SH26 retargeted to the Cat (replaces the 3.7 s SH05 leap). Impact on the foot landing.
+  - Lying Duck reaction = the lying Cat of SH26 retargeted to the Duck (AM_Duck_HitFromStompMaya), started at that landing.
+  Also (Tools/maya_batch3.json, ue_maya_batch3_retarget.py): Cat head kick (Duck SH10 -> Cat), Duck + Cat shove (Duck SH36 body check),
+  referee shoved back (Cat SH36 fall -> Cheetah).
+  Not made: hug (no paired source anywhere in the shots). Walk-off and taunt stay the Mixamo clips (complete, not placeholders).
 """
 import unreal
 
@@ -90,6 +97,20 @@ def foot_contact(anim, ch, skip=5):
     return best[1] / FPS
 
 
+def stomp_landing(anim, ch):
+    """Time (s) a stomping foot lands: the foot with the fastest downward toe speed; the first frame after that peak where its descent has
+    slowed to a quarter of it (the plant). Speed-based foot_contact is weak on a stomp, and a clip may start with the foot already in the air."""
+    best = (0.0, 0, "")
+    for foot in ("ball_l", "ball_r"):
+        z = [p.z for p in bone_track(anim, ch, foot)]
+        v = [z[i] - z[i - 1] for i in range(1, len(z))]
+        k = min(range(len(v)), key=lambda i: v[i])
+        if -v[k] > best[0]:
+            best = (-v[k], next(i for i in range(k, len(v)) if v[i] >= 0.25 * v[k]) + 1, foot)
+    unreal.log("SEN169 %s stomp landing f%d (%s, peak descent %.1f cm/frame)" % (anim.get_name(), best[1], best[2], best[0]))
+    return best[1] / FPS
+
+
 def impact_notify(m, contact, warp=False):
     """SoccerImpactNotify at 'contact' (s); with warp=True also the Motion Warping window over the lunge, ending WARP_LEAD before it."""
     lib = unreal.AnimationLibrary
@@ -142,11 +163,17 @@ def clip(ch, name):
 # (char) -> {property: (montage name, clip)}
 PLAN = {
     "Cat": {"flying_kick_montage": ("AM_Cat_FlyingKickMaya", clip("Cat", "FlyingKick_SH24")),
-            "stomp_montage": ("AM_Cat_StompMaya", clip("Cat", "Stomp_SH05")),
-            "argue_montage": ("AM_Cat_ArgueMaya", clip("Cat", "Argue_SH28"))},
+            # SEN-169: SH26 is the DUCK stomping a lying Cat (1.4 s, from standing). Retargeted to the Cat it replaces the 3.7 s SH05 leap.
+            "stomp_montage": ("AM_Cat_StompShortMaya", clip("Cat", "StompFromDuck_SH26")),
+            "argue_montage": ("AM_Cat_ArgueMaya", clip("Cat", "Argue_SH28")),
+            # SEN-169: built by us (Tools/ue_maya_batch3_retarget.py), not delivered by Maya
+            "head_kick_montage": ("AM_Cat_HeadKickMaya", clip("Cat", "HeadKickFromDuck_SH10")),
+            "shove_montage": ("AM_Cat_ShoveMaya", clip("Cat", "Shove_SH36"))},
     "Duck": {"flying_kick_montage": ("AM_Duck_FlyingKickMaya", clip("Duck", "FlyingKick_SH08")),
              "head_kick_montage": ("AM_Duck_HeadKickMaya", clip("Duck", "HeadKick_SH10")),
-             "argue_montage": ("AM_Duck_ArgueMaya", clip("Duck", "Argue_SH39"))},
+             "argue_montage": ("AM_Duck_ArgueMaya", clip("Duck", "Argue_SH39")),
+             "stomp_montage": ("AM_Duck_StompMaya", clip("Duck", "Stomp_SH26")),
+             "shove_montage": ("AM_Duck_ShoveMaya", clip("Duck", "Shove_SH36"))},
 }
 # The victim of each attack is the other character's clip of the same shot (SEN-168): Cat falls from the Duck's SH08 kick, the Duck from the
 # Cat's SH24 kick, and the downed Cat reacts to the Duck's SH10 head kick.
@@ -169,9 +196,20 @@ kick_contact = {  # attacker -> when its kick lands (s): where the paired victim
     "Duck": hit_onset(shot_space("Cat", "FlyingKick_SH08"), "Cat"),
     "Cat": hit_onset(shot_space("Duck", "FlyingKick_SH24"), "Duck"),
 }
-# Only the Duck head kick (SH10) has a contact inside gameplay time. The Cat stomp (SH05) is a 3.7 s leap that comes down at ~3 s: it gets no
-# notify, and USoccerCombatComponent::StompMaxImpactDelay lands the hit 1 s after the press instead.
+# The Impact notify sits on the foot contact frame. USoccerCombatComponent::StompMaxImpactDelay stays as the cap.
+# Duck head kick (SH10): fastest foot swing. Stomps (Duck SH26, and the Cat's retargeted copy; SEN-169): where the raised foot lands.
+# The lying Duck's reaction (the lying Cat of SH26, retargeted) starts at that same landing time: same shot, same timeline.
 stomp_contact = {"Duck": foot_contact(load(clip("Duck", "HeadKick_SH10")), "Duck")}
+SH26_LANDING = stomp_landing(load(clip("Duck", "Stomp_SH26")), "Duck")
+
+def attack_contact(prop, ch, c):
+    """Impact time (s) of a stomp / head kick montage: the two original clips are measured once above, the SEN-169 ones from their own clip."""
+    if (ch, prop) == ("Duck", "head_kick_montage"):
+        return stomp_contact[ch]
+    if prop == "stomp_montage":
+        return stomp_landing(load(c), ch)
+    return foot_contact(load(c), ch)
+
 
 for ch, plan in PLAN.items():
     props = {}
@@ -179,12 +217,8 @@ for ch, plan in PLAN.items():
         m = montage(name, c)
         if prop == "flying_kick_montage":
             impact_notify(m, kick_contact[ch], warp=True)
-        elif prop == "head_kick_montage":
-            impact_notify(m, stomp_contact[ch])
-        elif prop == "stomp_montage":
-            if "Combat" in [str(n) for n in unreal.AnimationLibrary.get_animation_notify_track_names(m)]:
-                unreal.AnimationLibrary.remove_animation_notify_events_by_track(m, "Combat")  # an earlier run put an Impact at 0.92 s
-                save(m)
+        elif prop in ("head_kick_montage", "stomp_montage"):
+            impact_notify(m, attack_contact(prop, ch, c))  # replaces any Impact an earlier run put there
         props[prop] = m
     kind, shot_clip = VICTIM[ch]
     props["hit_from_kick_montage"] = montage("AM_%s_%sMaya" % (ch, kind), clip(ch, shot_clip))
@@ -192,11 +226,16 @@ for ch, plan in PLAN.items():
     if ch == "Cat":  # the downed Cat reacts to the Duck's head kick, from where that kick lands
         props["hit_from_stomp_montage"] = montage("AM_Cat_HitFromStompMaya", clip("Cat", CAT_DOWNED[1]))
         props["hit_from_stomp_start"] = stomp_contact["Duck"]
-        props["head_kick_montage"] = None  # no Cat head kick clip: TryStomp plays the stomp
-    else:
-        props["stomp_montage"] = None  # no Duck stomp clip: TryStomp plays the head kick
+    else:  # the lying Duck reacts to a stomp (SEN-169): the lying Cat of SH26 retargeted, from where the Duck's stomp lands
+        props["hit_from_stomp_montage"] = montage("AM_Duck_HitFromStompMaya", clip("Duck", "LyingHit_SH26"))
+        props["hit_from_stomp_start"] = SH26_LANDING
     set_props("/Game/Characters/Player/BP_%s_Player" % ch, props)
     unreal.log("SEN111 %s: %s" % (ch, ", ".join("%s=%s" % (k, getattr(v, "get_name", lambda: v)()) for k, v in props.items())))
+
+# SEN-169: the referee's shoved-back fall is the Cat's SH36 fall retargeted onto the Cheetah (BP_Referee is on the Cheetah skeleton).
+shoved = montage("Cheetah_AM_Referee_ShovedBackMayaSH36", "%s/Cheetah/AS_Cheetah_ShovedBack_SH36_RM" % MAYA, "/Game/Characters/Referee/Cheetah")
+set_props("/Game/Characters/Referee/BP_Referee", {"shoved_back_montage": shoved})
+unreal.log("SEN169 referee shoved_back_montage=%s (%.2fs)" % (shoved.get_name(), shoved.get_play_length()))
 
 # The referee is the Cheetah now (Tools/ue_cheetah_*.py builds BP_Referee on its own skeleton). This MetaHuman-skeleton argue
 # montage stays only as the source ue_cheetah_referee.py retargets; the card show is built there from SH29 + SH30.
