@@ -62,10 +62,6 @@ def import_all():
     ui.static_mesh_import_data.set_editor_property("auto_generate_collision", False)
     mesh_task.set_editor_property("options", ui)
     tasks.append(mesh_task)
-    for level in (1, 2):
-        lod_task = task_for(os.path.join(WORK, "SM_DudeFan_LOD%d.fbx" % level), "SM_DudeFan_LOD%d" % level)
-        lod_task.set_editor_property("options", ui)
-        tasks.append(lod_task)
     for name in ("T_DudeFan_Color", "T_DudeFan_Mask", "T_DudeFan_VatPos"):
         ext = ".exr" if name.endswith("VatPos") else ".png"
         tasks.append(task_for(os.path.join(WORK, name + ext), name))
@@ -79,36 +75,7 @@ def setup_assets():
     if mesh is None:
         fail("SM_DudeFan did not import")
     lib = unreal.EditorStaticMeshLibrary
-    GS = unreal.GeometryScript_AssetUtils
-    temp_paths = []
-    for level in (1, 2):
-        temp = unreal.load_asset("%s/SM_DudeFan_LOD%d" % (DIR, level))
-        read_opts = unreal.GeometryScriptCopyMeshFromAssetOptions()
-        read_lod = unreal.GeometryScriptMeshReadLOD()
-        dyn, outcome = GS.copy_mesh_from_static_mesh(temp, unreal.DynamicMesh(), read_opts, read_lod)
-        write_opts = unreal.GeometryScriptCopyMeshToAssetOptions()
-        write_opts.set_editor_property("enable_recompute_normals", False)
-        write_opts.set_editor_property("enable_recompute_tangents", False)
-        write_opts.set_editor_property("replace_materials", False)
-        write_lod = unreal.GeometryScriptMeshWriteLOD()
-        write_lod.set_editor_property("lod_index", level)
-        _mesh, outcome = GS.copy_mesh_to_static_mesh(dyn, mesh, write_opts, write_lod)
-        log("LOD%d written %s" % (level, outcome))
-        temp_paths.append("%s/SM_DudeFan_LOD%d" % (DIR, level))
-    lods = 3
-    for lod in range(3):
-        settings = lib.get_lod_build_settings(mesh, lod)
-        settings.set_editor_property("use_full_precision_u_vs", True)
-        settings.set_editor_property("recompute_normals", False)
-        lib.set_lod_build_settings(mesh, lod, settings)
-    try:
-        lib.set_lod_screen_sizes(mesh, [0.25, 0.08, 0.025])
-    except Exception as exc:
-        log("screen sizes not set (%s)" % exc)
-    log("mesh LODs requested %d, triangles per LOD %s" % (lods, [mesh.get_num_triangles(i) for i in range(3)]))
-    EAL.save_loaded_asset(mesh, False)
-    for temp_path in temp_paths:  # the LOD sources were only needed to feed GeometryScript
-        EAL.delete_asset(temp_path)
+    # LOD1/LOD2 are attached by Tools/ue_crowd_lods.py (needs a full editor session)
     mesh.set_editor_property("positive_bounds_extension", unreal.Vector(150, 150, 150))
     mesh.set_editor_property("negative_bounds_extension", unreal.Vector(150, 150, 150))
     mesh.set_editor_property("allow_cpu_access", False)

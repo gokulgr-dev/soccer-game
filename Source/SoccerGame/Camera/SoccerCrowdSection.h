@@ -25,6 +25,8 @@ struct FCrowdSeat
  *   0 phase seconds, 1 mood change time, 2 previous clip, 3 current clip, 4 team 0..3 (Cat red/white, Duck green/brown), 5 look 0..15
  * The section follows ASoccerCrowdManager::OnCrowdMood. Fans start the new clip a random 0..0.6 s apart and blend from the old one.
  */
+DECLARE_MULTICAST_DELEGATE_TwoParams(FSoccerSectionMood, EStand, ECrowdMood);
+
 UCLASS()
 class SOCCERGAME_API ASoccerCrowdSection : public AActor
 {
@@ -78,6 +80,12 @@ private:
 	void TryBind();
 	UFUNCTION()
 	void HandleMood(EStand InStand, ECrowdMood Mood);
+
+public:
+	/** Fires for every section when the crowd manager reports a mood; used by the review reel to cut to the stand that reacts. */
+	static FSoccerSectionMood OnAnyMood;
+
+protected:
 
 	UPROPERTY(VisibleAnywhere, Category = "Crowd")
 	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> Fans;

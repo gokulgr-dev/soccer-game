@@ -21,7 +21,7 @@ import sys
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Euler, Quaternion, Vector
+from mathutils import Euler, Matrix, Quaternion, Vector
 
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 WORK = os.path.abspath(ARGS[0])
@@ -133,7 +133,7 @@ def inflate(obj, metres):
     bm.free()
 
 
-def solve_weights(arm, parts):
+def solve_weights(arm, parts):  # arm: the rig with its arms lowered to the mesh
     """Heat weights on a body copy that keeps the body shape (finger bones excluded), then transfer to every part."""
     body = parts["Body_geo"]
     hi = body.copy()
@@ -197,6 +197,59 @@ def join_and_bind(arm, parts):
     mod.object = arm
     fan.parent = arm
     return fan
+
+
+# ---- A-pose -> T-pose ----------------------------------------------------------------------------------------------
+def arm_drop_angles(body):
+    """The Dude is modelled with his arms hanging down; X Bot (the Mixamo rig) is in a T-pose. Measure the drop per side (radians)."""
+    pts = np.array([(v.co.x, v.co.z) for v in body.data.vertices])
+    out = {}
+    for sign in (1, -1):
+        side = pts[(pts[:, 0] * sign > 0.30) & (pts[:, 0] * sign < 0.75)]
+        slope = np.polyfit(side[:, 0] * sign, side[:, 1], 1)[0]  # z per metre of arm length
+        out[sign] = -math.atan(slope)
+    log("arm drop angle (deg)", {k: round(math.degrees(v), 1) for k, v in out.items()})
+    return out
+
+
+def lower_arms(arm, drops):
+    """A copy of the rig with both arm chains rotated down to match the mesh, so heat weighting finds the bones inside the arms."""
+    a = arm.copy()
+    a.data = arm.data.copy()
+    a.name = "FanRigA"
+    bpy.context.collection.objects.link(a)
+    select_only([a])
+    bpy.ops.object.mode_set(mode="EDIT")
+    for side in ("Left", "Right"):
+        top = a.data.edit_bones["mixamorig:%sArm" % side]
+        sign = 1 if top.head.x > 0 else -1
+        pivot = top.head.copy()
+        rot = Matrix.Translation(pivot) @ Matrix.Rotation(sign * drops[sign], 4, "Y") @ Matrix.Translation(-pivot)
+        chain = [top] + list(top.children_recursive)
+        for eb in chain:
+            eb.transform(rot, scale=False, roll=True)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return a
+
+
+def raise_to_tpose(parts, lowered, arm):
+    """Pose the lowered rig back onto the T-pose rig and bake that deformation into every part, giving a T-pose Dude."""
+    select_only([lowered])
+    bpy.ops.object.mode_set(mode="POSE")
+    bpy.context.view_layer.update()
+    for side in ("Left", "Right"):
+        top = lowered.pose.bones["mixamorig:%sArm" % side]
+        for pb in [top] + list(top.children_recursive):  # parents first
+            pb.matrix = arm.data.bones[pb.name].matrix_local.copy()
+            bpy.context.view_layer.update()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for name, obj in parts.items():
+        if name == "Hair_geo":
+            continue
+        mod = obj.modifiers.new("tpose", "ARMATURE")
+        mod.object = lowered
+        select_only([obj])
+        bpy.ops.object.modifier_apply(modifier=mod.name)
 
 
 # ---- atlas ---------------------------------------------------------------------------------------------------------
@@ -430,6 +483,8 @@ def make_lods(fan, rest, verts):
         dup.name = "SM_DudeFan_LOD%d" % level
         me = dup.data
         uvs = me.uv_layers[0].data
+        while len(me.uv_layers) > 1:  # decimation interpolated the inherited index channel into garbage; rebuild it as UV1
+            me.uv_layers.remove(me.uv_layers[1])
         layer = me.uv_layers.new(name="VatIndex")
         for loop in me.loops:
             tree, order = trees[atlas_tile(*uvs[loop.index].uv)]
@@ -483,8 +538,12 @@ def render_preview(arm, fan, rest_meta):
             if kind == "look":
                 look_tweak(arm, frac * 3.0)
             bpy.context.view_layer.update()
-            sc.render.filepath = os.path.join(OUT, "preview_%s_%s.png" % (name, tag))
-            bpy.ops.render.render(write_still=True)
+            for view, loc, rot in (("", (0, -5.2, 1.1), (90, 0, 0)), ("_close", (0.0, -2.4, 0.75), (90, 0, 0)),
+                                   ("_side", (2.4, 0.0, 0.75), (90, 0, 90))):
+                cam.location = loc
+                cam.rotation_euler = tuple(math.radians(a) for a in rot)
+                sc.render.filepath = os.path.join(OUT, "preview_%s_%s%s.png" % (name, tag, view))
+                bpy.ops.render.render(write_still=True)
     # rest pose
     reset_pose(arm)
     arm.animation_data.action = None
@@ -496,12 +555,16 @@ def main():
     clean_scene()
     parts = load_dude()
     arm = load_armature()
+    drops = arm_drop_angles(parts["Body_geo"])  # before decimation, while the arms still have their shape
     for key, (_tex, ratio, _c, _r, _m) in PARTS.items():
         decimate(parts[key], ratio)
     for key, grow in (("pant_geo", 0.009), ("Shirt_geo", 0.011), ("Shoes_geo", 0.004), ("Belt_geo", 0.004)):
         inflate(parts[key], grow)
     image = build_atlas(parts)
-    solve_weights(arm, parts)
+    lowered = lower_arms(arm, drops)
+    solve_weights(lowered, parts)
+    raise_to_tpose(parts, lowered, arm)
+    bpy.data.objects.remove(lowered, do_unlink=True)
     fan = join_and_bind(arm, parts)
     material_for_preview(fan, image)
     tris = sum(len(p.vertices) - 2 for p in fan.data.polygons)

@@ -7,11 +7,18 @@
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "TimerManager.h"
+#include "SoccerGameMode.h"
+#include "SoccerGameState.h"
+#include "Containers/Ticker.h"
+#include "Math/UnrealMathUtility.h"
 #include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "UnrealClient.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerCrowdSection, Log, All);
+
+FSoccerSectionMood ASoccerCrowdSection::OnAnyMood;
 
 namespace
 {
@@ -177,6 +184,7 @@ void ASoccerCrowdSection::HandleMood(EStand InStand, ECrowdMood Mood)
 	{
 		UE_LOG(LogSoccerCrowdSection, Display, TEXT("%s follows the crowd manager: %s"), *GetName(), *UEnum::GetValueAsString(Mood));
 		ApplyMood(Mood);
+		OnAnyMood.Broadcast(InStand, Mood);
 	}
 }
 
@@ -290,4 +298,110 @@ static FAutoConsoleCommandWithWorldAndArgs GCrowdVisibleCommand(
 	{
 		if (Args.Num() < 1 || !World) { return; }
 		for (TActorIterator<ASoccerCrowdSection> It(World); It; ++It) { It->SetActorHiddenInGame(Args[0] == TEXT("0")); }
+	}));
+
+// Soccer.CrowdLook <x y z tx ty tz> [Mood] [Name]: one still from an arbitrary camera for review (CROWD_<Name>), then quits after 5 s.
+static FAutoConsoleCommandWithWorldAndArgs GCrowdLookCommand(
+	TEXT("Soccer.CrowdLook"), TEXT("Soccer.CrowdLook x y z tx ty tz [Idle|Cheer|Boo|Taunted] [Name]"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		if (!PC || Args.Num() < 6) { return; }
+		const FVector From(FCString::Atof(*Args[0]), FCString::Atof(*Args[1]), FCString::Atof(*Args[2]));
+		const FVector Target(FCString::Atof(*Args[3]), FCString::Atof(*Args[4]), FCString::Atof(*Args[5]));
+		ECrowdMood Mood = ECrowdMood::Idle;
+		if (Args.Num() > 6)
+		{
+			const int64 Value = StaticEnum<ECrowdMood>()->GetValueByNameString(Args[6]);
+			if (Value != INDEX_NONE) { Mood = static_cast<ECrowdMood>(Value); }
+		}
+		const FString Name = Args.Num() > 7 ? Args[7] : TEXT("look");
+		for (TActorIterator<ASoccerCrowdSection> It(World); It; ++It) { It->ApplyMood(Mood); }
+		ACameraActor* Cam = World->SpawnActor<ACameraActor>(From, (Target - From).Rotation());
+		PC->SetViewTarget(Cam);
+		FTimerHandle Shot, Quit;
+		World->GetTimerManager().SetTimer(Shot, FTimerDelegate::CreateWeakLambda(PC, [Name]() { FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("CROWD_%s"), *Name), false, false); }), 2.5f, false);
+		World->GetTimerManager().SetTimer(Quit, FTimerDelegate::CreateWeakLambda(PC, []() { FPlatformMisc::RequestExit(false); }), 5.f, false);
+	}));
+
+// Soccer.CrowdReel <seconds>: a review camera for the client video. Wide sweep over the pitch, with cuts to the stand that reacts when the
+// crowd manager reports a real match event (cheer on a goal, boo on a foul). One frame per tick (CROWDVID_nnnnn) so run it with
+// -benchmark -fps=30 and script the match with SoccerDebugMatch / SoccerDebugAIMatch / SoccerDebugBall / SoccerDebugFoul.
+static FAutoConsoleCommandWithWorldAndArgs GCrowdReelCommand(
+	TEXT("Soccer.CrowdReel"), TEXT("Soccer.CrowdReel <seconds> [goal seconds...]: goals at those seconds (negative = a Duck goal) through ASoccerGameMode::OnGoalScored"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		if (!PC) { return; }
+		struct FReel
+		{
+			TWeakObjectPtr<UWorld> World;
+			TWeakObjectPtr<ACameraActor> Cam;
+			float Start = 0.f, Length = 60.f, StandSince = -100.f, StandHold = 0.f;
+			EStand Stand = EStand::North;
+			int32 Frame = 0;
+		};
+		TSharedRef<FReel> Reel = MakeShared<FReel>();
+		Reel->World = World;
+		Reel->Length = Args.Num() ? FCString::Atof(*Args[0]) : 60.f;
+		Reel->Start = World->GetTimeSeconds();
+		Reel->Cam = World->SpawnActor<ACameraActor>();
+		Reel->Cam->GetCameraComponent()->SetFieldOfView(58.f);
+		PC->SetViewTarget(Reel->Cam.Get());
+		for (int32 I = 1; I < Args.Num(); ++I)
+		{
+			FTimerHandle Goal;
+			const float GoalAt = FCString::Atof(*Args[I]);
+			const bool bDuck = GoalAt < 0.f;
+			World->GetTimerManager().SetTimer(Goal, FTimerDelegate::CreateWeakLambda(PC, [World, bDuck]()
+			{
+				ASoccerGameMode* GM = World->GetAuthGameMode<ASoccerGameMode>();
+				ASoccerGameState* GS = World->GetGameState<ASoccerGameState>();
+				if (!GM || !GS) { return; }
+				GS->SetMatchPhase(EMatchPhase::Playing); // OnGoalScored ignores goals outside play
+				GM->OnGoalScored(bDuck ? ETeam::Duck : ETeam::Cat, FVector(bDuck ? -SoccerPitch::HalfLength : SoccerPitch::HalfLength, 0.f, 50.f));
+			}), FMath::Abs(GoalAt), false);
+		}
+		// open on the north stand sitting idle, then pull back to the wide sweep
+		Reel->StandSince = Reel->Start; Reel->StandHold = 6.f; Reel->Stand = EStand::North;
+		ASoccerCrowdSection::OnAnyMood.AddWeakLambda(PC, [Reel](EStand InStand, ECrowdMood Mood)
+		{
+			UWorld* W = Reel->World.Get();
+			if (!W || (Mood != ECrowdMood::Cheer && Mood != ECrowdMood::Boo)) { return; }
+			const float Now = W->GetTimeSeconds();
+			const float Free = Reel->StandSince + Reel->StandHold + 1.f; // one reaction shot at a time
+			if (Now < Free || (Mood == ECrowdMood::Boo && Now < Free + 8.f)) { return; } // AI fouls boo often: keep the goal cheer for the cut
+			Reel->Stand = InStand; Reel->StandSince = Now; Reel->StandHold = Mood == ECrowdMood::Cheer ? 6.5f : 5.f;
+		});
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Reel, PCWeak = TWeakObjectPtr<APlayerController>(PC)](float)
+		{
+			UWorld* W = Reel->World.Get();
+			ACameraActor* Cam = Reel->Cam.Get();
+			if (!W || !Cam || !PCWeak.IsValid()) { return false; }
+			const float T = W->GetTimeSeconds() - Reel->Start;
+			if (T >= Reel->Length) { FPlatformMisc::RequestExit(false); return false; }
+			const float InStand = W->GetTimeSeconds() - Reel->StandSince;
+			FVector From, Target;
+			if (InStand < Reel->StandHold)
+			{
+				TArray<FCrowdSeat> Seats;
+				ASoccerCrowdSection::BuildSeats(Reel->Stand, Seats);
+				const FCrowdSeat& Seat = Seats[Seats.Num() / 2 + 3];
+				const FVector Face = FRotator(0.f, Seat.Yaw, 0.f).Vector();
+				const float Dolly = 620.f - 40.f * InStand;
+				if (PCWeak->GetViewTarget() != Cam) { PCWeak->SetViewTarget(Cam); } // a reaction shot outranks the game's own goal cameras
+				Target = Seat.Location + FVector(0.f, 0.f, 120.f);
+				const FVector Side = FVector::CrossProduct(Face, FVector::UpVector);
+				From = Target + Face * Dolly + Side * (-120.f + 30.f * InStand) + FVector(0.f, 0.f, 70.f);
+			}
+			else
+			{
+				const float A = 0.5f + 0.5f * FMath::Sin(T * 0.22f);
+				From = FMath::Lerp(FVector(-2000.f, -3100.f, 950.f), FVector(2000.f, -3000.f, 800.f), A);
+				Target = FVector(0.f, 900.f, 260.f);
+			}
+			Cam->SetActorLocationAndRotation(From, (Target - From).Rotation());
+			FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("CROWDVID_%05d"), Reel->Frame++), false, false);
+			return true;
+		}));
 	}));
