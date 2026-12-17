@@ -1,4 +1,5 @@
 #include "Camera/SoccerCrowdManager.h"
+#include "Camera/SoccerCrowdSection.h"
 #include "AI/SoccerFormation.h"
 #include "SoccerPlayerController.h"
 #include "Misc/AutomationTest.h"
@@ -34,6 +35,13 @@ bool FSoccerCrowdMoodTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Foul near +Y: North boos"), Mood(M, EStand::North), ECrowdMood::Boo);
 	TestEqual(TEXT("Foul near +Y: South idle"), Mood(M, EStand::South), ECrowdMood::Idle);
 	TestEqual(TEXT("Foul near +Y: East idle"), Mood(M, EStand::East), ECrowdMood::Idle);
+
+	// A shove (BigHit) boos only the nearest stand, like a foul.
+	ASoccerCrowdManager::ComputeMoods(EMatchEvent::BigHit, FVector(HL - 50.f, 0.f, 0.f), false, M);
+	TestEqual(TEXT("BigHit near +X: East boos"), Mood(M, EStand::East), ECrowdMood::Boo);
+	TestEqual(TEXT("BigHit near +X: West idle"), Mood(M, EStand::West), ECrowdMood::Idle);
+	TestEqual(TEXT("BigHit near +X: North idle"), Mood(M, EStand::North), ECrowdMood::Idle);
+	TestEqual(TEXT("BigHit near +X: South idle"), Mood(M, EStand::South), ECrowdMood::Idle);
 
 	ASoccerCrowdManager::ComputeMoods(EMatchEvent::Taunt, FVector(-HL + 100.f, 0.f, 0.f), false, M);
 	TestEqual(TEXT("Taunt near -X: West is taunted"), Mood(M, EStand::West), ECrowdMood::Taunted);
@@ -89,4 +97,47 @@ bool FSoccerCutCameraTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+#endif
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerCrowdSeatsTest, "SoccerGame.Camera.CrowdSeats",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerCrowdSeatsTest::RunTest(const FString& Parameters)
+{
+	int32 Total = 0;
+	for (EStand Stand : TEnumRange<EStand>())
+	{
+		TArray<FCrowdSeat> Seats;
+		ASoccerCrowdSection::BuildSeats(Stand, Seats);
+		Total += Seats.Num();
+		const bool bLong = Stand == EStand::North || Stand == EStand::South;
+		TestEqual(TEXT("Seats per stand"), Seats.Num(), bLong ? 7 * 34 : 7 * 20);
+		TSet<FIntVector> Spots;
+		for (const FCrowdSeat& Seat : Seats)
+		{
+			Spots.Add(FIntVector(FMath::RoundToInt(Seat.Location.X), FMath::RoundToInt(Seat.Location.Y), FMath::RoundToInt(Seat.Location.Z)));
+			// every fan looks onto the pitch: straight out of the stand, so corner seats are off the centre spot by up to ~56 degrees
+			const FVector Face = FRotator(0.f, Seat.Yaw, 0.f).Vector();
+			TestTrue(TEXT("Fan faces the pitch"), FVector::DotProduct(Face, -Seat.Location.GetSafeNormal2D()) > 0.4f);
+			TestTrue(TEXT("Team in range"), Seat.Team >= 0 && Seat.Team < 4);
+			if (Stand == EStand::East) { TestTrue(TEXT("East is Cat red/white"), Seat.Team < 2); }
+			if (Stand == EStand::West) { TestTrue(TEXT("West is Duck green/brown"), Seat.Team >= 2); }
+		}
+		TestEqual(TEXT("No two fans share a seat"), Spots.Num(), Seats.Num());
+	}
+	TestEqual(TEXT("756 fans in the ground"), Total, 756);
+
+	// Every mood maps to the right kind of clip, and each mood differs from idle.
+	for (int32 Salt = 0; Salt < 200; ++Salt)
+	{
+		const int32 Idle = ASoccerCrowdSection::ClipFor(ECrowdMood::Idle, Salt);
+		TestTrue(TEXT("Idle is a seated idle"), Idle == ASoccerCrowdSection::IdleA || Idle == ASoccerCrowdSection::IdleB);
+		TestEqual(TEXT("Boo is the boo clip"), ASoccerCrowdSection::ClipFor(ECrowdMood::Boo, Salt), static_cast<int32>(ASoccerCrowdSection::Boo));
+		const int32 Cheer = ASoccerCrowdSection::ClipFor(ECrowdMood::Cheer, Salt);
+		TestTrue(TEXT("Cheer is a clap or a stand cheer"), Cheer == ASoccerCrowdSection::Clap || Cheer >= ASoccerCrowdSection::CheerA);
+		TestTrue(TEXT("Taunted is a stand cheer"), ASoccerCrowdSection::ClipFor(ECrowdMood::Taunted, Salt) >= ASoccerCrowdSection::CheerA);
+	}
+	return true;
+}
 #endif
