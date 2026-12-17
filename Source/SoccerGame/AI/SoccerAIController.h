@@ -84,9 +84,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
 	float MarkOffset = 150.f;
 
+	/** Off the ball, a team-mate's spot is pushed away from any team-mate closer than this (cm), so the team keeps its shape instead of bunching. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
+	float SpacingRadius = 750.f;
+
 	/** Cover (the second-nearest outfielder) waits this far (cm) behind the ball, on the line to its own goal, to catch what the chaser loses. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
-	float CoverBehind = 600.f;
+	float CoverBehind = 900.f;
 
 	/** How far (0..1) the rest of the team's formation slides toward the ball along X. Lower = players hold their zones instead of bunching. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
@@ -120,6 +124,7 @@ private:
 	void ActTackle(ASoccerCharacter& Me);
 	void ActKeeper(ASoccerCharacter& Me);
 	FVector HoldTarget(const ASoccerCharacter& Me) const;
+	FVector SpreadFromMates(const ASoccerCharacter& Me, FVector Target) const;
 	float AttackSign(const ASoccerCharacter& Me) const;
 
 	float DecisionTimer = 0.f;

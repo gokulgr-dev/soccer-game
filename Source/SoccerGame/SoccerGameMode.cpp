@@ -838,6 +838,28 @@ void ASoccerGameMode::ReportAIMatch()
 		bClumped |= Near >= 3; // includes itself
 	}
 	ClumpedSamples = bClumped ? ClumpedSamples + 1 : 0;
+	// Shape: team-mate pairs (keepers excluded) closer than 4 m. A held formation keeps this near zero.
+	int32 Pairs = 0, Near = 0;
+	TArray<const ASoccerCharacter*> Field;
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		if (!It->bIsReferee && It->FormationRole != EFormationRole::Keeper)
+		{
+			Field.Add(*It);
+		}
+	}
+	for (int32 i = 0; i < Field.Num(); ++i)
+	{
+		for (int32 j = i + 1; j < Field.Num(); ++j)
+		{
+			if (Field[i]->Team == Field[j]->Team)
+			{
+				++Pairs;
+				Near += FVector::Dist2D(Field[i]->GetActorLocation(), Field[j]->GetActorLocation()) < 400.f;
+			}
+		}
+	}
+	UE_LOG(LogTemp, Display, TEXT("AIMatch shape: %d of %d team-mate pairs within 4 m"), Near, Pairs);
 	const TActorIterator<ASoccerBall> Ball(GetWorld());
 	const float BallX = Ball ? Ball->GetActorLocation().X : 0.f;
 	const ASoccerGameState* GS = GetSoccerState();
