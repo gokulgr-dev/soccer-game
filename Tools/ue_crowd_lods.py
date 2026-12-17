@@ -10,7 +10,7 @@ import unreal
 
 WORK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Saved", "CrowdWork", "out")
 MESH = "/Game/Crowd/Dude/SM_DudeFan"
-SCREEN_SIZES = [0.25, 0.08, 0.025]
+SCREEN_SIZES = [1.0, 0.30, 0.10]  # the mesh bounds are extended by 150 cm for the VAT, so they read large: switch early
 
 
 def main():
@@ -25,8 +25,10 @@ def main():
         settings = sub.get_lod_build_settings(mesh, lod)
         settings.set_editor_property("use_full_precision_u_vs", True)
         settings.set_editor_property("recompute_normals", False)
+        settings.set_editor_property("generate_lightmap_u_vs", False)  # the default writes lightmap UVs over UV1, which holds the VAT vertex index
         sub.set_lod_build_settings(mesh, lod, settings)
-    sub.set_lod_screen_sizes(mesh, SCREEN_SIZES)
+    ok = sub.set_lod_screen_sizes(mesh, SCREEN_SIZES)
+    unreal.log("CROWDLODS set screen sizes -> %s, now %s" % (ok, sub.get_lod_screen_sizes(mesh)))
     unreal.log("CROWDLODS triangles %s" % [mesh.get_num_triangles(i) for i in range(sub.get_lod_count(mesh))])
     unreal.EditorAssetLibrary.save_loaded_asset(mesh, False)
     unreal.SystemLibrary.execute_console_command(None, "QUIT_EDITOR")
