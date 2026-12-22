@@ -1,0 +1,23 @@
+Sources used by the P3 audio cues. Unused downloads in Content/Audio/Source are not wired into any MetaSound.
+
+Kenney Impact Sounds (CC0 1.0)
+  https://kenney.nl/assets/impact-sounds
+  License.txt is in Content/Audio/Source/kenney-impact/
+  SW_Pass: impactSoft_medium_001.ogg (0.18s soft contact; not a recorded ball pass)
+  SW_Body_01/02/03: impactPunch_heavy_000, _002, _004
+  SW_Fall: impactSoft_heavy_000
+
+OpenGameArt, CC0
+  SW_CrowdBed: crowd_shouting.ogg by StarNinjas (27.38s, looped as the bed)
+  SW_Cheer_Short: cheers.ogg by Nocturnal_Vanguard / AuraVoice (2.03s)
+
+Freesound, CC0. These files are the site's HQ mp3 previews, not the original wav masters.
+  SW_Kick_01: 813402 Luisa_Sanchez "Soccer ball kick" (2.62s)
+  SW_Kick_02: 816823 Luisa_Sanchez "soccer ball kick 2 edit" (2.62s)
+  SW_Kick_03: 555042 bittermelonheart "Soccer Ball Kick" (0.74s)
+  SW_Whistle_Short: 218318 SpliceSound "Referee whistle blow, gymnasium" (3.33s, MetaSound stops at 1.3s)
+  SW_Whistle_Long: 568995 strongbot "metal whistle" (20.55s, MetaSound stops at 2.5s)
+  SW_CrowdBoo: 324893 deleted_user_2104797 "Crowd Boo" (36.99s, MetaSound stops at 2.8s)
+  SW_CrowdGoal: 189821 blaukreuz "Goal!" field recording (81.84s, MetaSound stops at 5.0s)
+
+Not used: steamwhistle_0.wav, applause.wav, SW_Kick_LongTake (13.86s), SW_CrowdCheerLoop.
