@@ -2,6 +2,7 @@
 #include "Blueprint/UserWidget.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Components/TextBlock.h"
 #include "EngineUtils.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -71,6 +72,43 @@ void ASoccerPlayerController::SetConfrontationPrompts(bool bShow)
 	PromptsWidget->ProcessEvent(Function, &Params);
 }
 
+FText ASoccerPlayerController::GetPromptLabel(const UInputMappingContext* Context, const UInputAction* Action, bool bGamepad)
+{
+	if (Context && Action)
+	{
+		for (const FEnhancedActionKeyMapping& Mapping : Context->GetMappings())
+		{
+			if (Mapping.Action != Action || Mapping.Key.IsGamepadKey() != bGamepad) { continue; }
+			// The engine's names for these ("Gamepad Face Button Bottom") don't fit a key box.
+			// shortcut: Xbox letters on every pad, add a PlayStation set with the device icons (SEN-203)
+			if (Mapping.Key == EKeys::Gamepad_FaceButton_Bottom) { return INVTEXT("A"); }
+			if (Mapping.Key == EKeys::Gamepad_FaceButton_Right)  { return INVTEXT("B"); }
+			if (Mapping.Key == EKeys::Gamepad_FaceButton_Left)   { return INVTEXT("X"); }
+			if (Mapping.Key == EKeys::Gamepad_FaceButton_Top)    { return INVTEXT("Y"); }
+			return Mapping.Key.GetDisplayName(false);
+		}
+	}
+	return INVTEXT("?");
+}
+
+void ASoccerPlayerController::FillConfrontationLabels()
+{
+	const TTuple<const TCHAR*, const UInputAction*, bool> Labels[] = {
+		{ TEXT("ArgueKeyText"), PassAction, false }, { TEXT("ArguePadText"), PassAction, true },
+		{ TEXT("ShoveKeyText"), AggressiveTackleAction, false }, { TEXT("ShovePadText"), AggressiveTackleAction, true } };
+	for (const auto& [Name, Action, bGamepad] : Labels)
+	{
+		if (UTextBlock* Text = Cast<UTextBlock>(PromptsWidget->GetWidgetFromName(Name)))
+		{
+			Text->SetText(GetPromptLabel(MappingContext, Action, bGamepad));
+		}
+		else
+		{
+			UE_LOG(LogSoccerInput, Error, TEXT("WBP_Prompts has no text block %s: its button name will not show."), Name);
+		}
+	}
+}
+
 void ASoccerPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
@@ -92,6 +130,7 @@ void ASoccerPlayerController::BeginPlay()
 			if (FCString::Strcmp(Name, TEXT("Prompts")) == 0)
 			{
 				PromptsWidget = Widget;
+				FillConfrontationLabels();
 			}
 		}
 	}
