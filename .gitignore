@@ -10,3 +10,7 @@ todo.md
 # Local-only anim reel stage and render setup (not part of the game)
 Content/Maps/AnimReel.umap
 Content/Cinematics/
+
+# Local-only planning docs (specs and task lists built from Linear)
+spec/
+tasks/
