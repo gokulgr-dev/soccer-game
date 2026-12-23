@@ -12,7 +12,7 @@
 
 namespace
 {
-	enum class EKickCase : uint8 { Plain, HitStop, StaleContact, Hitch, Interrupted };
+	enum class EKickCase : uint8 { Plain, Shot, Tackle, Cancelled, HitStop, StaleContact, Hitch, Interrupted };
 }
 
 // SEN-187: the ball leaves on the anim update that carries the foot through the contact frame, whatever happens to the clock,
@@ -23,7 +23,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerKickContactTest, "SoccerGame.Anim.KickCo
 bool FSoccerKickContactTest::RunTest(const FString& Parameters)
 {
 	const TPair<EKickCase, const TCHAR*> Cases[] = {
-		{ EKickCase::Plain, TEXT("plain") }, { EKickCase::HitStop, TEXT("hit-stop") }, { EKickCase::StaleContact, TEXT("stale contact") },
+		{ EKickCase::Plain, TEXT("plain") }, { EKickCase::Shot, TEXT("shot montage") },
+		{ EKickCase::Tackle, TEXT("tackle mid-swing") }, { EKickCase::Cancelled, TEXT("cancelled") }, { EKickCase::HitStop, TEXT("hit-stop") }, { EKickCase::StaleContact, TEXT("stale contact") },
 		{ EKickCase::Hitch, TEXT("hitch") }, { EKickCase::Interrupted, TEXT("interrupted") } };
 	for (const TCHAR* Side : { TEXT("Cat"), TEXT("Duck") })
 	{
@@ -44,6 +45,7 @@ bool FSoccerKickContactTest::RunTest(const FString& Parameters)
 			ASoccerCharacter* Kicker = World.GetTestWorld()->SpawnActor<ASoccerCharacter>(Class, FTransform(FVector(0.f, 0.f, 100.f)));
 			ASoccerBall* Ball = World.GetTestWorld()->SpawnActor<ASoccerBall>(ASoccerBall::StaticClass(), FTransform(FVector(80.f, 0.f, 30.f)));
 			UAnimInstance* Anim = Kicker ? Kicker->GetBodyMesh()->GetAnimInstance() : nullptr;
+			if (Kicker && Case.Key == EKickCase::Shot) { Kicker->PassMontage = Kicker->ShotMontage; }
 			UAnimMontage* Montage = Kicker ? Kicker->PassMontage.Get() : nullptr;
 			const FAnimNotifyEvent* Contact = Montage ? Montage->Notifies.FindByPredicate(
 				[](const FAnimNotifyEvent& Event) { return Cast<USoccerKickContactNotify>(Event.Notify) != nullptr; }) : nullptr;
@@ -63,16 +65,21 @@ bool FSoccerKickContactTest::RunTest(const FString& Parameters)
 				if (Case.Key == EKickCase::HitStop) { Kicker->CustomTimeDilation = Frame < 15 ? 0.1f : 1.f; }
 				if (Case.Key == EKickCase::StaleContact && Frame == 2)
 				{
-					// The contact of a montage instance that is not this kick's.
+					// A contact that does not come from this kick's montage instance.
 					Contact->Notify->Notify(Kicker->GetBodyMesh(), Montage, FAnimNotifyEventReference());
 				}
+				if (Case.Key == EKickCase::Tackle && Frame == 5)
+				{
+					TestFalse(*(Name + TEXT("a tackle waits for the swing")), Kicker->Tackle());
+				}
+				if (Case.Key == EKickCase::Cancelled && Frame == 5) { Kicker->CancelKick(); }
 				if (Case.Key == EKickCase::Interrupted && Frame == 5) { Kicker->PlaySoccerMontage(Kicker->BargeMontage); }
 				World.TickTestWorld(Case.Key == EKickCase::Hitch && Frame == 2 ? 0.4f : 1.f / 60.f);
 				Before = After;
 				const FAnimMontageInstance* Swing = Anim->GetActiveInstanceForMontage(Montage);
 				After = Swing ? Swing->GetPosition() : Montage->GetPlayLength(); // a hitch can swallow the whole swing
 			}
-			if (Case.Key == EKickCase::Interrupted)
+			if (Case.Key == EKickCase::Interrupted || Case.Key == EKickCase::Cancelled)
 			{
 				TestTrue(*(Name + TEXT("a swing that never reached the ball does not kick it")), Kicker->HasBall());
 				TestTrue(*(Name + TEXT("the player can kick again")), Kicker->CanKick(Ball));

@@ -397,7 +397,7 @@ void ASoccerCharacter::UpdatePendingKick()
 	}
 	if (!bSwinging)
 	{
-		bKickPending = false; // tackled, stopped or replaced by another move: the foot never met the ball
+		bKickPending = false; // knocked down, stopped or replaced by another move: the foot never met the ball
 		UE_LOG(LogSoccerPlayer, Display, TEXT("KickContact: %s's swing was interrupted, no kick"), *GetName());
 	}
 	else
@@ -488,7 +488,7 @@ bool ASoccerCharacter::IsTackling() const
 bool ASoccerCharacter::Tackle(bool bAggressive)
 {
 	const float Now = GetWorld()->GetTimeSeconds();
-	if (Now < TackleReadyTime || IsDowned())
+	if (Now < TackleReadyTime || IsDowned() || bKickPending)
 	{
 		return false;
 	}

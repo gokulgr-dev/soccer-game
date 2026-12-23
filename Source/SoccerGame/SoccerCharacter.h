@@ -280,6 +280,12 @@ public:
 	/** The KickContact anim notify: releases the kick queued by Pass/Shoot, if MontageInstanceID is the swing that kick started (SEN-187). */
 	void OnKickContact(int32 MontageInstanceID);
 
+	/** True from the press until the foot meets the ball. Tackle, stomp and taunt wait for it, so they can't swallow a pass or shot. */
+	bool IsKickPending() const { return bKickPending; }
+
+	/** Forgets the queued kick: play was stopped, or the ball was handed over for a restart. */
+	void CancelKick() { bKickPending = false; }
+
 	/** Kick montages play faster, up to MaxKickPlayRate, so their KickContact lands about this many seconds after the press. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0.05"))
 	float KickTargetDelay = 0.25f;
