@@ -570,6 +570,7 @@ bool ASoccerGameMode::GiveBall(ETeam Team, const FVector& BallSpot, const FVecto
 	Ball->Mesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
 	const FVector Feet(BallSpot.X - Dir.X * Ball->DribbleLead, BallSpot.Y - Dir.Y * Ball->DribbleLead, Taker->GetActorLocation().Z);
 	Taker->SetActorLocationAndRotation(Feet, Dir.Rotation(), false, nullptr, ETeleportType::TeleportPhysics);
+	if (FSoccerJitterProbe* Probe = JitterProbes.Find(Taker)) { Probe->Break(); } // a ball-out restart stays in Playing
 	Taker->GetCharacterMovement()->StopMovementImmediately();
 	Ball->AttachToDribbler(Taker);
 	return true;
@@ -762,7 +763,8 @@ void ASoccerGameMode::SamplePerfFrame()
 			Probe.Break(); // kickoffs and restarts teleport the players
 			continue;
 		}
-		Probe.Sample(It->GetActorLocation(), It->GetVelocity(), It->GetActorRotation().Yaw, It->GetCharacterMovement()->MaxWalkSpeed, GetWorld()->GetDeltaSeconds());
+		Probe.Sample(It->GetActorLocation(), It->GetVelocity(), It->GetActorRotation().Yaw, It->GetCharacterMovement()->MaxWalkSpeed,
+			GetWorld()->GetDeltaSeconds() * It->CustomTimeDilation); // hit-stop slows the player, not the world
 	}
 }
 

@@ -30,6 +30,11 @@ bool FSoccerJitterProbeTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("A smooth full turn is not a flip"), Run([](int32 i, FFrame& F) { F.Yaw = i * 6.f; }).HeadingFlips, 0);
 	TestEqual(TEXT("Out 20 degrees and straight back is one flip"),
 		Run([](int32 i, FFrame& F) { F.Yaw = (i >= 10 && i < 14) ? 20.f : 0.f; }).HeadingFlips, 1);
+	TestEqual(TEXT("Across the 180 degree seam counts the same"),
+		Run([](int32 i, FFrame& F) { F.Yaw = (i >= 10 && i < 14) ? -170.f : 170.f; }).HeadingFlips, 1);
+	TestEqual(TEXT("Turning left, running straight, then turning right is not a flip"),
+		Run([](int32 i, FFrame& F) { F.Yaw = i < 15 ? i * 6.f : (i < 40 ? 84.f : FMath::Max(84.f - (i - 39) * 3.f, 72.f)); }).HeadingFlips, 0);
+	TestEqual(TEXT("A smooth S-curve is not a flip"), Run([](int32 i, FFrame& F) { F.Yaw = (i < 30 ? i : 60 - i) * 1.f; }).HeadingFlips, 0);
 	TestEqual(TEXT("A 4 degree wobble is not a flip"), Run([](int32 i, FFrame& F) { F.Yaw = i % 2 ? 4.f : 0.f; }).HeadingFlips, 0);
 
 	TestEqual(TEXT("Sprint on and off is two toggles"),

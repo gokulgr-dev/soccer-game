@@ -25,34 +25,41 @@ void FSoccerJitterProbe::Sample(const FVector& Location, const FVector& Velocity
 			Counts.DirectionJerks += Cos < FMath::Cos(FMath::DegreesToRadians(JerkDegrees));
 		}
 
-		const float Turn = FMath::FindDeltaAngleDegrees(LastYaw, YawDegrees);
-		SwingSeconds += DeltaSeconds;
-		if (FMath::Abs(Turn) > 0.5f) // smaller is noise
+		Clock += DeltaSeconds;
+		Heading += FMath::FindDeltaAngleDegrees(LastYaw, YawDegrees);
+		RecentHeadings.RemoveAll([this](const TPair<double, float>& H) { return Clock - H.Key > MaxFlipSeconds; });
+		RecentHeadings.Emplace(Clock, Heading);
+		if (HasFlipped())
 		{
-			if (FMath::Sign(Turn) != SwingSign)
-			{
-				PreviousSwingDegrees = SwingDegrees;
-				SwingSign = FMath::Sign(Turn);
-				SwingDegrees = 0.f;
-				SwingSeconds = DeltaSeconds;
-				bFlipCounted = false;
-			}
-			SwingDegrees += FMath::Abs(Turn);
-			if (!bFlipCounted && SwingDegrees >= MinSwingDegrees && PreviousSwingDegrees >= MinSwingDegrees && SwingSeconds <= MaxFlipSeconds)
-			{
-				++Counts.HeadingFlips;
-				bFlipCounted = true;
-			}
+			++Counts.HeadingFlips;
+			RecentHeadings.RemoveAt(0, RecentHeadings.Num() - 1); // the next flip needs a new turn out and back
 		}
 	}
 	else
 	{
-		bJumping = bFlipCounted = false;
-		SwingSign = SwingDegrees = PreviousSwingDegrees = SwingSeconds = 0.f;
+		bJumping = false;
+		RecentHeadings.Reset();
+		RecentHeadings.Emplace(Clock, Heading);
 	}
 	bHasLast = true;
 	LastLocation = Location;
 	LastVelocity = Velocity;
 	LastYaw = YawDegrees;
 	LastMaxSpeed = MaxSpeed;
+}
+
+bool FSoccerJitterProbe::HasFlipped() const
+{
+	const float Now = RecentHeadings.Last().Value;
+	float Min = RecentHeadings[0].Value, Max = Min; // of the headings before H
+	for (const TPair<double, float>& H : RecentHeadings)
+	{
+		if ((H.Value - Min >= MinSwingDegrees && H.Value - Now >= MinSwingDegrees) || (Max - H.Value >= MinSwingDegrees && Now - H.Value >= MinSwingDegrees))
+		{
+			return true;
+		}
+		Min = FMath::Min(Min, H.Value);
+		Max = FMath::Max(Max, H.Value);
+	}
+	return false;
 }

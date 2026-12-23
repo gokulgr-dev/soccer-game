@@ -17,10 +17,10 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $Checks = New-Object System.Collections.ArrayList
 
 # Limits. Frame times: SEN-186. Timer releases: SEN-187.
-# Shake, per player-minute: SEN-184 asks for 80% under the baseline, which was 45 flips, 31 toggles, 2.5 jumps and 2.5 jerks
+# Shake, per player-minute: SEN-184 asks for 80% under the baseline, which was 27 flips, 26 toggles, 2.5 jumps and 1.8 jerks
 # (two 60 s matches at 1080p on 2026-12-23). Jumps and jerks are rare, so use a longer -MatchSeconds to judge those two.
 $MinFps = 60; $MaxP99 = 20; $MaxWorst = 50
-$MaxShake = @{ flips = 9; toggles = 6; jumps = 0.5; jerks = 0.5 }
+$MaxShake = @{ flips = 5.4; toggles = 5.2; jumps = 0.5; jerks = 0.4 }
 
 function Add-Check([string]$Name, [bool]$Pass, [string]$Detail) {
     [void]$Checks.Add([pscustomobject]@{ Result = $(if ($Pass) { 'PASS' } else { 'FAIL' }); Check = $Name; Detail = $Detail })
@@ -29,7 +29,7 @@ function Add-Check([string]$Name, [bool]$Pass, [string]$Detail) {
 function Complete-Gate {
     $failed = @($Checks | Where-Object { $_.Result -eq 'FAIL' }).Count
     $text = ($Checks | Format-Table -AutoSize -Wrap | Out-String -Width 160).Trim()
-    $text += "`r`n`r`n" + $(if ($failed) { "QA GATE: FAIL ($failed of $($Checks.Count) checks)" } else { "QA GATE: PASS ($($Checks.Count) checks)" })
+    $text += "`r`n`r`n" + $(if ($failed) { "QA GATE: FAIL ($failed of $($Checks.Count) checks)" } else { "QA GATE: PASS ($($Checks.Count) checks)" }) + $(if ($SkipBuild) { ' - BUILD SKIPPED' })
     $text | Out-File (Join-Path $Out 'summary.txt') -Encoding utf8
     Write-Host "`r`n$text`r`nLogs: $Out"
     exit [int]($failed -gt 0)
@@ -56,7 +56,9 @@ if ((Test-Path $dll) -and (Get-Item $dll).LastWriteTime -gt (Get-Date).AddMinute
     Complete-Gate
 }
 
-if (-not $SkipBuild) {
+if ($SkipBuild) {
+    Write-Host 'BUILD SKIPPED: this checks the last build, not the current source.'
+} else {
     Write-Host 'Building...'
     $log = Join-Path $Out 'build.log'
     & "$Engine\Build\BatchFiles\Build.bat" SoccerGameEditor Win64 Development "-Project=$Project" -WaitMutex > $log
@@ -80,10 +82,11 @@ $log = Join-Path $Out 'match.log'
 $code = Invoke-Stage "$Engine\Binaries\Win64\UnrealEditor.exe" "`"$Project`" -game -windowed -ForceRes -ResX=1920 -ResY=1080 -nosplash -DisablePython -abslog=`"$log`" -ExecCmds=`"SoccerDebugAIMatch,SoccerDebugPerf $MatchSeconds`"" ($MatchSeconds + 240)
 $text = if (Test-Path $log) { Get-Content $log } else { @() }
 
-$finished = $code -eq 0 -and @($text | Select-String 'SoccerDebugPerf jitter over').Count -gt 0 # the last line it logs
+$finished = $code -eq 0 -and @($text | Select-String 'SoccerDebugAIMatch: started').Count -gt 0 -and @($text | Select-String 'SoccerDebugPerf jitter over').Count -gt 0 # the last line it logs
 Add-Check 'Match finished' $finished "exit code $code"
 
-$errors = @($text | Select-String '^(\[[^\]]*\])*\s*\w+: (Error|Fatal):|^Fatal error' | ForEach-Object { $_.Line -replace '^(\[[^\]]*\])+', '' } | Group-Object)
+# LogScript warnings are Blueprint runtime errors ("Accessed None"), so the log check fails on them too.
+$errors = @($text | Select-String '^(\[[^\]]*\])*\s*\w+: (Error|Fatal):|LogScript: Warning:|^Fatal error' | ForEach-Object { $_.Line -replace '^(\[[^\]]*\])+', '' } | Group-Object)
 $warnings = @($text | Select-String '^(\[[^\]]*\])*\s*\w+: Warning:').Count
 Add-Check 'Log errors' ($finished -and $errors.Count -eq 0) ("$($errors.Count) different errors, $warnings warnings" + $(if ($errors.Count) { ". First: " + $errors[0].Name }))
 
@@ -104,6 +107,9 @@ if ($finished) {
 
     $m = Get-Match $text 'jitter over (\d+) player-seconds: flips (\d+)\s+toggles (\d+)\s+jumps (\d+)\s+jerks (\d+)'
     $minutes = [double]$m[0] / 60
+    # Ten players, less goals and stoppages. A match stuck in kickoff or a stoppage would otherwise look perfectly smooth.
+    $played = [double]$m[0] / (10 * $MatchSeconds)
+    Add-Check 'Time in play' ($played -ge 0.4) ("{0:P0} of player time (needs 40%)" -f $played)
     $i = 1
     foreach ($kind in 'flips', 'toggles', 'jumps', 'jerks') {
         $count = [int]$m[$i++]

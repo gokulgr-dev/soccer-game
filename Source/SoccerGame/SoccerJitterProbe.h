@@ -5,7 +5,7 @@
 /** Movement-shake counts for one player or a whole match (SEN-207). Each is an event, not a frame. */
 struct FSoccerJitterCounts
 {
-	int32 HeadingFlips = 0;    // the body turned one way, then back, inside MaxFlipSeconds
+	int32 HeadingFlips = 0;    // the body turned one way and back again, all inside MaxFlipSeconds
 	int32 SprintToggles = 0;   // max walk speed changed
 	int32 PositionJumps = 0;   // moved in a way the velocity does not explain
 	int32 DirectionJerks = 0;  // the travel direction snapped between two frames
@@ -36,15 +36,14 @@ struct SOCCERGAME_API FSoccerJitterProbe
 	void Break() { bHasLast = false; }
 
 private:
+	bool HasFlipped() const;
 	bool bHasLast = false;
 	bool bJumping = false;
-	bool bFlipCounted = false;
 	FVector LastLocation = FVector::ZeroVector;
 	FVector LastVelocity = FVector::ZeroVector;
 	float LastYaw = 0.f;
+	float Heading = 0.f;                              // unwrapped, so 179 to -179 is a 2 degree turn
+	double Clock = 0.0;
+	TArray<TPair<double, float>> RecentHeadings;      // the last MaxFlipSeconds, oldest first
 	float LastMaxSpeed = 0.f;
-	float SwingSign = 0.f;
-	float SwingDegrees = 0.f;
-	float PreviousSwingDegrees = 0.f;
-	float SwingSeconds = 0.f;
 };
