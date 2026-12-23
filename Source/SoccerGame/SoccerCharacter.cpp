@@ -206,13 +206,10 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 		}
 	}
 
+	UpdatePendingKick();
+
 	// Standing tackle: the first frame inside the window that an opponent's ball is within reach knocks it loose.
 	const float Now = GetWorld()->GetTimeSeconds();
-	if (bKickPending && Now >= KickDeadline)
-	{
-		UE_LOG(LogSoccerPlayer, Display, TEXT("KickContact: %s released by the timer (the notify did not fire)"), *GetName());
-		OnKickContact(); // the montage has no KickContact notify (or it was interrupted)
-	}
 	if (Now < TackleWindowEnd)
 	{
 		ASoccerBall* Ball = GetBall();
@@ -340,7 +337,7 @@ ASoccerGoal* ASoccerCharacter::GetAttackedGoal() const
 
 float ASoccerCharacter::QueueKick(const FVector& Velocity, UAnimMontage* Montage)
 {
-	float ContactTime = -1.f; // where the KickContact notify sits in the montage
+	float ContactTime = -1.f;
 	if (Montage)
 	{
 		for (const FAnimNotifyEvent& Event : Montage->Notifies)
@@ -362,18 +359,56 @@ float ASoccerCharacter::QueueKick(const FVector& Velocity, UAnimMontage* Montage
 	}
 	// The ball stays on the foot (dribble-attached) until the montage's KickContact notify, so the swing and the ball agree.
 	bKickPending = true;
+	bKickOverdue = false;
+	const FAnimMontageInstance* Swing = GetBodyMesh()->GetAnimInstance()->GetActiveInstanceForMontage(Montage);
+	KickMontageID = Swing ? Swing->GetInstanceID() : INDEX_NONE;
+	KickContactTime = ContactTime;
 	PendingKickVelocity = Velocity;
 	KickPressTime = GetWorld()->GetTimeSeconds();
-	KickDeadline = GetWorld()->GetTimeSeconds() + FMath::Max(ContactTime, 0.f) / Rate + KickFallbackDelay;
 	return Length;
 }
 
-void ASoccerCharacter::OnKickContact()
+void ASoccerCharacter::OnKickContact(int32 MontageInstanceID)
+{
+	// An older swing still blending out must not release this one.
+	if (bKickPending && MontageInstanceID == KickMontageID)
+	{
+		ReleaseKick();
+	}
+}
+
+void ASoccerCharacter::UpdatePendingKick()
 {
 	if (!bKickPending)
 	{
 		return;
 	}
+	UAnimInstance* Anim = GetBodyMesh()->GetAnimInstance();
+	const FAnimMontageInstance* Swing = Anim ? Anim->GetMontageInstanceForID(KickMontageID) : nullptr;
+	const bool bSwinging = Swing && Swing->IsActive();
+	if (bSwinging && Swing->GetPosition() < KickContactTime)
+	{
+		return;
+	}
+	if (!bKickOverdue)
+	{
+		bKickOverdue = true; // the anim can move before this tick and dispatch its notifies after it: give them this frame
+		return;
+	}
+	if (!bSwinging)
+	{
+		bKickPending = false; // knocked down, stopped or replaced by another move: the foot never met the ball
+		UE_LOG(LogSoccerPlayer, Display, TEXT("KickContact: %s's swing was interrupted, no kick"), *GetName());
+	}
+	else
+	{
+		UE_LOG(LogSoccerPlayer, Warning, TEXT("KickContact: %s released by the timer (the notify did not fire)"), *GetName());
+		ReleaseKick();
+	}
+}
+
+void ASoccerCharacter::ReleaseKick()
+{
 	bKickPending = false;
 	// A tackle that took the ball during the swing wins: only kick what is still ours or still at our feet.
 	ASoccerBall* Ball = GetBall();
@@ -453,7 +488,7 @@ bool ASoccerCharacter::IsTackling() const
 bool ASoccerCharacter::Tackle(bool bAggressive)
 {
 	const float Now = GetWorld()->GetTimeSeconds();
-	if (Now < TackleReadyTime || IsDowned())
+	if (Now < TackleReadyTime || IsDowned() || bKickPending)
 	{
 		return false;
 	}

@@ -95,7 +95,7 @@ bool USoccerCombatComponent::TryStomp()
 {
 	ASoccerCharacter* Me = Self();
 	const float Now = GetWorld()->GetTimeSeconds();
-	if (Me->IsDowned() || Now < NextStompTime)
+	if (Me->IsDowned() || Me->IsKickPending() || Now < NextStompTime)
 	{
 		return false;
 	}

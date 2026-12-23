@@ -490,6 +490,7 @@ void ASoccerGameMode::SetCharactersFrozen(bool bFrozen)
 		if (bFrozen)
 		{
 			It->SetSprinting(false);
+			It->CancelKick(); // no kick after the whistle
 		}
 	}
 }
@@ -572,6 +573,7 @@ bool ASoccerGameMode::GiveBall(ETeam Team, const FVector& BallSpot, const FVecto
 	Taker->SetActorLocationAndRotation(Feet, Dir.Rotation(), false, nullptr, ETeleportType::TeleportPhysics);
 	if (FSoccerJitterProbe* Probe = JitterProbes.Find(Taker)) { Probe->Break(); } // a ball-out restart stays in Playing
 	Taker->GetCharacterMovement()->StopMovementImmediately();
+	Taker->CancelKick(); // a swing from before the restart must not kick this ball
 	Ball->AttachToDribbler(Taker);
 	return true;
 }

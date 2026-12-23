@@ -344,7 +344,7 @@ bool USoccerConfrontationComponent::TryTaunt(ASoccerCharacter* Player)
 {
 	ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
 	const float Now = GetWorld()->GetTimeSeconds();
-	if (!Player || Player->bIsReferee || Player->IsDowned() || !GS || GS->MatchPhase != EMatchPhase::Playing || Now < NextTauntTime
+	if (!Player || Player->bIsReferee || Player->IsDowned() || Player->IsKickPending() || !GS || GS->MatchPhase != EMatchPhase::Playing || Now < NextTauntTime
 		|| !IsNearTouchline(Player->GetActorLocation(), TauntBand))
 	{
 		return false;

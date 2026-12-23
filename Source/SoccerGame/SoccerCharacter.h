@@ -277,13 +277,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	bool Shoot(float Charge, FVector AimDir);
 
-	/** Releases the kick queued by Pass/Shoot. Called by the KickContact anim notify, or by Tick after KickFallbackDelay. */
-	UFUNCTION(BlueprintCallable, Category = "Soccer")
-	void OnKickContact();
+	/** The KickContact anim notify: releases the kick queued by Pass/Shoot, if MontageInstanceID is the swing that kick started (SEN-187). */
+	void OnKickContact(int32 MontageInstanceID);
 
-	/** Grace (s) after the expected contact time before a queued kick is released by timer if no notify fired. Also the delay when the montage has no notify. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
-	float KickFallbackDelay = 0.05f;
+	/** True from the press until the foot meets the ball. Tackle, stomp and taunt wait for it, so they can't swallow a pass or shot. */
+	bool IsKickPending() const { return bKickPending; }
+
+	/** Forgets the queued kick: play was stopped, or the ball was handed over for a restart. */
+	void CancelKick() { bKickPending = false; }
 
 	/** Kick montages play faster, up to MaxKickPlayRate, so their KickContact lands about this many seconds after the press. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0.05"))
@@ -369,9 +370,14 @@ private:
 
 	/** Plays Montage and holds the kick until its KickContact notify; with no montage the ball goes now. Returns the montage length. */
 	float QueueKick(const FVector& Velocity, UAnimMontage* Montage);
+	/** Safety net for a queued kick with no notify: drops it if its swing was interrupted, releases it if the swing is past the contact frame. */
+	void UpdatePendingKick();
+	void ReleaseKick();
 	bool bKickPending = false;
+	bool bKickOverdue = false; // the notify was due by the last tick
+	int32 KickMontageID = INDEX_NONE; // the montage instance swinging for the queued kick
+	float KickContactTime = -1.f; // montage position of its KickContact notify, -1 = none
 	FVector PendingKickVelocity = FVector::ZeroVector;
-	float KickDeadline = 0.f;
 	float KickPressTime = 0.f;
 	mutable TWeakObjectPtr<ASoccerBall> CachedBall;
 
