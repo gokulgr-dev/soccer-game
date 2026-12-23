@@ -2,6 +2,7 @@
 #include "Camera/SoccerCrowdSection.h"
 #include "AI/SoccerFormation.h"
 #include "SoccerPlayerController.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -139,5 +140,15 @@ bool FSoccerCrowdSeatsTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Taunted is a stand cheer"), ASoccerCrowdSection::ClipFor(ECrowdMood::Taunted, Salt) >= ASoccerCrowdSection::CheerA);
 	}
 	return true;
+}
+
+// SEN-185: motion blur smeared the players at a sprint. Off by default; a replay camera (SEN-182) can still override it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerMotionBlurTest, "SoccerGame.Camera.NoMotionBlur",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerMotionBlurTest::RunTest(const FString& Parameters)
+{
+	const IConsoleVariable* Blur = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DefaultFeature.MotionBlur"));
+	return TestNotNull(TEXT("Motion blur default exists"), Blur) && TestEqual(TEXT("Motion blur is off by default"), Blur->GetInt(), 0);
 }
 #endif
