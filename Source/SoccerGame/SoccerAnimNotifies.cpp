@@ -1,4 +1,5 @@
 #include "SoccerAnimNotifies.h"
+#include "Animation/ActiveMontageInstanceScope.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "SoccerCharacter.h"
 #include "Referee/SoccerReferee.h"
@@ -18,7 +19,8 @@ void USoccerKickContactNotify::Notify(USkeletalMeshComponent* MeshComp, UAnimSeq
 	Super::Notify(MeshComp, Animation, EventReference);
 	if (ASoccerCharacter* Kicker = MeshComp ? Cast<ASoccerCharacter>(MeshComp->GetOwner()) : nullptr)
 	{
-		Kicker->OnKickContact();
+		const UE::Anim::FAnimNotifyMontageInstanceContext* Montage = EventReference.GetContextData<UE::Anim::FAnimNotifyMontageInstanceContext>();
+		Kicker->OnKickContact(Montage ? Montage->MontageInstanceID : INDEX_NONE);
 	}
 }
 
