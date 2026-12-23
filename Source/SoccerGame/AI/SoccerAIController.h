@@ -49,6 +49,8 @@ public:
 	ASoccerAIController();
 
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void OnPossess(APawn* InPawn) override;
+	virtual void OnUnPossess() override;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Soccer")
 	EAIState State = EAIState::ReturnToPosition;
@@ -111,15 +113,29 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0.1"))
 	float DiveMontageRate = 1.8f;
 
+	/** SEN-184: how fast the steering direction follows its target (1/s). Lower = smoother and later; 0 = instant. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
+	float SteerSmoothing = 3.f;
+
+	/** SEN-184: how fast an AI-run player turns (deg/s). A player-run one keeps the Blueprint's faster rate, so the stick stays sharp. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
+	float TurnRate = 540.f;
+
 	// Pure rules, static so the automation tests can check them without a world.
 	static EAIState ChooseState(const FAIContext& Context);
 	/** The closer one chases; an exact tie goes to the lower name, so two team-mates never both chase or both hold back. */
 	static bool WinsChase(float MyDistSq, const FString& MyName, float OtherDistSq, const FString& OtherName);
+	/** SEN-184: sprint with a gap between the on and off distance (cm) and a minimum hold (s), so the speed never flickers. */
+	static bool WantsSprint(bool bSprinting, bool bAsked, float Distance, float HeldSeconds);
 
 private:
 	void Decide(ASoccerCharacter& Me);
 	void Act(ASoccerCharacter& Me);
-	void SteerTo(ASoccerCharacter& Me, FVector Target, bool bSprint, float StopRadius, float EdgeMargin = 150.f, const ASoccerCharacter* Ignore = nullptr);
+	void ResetSteering();
+	void SteerTo(ASoccerCharacter& Me, FVector Target, bool bAskSprint, float StopRadius, float EdgeMargin = 150.f, const ASoccerCharacter* Ignore = nullptr);
+	/** SteerTo for off-ball places: spread from team-mates, and sliding when the place jumps. */
+	void SteerToSpot(ASoccerCharacter& Me, const FVector& Spot, bool bMayRun, float StopRadius);
+	void ChaseBall(ASoccerCharacter& Me);
 	void ActCarry(ASoccerCharacter& Me);
 	void ActTackle(ASoccerCharacter& Me);
 	void ActKeeper(ASoccerCharacter& Me);
@@ -127,6 +143,13 @@ private:
 	FVector SpreadFromMates(const ASoccerCharacter& Me, FVector Target) const;
 	float AttackSign(const ASoccerCharacter& Me) const;
 
+	bool bSprint = false;      // what SteerTo last asked for...
+	float SprintSince = -10.f; // ...and since when
+	bool bArrived = false;     // standing on its spot: a small drift of the spot does not set it off again
+	FVector LastLocation = FVector::ZeroVector;
+	FVector SmoothSpot = FVector::ZeroVector;
+	float SpotTime = -10.f;    // when SmoothSpot was last used
+	FVector SteerDir = FVector::ZeroVector; // smoothed steering direction; zero = not steering
 	float DecisionTimer = 0.f;
 	bool bPlaying = false;
 	TWeakObjectPtr<ASoccerBall> Ball;

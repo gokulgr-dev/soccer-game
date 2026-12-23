@@ -52,11 +52,59 @@ bool ASoccerAIController::WinsChase(float MyDistSq, const FString& MyName, float
 	return MyDistSq < OtherDistSq || (MyDistSq == OtherDistSq && MyName < OtherName);
 }
 
+bool ASoccerAIController::WantsSprint(bool bSprinting, bool bAsked, float Distance, float HeldSeconds)
+{
+	if (HeldSeconds < (bSprinting ? 4.f : 3.f))
+	{
+		return bSprinting;
+	}
+	return bAsked && Distance > (bSprinting ? 150.f : 700.f);
+}
+
+void ASoccerAIController::OnPossess(APawn* InPawn)
+{
+	Super::OnPossess(InPawn);
+	if (const ASoccerCharacter* Me = Cast<ASoccerCharacter>(InPawn))
+	{
+		Me->GetCharacterMovement()->RotationRate.Yaw = TurnRate;
+	}
+	ResetSteering();
+}
+
+void ASoccerAIController::ResetSteering()
+{
+	SteerDir = FVector::ZeroVector;
+	SpotTime = SprintSince = -10.f;
+	bSprint = bArrived = false;
+	DecisionTimer = 0.f;
+}
+
+void ASoccerAIController::OnUnPossess()
+{
+	if (const ASoccerCharacter* Me = Cast<ASoccerCharacter>(GetPawn()))
+	{
+		Me->GetCharacterMovement()->RotationRate = GetDefault<ASoccerCharacter>(Me->GetClass())->GetCharacterMovement()->RotationRate;
+		Me->GetCharacterMovement()->bOrientRotationToMovement = true; // off while facing a foe or diving; the player taking over needs it
+	}
+	Super::OnUnPossess();
+}
+
 void ASoccerAIController::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	ASoccerCharacter* Me = Cast<ASoccerCharacter>(GetPawn());
-	if (!Me || Me->IsDowned()) // a downed player lies still until the get-up (SEN-112)
+	if (!Me)
+	{
+		return;
+	}
+	// Teleported (kickoff), knocked down or frozen for a foul: forget the old run, or it sets off the wrong way afterwards and turns back.
+	if (Me->IsDowned() || Me->GetCharacterMovement()->MovementMode == MOVE_None
+		|| FVector::DistSquared2D(Me->GetActorLocation(), LastLocation) > FMath::Square(200.f))
+	{
+		ResetSteering();
+	}
+	LastLocation = Me->GetActorLocation();
+	if (Me->IsDowned()) // a downed player lies still until the get-up (SEN-112)
 	{
 		return;
 	}
@@ -68,6 +116,10 @@ void ASoccerAIController::Tick(float DeltaSeconds)
 	}
 	bWantedMove = false;
 	Act(*Me);
+	if (!bWantedMove)
+	{
+		SteerDir = FVector::ZeroVector;
+	}
 
 	// Stuck breaker: it wanted to move but stood still (pinned against a player, wedged at the ball). Sidestep for a moment.
 	const float Now = GetWorld()->GetTimeSeconds();
@@ -116,18 +168,25 @@ void ASoccerAIController::Decide(ASoccerCharacter& Me)
 	C.bHasBall = Carrier.Get() == &Me;
 	C.bTeamHasBall = Carrier.IsValid() && Carrier->Team == Me.Team;
 	C.bFoeCarrierInTackleRange = Carrier.IsValid() && Carrier->Team != Me.Team
-		&& FVector::Dist2D(Carrier->GetActorLocation(), Me.GetActorLocation()) <= TackleRange;
+		&& FVector::Dist2D(Carrier->GetActorLocation(), Me.GetActorLocation()) <= TackleRange * (State == EAIState::Tackle ? 1.3f : 1.f); // a gap here too: no flicker at the edge
 
 	if (bPlaying && Me.FormationRole != EFormationRole::Keeper)
 	{
 		const FVector BallLoc = Ball->GetActorLocation();
-		const float MyDist = FVector::DistSquared2D(Me.GetActorLocation(), BallLoc);
+		// SEN-184: whoever is already on the ball counts as 30% closer (its cover 10%), so two men at the same distance don't swap roles every decision.
+		auto ChaseDist = [&BallLoc](const ASoccerCharacter& Who, EAIState Now)
+		{
+			const float Edge = Now == EAIState::ChaseBall || Now == EAIState::Tackle ? 0.5f : (Now == EAIState::Cover ? 0.8f : 1.f); // squared
+			return FVector::DistSquared2D(Who.GetActorLocation(), BallLoc) * Edge;
+		};
+		const float MyDist = ChaseDist(Me, State);
 		int32 Ahead = 0; // team-mates who rank closer to the ball than me
 		for (const TWeakObjectPtr<ASoccerCharacter>& Mate : Mates)
 		{
 			// Only AI-run outfielders compete: the keeper stays home and a player-run mate chases by hand.
-			if (Mate.IsValid() && Mate->FormationRole != EFormationRole::Keeper && Cast<ASoccerAIController>(Mate->GetController())
-				&& !WinsChase(MyDist, Me.GetName(), FVector::DistSquared2D(Mate->GetActorLocation(), BallLoc), Mate->GetName()))
+			const ASoccerAIController* MateAI = Mate.IsValid() ? Cast<ASoccerAIController>(Mate->GetController()) : nullptr;
+			if (MateAI && !Mate->IsDowned() && Mate->FormationRole != EFormationRole::Keeper
+				&& !WinsChase(MyDist, Me.GetName(), ChaseDist(*Mate, MateAI->State), Mate->GetName()))
 			{
 				++Ahead;
 			}
@@ -184,7 +243,7 @@ FVector ASoccerAIController::SpreadFromMates(const ASoccerCharacter& Me, FVector
 	return Target + Push.GetClampedToMaxSize2D(SpacingRadius);
 }
 
-void ASoccerAIController::SteerTo(ASoccerCharacter& Me, FVector Target, bool bSprint, float StopRadius, float EdgeMargin, const ASoccerCharacter* Ignore)
+void ASoccerAIController::SteerTo(ASoccerCharacter& Me, FVector Target, bool bAskSprint, float StopRadius, float EdgeMargin, const ASoccerCharacter* Ignore)
 {
 	// Stay EdgeMargin inside the lines (not in the net); a chaser uses a negative margin to reach a ball that left the pitch.
 	Target.X = FMath::Clamp(Target.X, -SoccerPitch::HalfLength + EdgeMargin, SoccerPitch::HalfLength - EdgeMargin);
@@ -192,8 +251,17 @@ void ASoccerAIController::SteerTo(ASoccerCharacter& Me, FVector Target, bool bSp
 	FVector Delta = Target - Me.GetActorLocation();
 	Delta.Z = 0.f;
 	const float Dist = Delta.Size();
-	Me.SetSprinting(bSprint && Dist > 400.f);
-	if (Dist <= StopRadius || Dist < KINDA_SMALL_NUMBER)
+	const float Now = GetWorld()->GetTimeSeconds();
+	// A shot does not wait for the keeper: he starts at once, and nearer, as his whole goal is shorter than the outfielders' sprint distance.
+	const bool bWants = (State == EAIState::Keeper && bAskSprint && Dist > 400.f) || WantsSprint(bSprint, bAskSprint, Dist, Now - SprintSince);
+	if (bWants != bSprint)
+	{
+		bSprint = !bSprint;
+		SprintSince = Now;
+	}
+	Me.SetSprinting(bSprint);
+	bArrived = Dist <= StopRadius * (!bArrived ? 1.f : (State == EAIState::Keeper ? 2.f : 3.5f)); // the keeper has to stay in line with the ball
+	if (bArrived || Dist < KINDA_SMALL_NUMBER)
 	{
 		return;
 	}
@@ -222,7 +290,37 @@ void ASoccerAIController::SteerTo(ASoccerCharacter& Me, FVector Target, bool bSp
 		}
 	}
 	Dir = (Dir + Avoid * 1.5f).GetSafeNormal2D();
-	Me.AddMovementInput(Dir, FMath::Clamp(Dist / 200.f, 0.3f, 1.f)); // ease in so it doesn't overshoot its spot
+	// SEN-184: ease into a new direction, so an avoidance side or a role that changes its mind does not whip the body round and back.
+	SteerDir = SteerDir.IsNearlyZero() || SteerSmoothing <= 0.f || State == EAIState::Keeper ? Dir
+		: FMath::Lerp(SteerDir, Dir, 1.f - FMath::Exp(-SteerSmoothing * GetWorld()->GetDeltaSeconds()));
+	Me.AddMovementInput(SteerDir, FMath::Clamp(Dist / 200.f, 0.3f, 1.f)); // ease in so it doesn't overshoot its spot
+}
+
+void ASoccerAIController::SteerToSpot(ASoccerCharacter& Me, const FVector& Spot, bool bMayRun, float StopRadius)
+{
+	// Spots jump when possession, the marked man or a role changes. Slide to the new one instead, so the run bends rather than snaps.
+	const FVector Wanted = SpreadFromMates(Me, Spot);
+	const float Now = GetWorld()->GetTimeSeconds();
+	// Not for a support run: its spot already moves smoothly with the carrier, and lagging behind it leaves nobody ahead to pass to.
+	SmoothSpot = State == EAIState::Support || Now - SpotTime > 0.5f ? Wanted : FMath::VInterpTo(SmoothSpot, Wanted, GetWorld()->GetDeltaSeconds(), 3.f);
+	SpotTime = Now;
+	// Jog into position; only a long way out of it is worth a sprint, and a sprint under way is finished.
+	// A support run always sprints: the carrier only passes to someone ahead of him.
+	const bool bRun = bMayRun && (State == EAIState::Support || FVector::Dist2D(SmoothSpot, Me.GetActorLocation()) > 1600.f);
+	SteerTo(Me, SmoothSpot, bSprint || bRun, StopRadius);
+}
+
+void ASoccerAIController::ChaseBall(ASoccerCharacter& Me)
+{
+	if (!Ball.IsValid())
+	{
+		return;
+	}
+	// Chase the man, not the ball bouncing between his feet. Just won it myself: keep running at the ball until the next decision.
+	const ASoccerCharacter* Dribbler = Ball->Dribbler != &Me ? Ball->Dribbler.Get() : nullptr;
+	const FVector From = Dribbler ? Dribbler->GetActorLocation() : Ball->GetActorLocation();
+	const FVector Velocity = Dribbler ? Dribbler->GetVelocity() : (Ball->Mesh ? Ball->Mesh->GetPhysicsLinearVelocity() : FVector::ZeroVector);
+	SteerTo(Me, From + Velocity * FVector(0.25f, 0.25f, 0.f), true, 0.f, -300.f);
 }
 
 void ASoccerAIController::Act(ASoccerCharacter& Me)
@@ -230,26 +328,23 @@ void ASoccerAIController::Act(ASoccerCharacter& Me)
 	if (bDiveLocked && GetWorld()->GetTimeSeconds() >= DiveBusyUntil)
 	{
 		bDiveLocked = false; // here and not in ActKeeper, so a keeper that left the Keeper state mid-dive still turns freely again
-		Me.GetCharacterMovement()->bOrientRotationToMovement = true;
 	}
+	// ActTackle turns the body itself; everywhere else it follows the movement. Never both, or they fight over it every frame.
+	Me.GetCharacterMovement()->bOrientRotationToMovement = !bDiveLocked;
 	switch (State)
 	{
 	case EAIState::ReturnToPosition:
-		SteerTo(Me, SpreadFromMates(Me, HoldTarget(Me)), false, 60.f);
+		SteerToSpot(Me, HoldTarget(Me), false, 60.f);
 		break;
 	case EAIState::ChaseBall:
-		if (Ball.IsValid())
-		{
-			const FVector Velocity = Ball->Mesh ? Ball->Mesh->GetPhysicsLinearVelocity() : FVector::ZeroVector;
-			SteerTo(Me, Ball->GetActorLocation() + Velocity * FVector(0.25f, 0.25f, 0.f), true, 0.f, -300.f);
-		}
+		ChaseBall(Me);
 		break;
 	case EAIState::Support:
 		if (Carrier.IsValid())
 		{
 			// Ahead of the carrier in my own lane, but never camped on the goal line.
 			const float Ahead = FMath::Min((Carrier->GetActorLocation().X + AttackSign(Me) * SupportAhead) * AttackSign(Me), SoccerPitch::HalfLength - 700.f) * AttackSign(Me);
-			SteerTo(Me, SpreadFromMates(Me, FVector(Ahead, Me.HomeLocation.Y, 0.f)), true, 100.f);
+			SteerToSpot(Me, FVector(Ahead, Me.HomeLocation.Y, 0.f), true, 100.f);
 		}
 		break;
 	case EAIState::Mark:
@@ -270,11 +365,11 @@ void ASoccerAIController::Act(ASoccerCharacter& Me)
 		{
 			const FVector OwnGoal(-AttackSign(Me) * SoccerPitch::HalfLength, 0.f, 0.f);
 			const FVector Pos = Man->GetActorLocation();
-			SteerTo(Me, SpreadFromMates(Me, Pos + (OwnGoal - Pos).GetSafeNormal2D() * MarkOffset), false, 60.f);
+			SteerToSpot(Me, Pos + (OwnGoal - Pos).GetSafeNormal2D() * MarkOffset, false, 60.f);
 		}
 		else
 		{
-			SteerTo(Me, SpreadFromMates(Me, HoldTarget(Me)), false, 60.f);
+			SteerToSpot(Me, HoldTarget(Me), false, 60.f);
 		}
 		break;
 	}
@@ -287,7 +382,7 @@ void ASoccerAIController::Act(ASoccerCharacter& Me)
 			// ...and off to my own side of the chaser, so the two of them don't queue up behind each other.
 			FVector Spot = BallLoc + (OwnGoal - BallLoc).GetSafeNormal2D() * CoverBehind;
 			Spot.Y += (Me.HomeLocation.Y >= 0.f ? 1.f : -1.f) * 450.f;
-			SteerTo(Me, SpreadFromMates(Me, Spot), true, 100.f);
+			SteerToSpot(Me, Spot, true, 100.f);
 		}
 		break;
 	case EAIState::Carry:
@@ -313,6 +408,7 @@ void ASoccerAIController::ActCarry(ASoccerCharacter& Me)
 	{
 		// The state is up to DecisionInterval old: after a pass or shot the ball is free but still in reach, so a stale Carry would kick it again.
 		DecisionTimer = 0.f;
+		ChaseBall(Me); // keep running after it: a frame without input stops the player dead
 		return;
 	}
 	FVector ToGoal = Goal->GetActorLocation() - Me.GetActorLocation();
@@ -364,13 +460,15 @@ void ASoccerAIController::ActCarry(ASoccerCharacter& Me)
 		}
 	}
 
-	SteerTo(Me, Goal->GetActorLocation(), FoeDist > 400.f, 0.f);
+	SteerTo(Me, Goal->GetActorLocation(), FoeDist > (bSprint ? 200.f : 1000.f), 0.f);
 }
 
 void ASoccerAIController::ActTackle(ASoccerCharacter& Me)
 {
 	if (!Carrier.IsValid() || !Ball.IsValid() || Ball->Dribbler != Carrier.Get()) // Carrier can be 0.2 s old: no lunge at a ball already passed away
 	{
+		DecisionTimer = 0.f;
+		ChaseBall(Me);
 		return;
 	}
 	FVector ToFoe = Carrier->GetActorLocation() - Me.GetActorLocation();
@@ -378,7 +476,8 @@ void ASoccerAIController::ActTackle(ASoccerCharacter& Me)
 	if (ToFoe.Size() < TackleRange * 1.3f && !ToFoe.IsNearlyZero())
 	{
 		// Turn to face the man being closed down, so the lunge goes at him and not wherever the last step pointed.
-		Me.SetActorRotation(FMath::RInterpConstantTo(Me.GetActorRotation(), ToFoe.Rotation(), GetWorld()->GetDeltaSeconds(), 720.f));
+		Me.GetCharacterMovement()->bOrientRotationToMovement = false;
+		Me.SetActorRotation(FMath::RInterpTo(Me.GetActorRotation(), ToFoe.Rotation(), GetWorld()->GetDeltaSeconds(), 4.f));
 	}
 	if (ToFoe.Size() <= TackleRange && FVector::DotProduct(Me.GetActorForwardVector(), ToFoe.GetSafeNormal()) > 0.5f)
 	{
