@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "SoccerTypes.h"
+#include "SoccerJitterProbe.h"
 #include "Rules/SoccerFoulRules.h"
 #include "SoccerGameMode.generated.h"
 
@@ -169,7 +170,7 @@ public:
 
 	/**
 	 * -ExecCmds (SEN-109): after a short warm-up, samples frame, game, render and GPU time for this many seconds,
-	 * logs avg / 1% low / worst, then quits. Use with SoccerDebugAIMatch on a real (non -nullrhi) -game run.
+	 * logs avg / 1% low / worst and the movement-shake counts (SEN-207), then quits. Use with SoccerDebugAIMatch on a real (non -nullrhi) -game run.
 	 */
 	UFUNCTION(Exec)
 	void SoccerDebugPerf(const FString& Seconds = TEXT("30"));
@@ -184,6 +185,7 @@ protected:
 	FTimerHandle PerfTimer;
 	FDelegateHandle PerfFrameHandle;
 	TArray<float> PerfFrameMs, PerfGameMs, PerfRenderMs, PerfGpuMs;
+	TMap<TWeakObjectPtr<ASoccerCharacter>, FSoccerJitterProbe> JitterProbes;
 	void SamplePerfFrame();
 	void FinishPerf();
 

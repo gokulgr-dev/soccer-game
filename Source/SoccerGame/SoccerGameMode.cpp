@@ -715,6 +715,7 @@ void ASoccerGameMode::SoccerDebugPerf(const FString& Seconds)
 	constexpr float WarmUp = 8.f; // shaders, streaming and the first kickoff settle before sampling
 	FCoreDelegates::OnEndFrame.Remove(PerfFrameHandle); // a second call must not leave the first sampler registered
 	PerfFrameMs.Reset(); PerfGameMs.Reset(); PerfRenderMs.Reset(); PerfGpuMs.Reset();
+	JitterProbes.Reset();
 	// One GPU pass breakdown into the log, taken before sampling starts so its hitch stays out of the numbers.
 	FTimerHandle ProfileTimer;
 	GetWorldTimerManager().SetTimer(ProfileTimer, FTimerDelegate::CreateWeakLambda(this, [this]() { GEngine->Exec(GetWorld(), TEXT("ProfileGPU")); }), WarmUp - 3.f, false);
@@ -749,6 +750,20 @@ void ASoccerGameMode::SamplePerfFrame()
 	PerfGameMs.Add(FPlatformTime::ToMilliseconds(GGameThreadTime));
 	PerfRenderMs.Add(FPlatformTime::ToMilliseconds(GRenderThreadTime));
 	PerfGpuMs.Add(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
+
+	const ASoccerGameState* GS = GetSoccerState();
+	const bool bPlaying = GS && GS->MatchPhase == EMatchPhase::Playing;
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		if (It->bIsReferee) { continue; }
+		FSoccerJitterProbe& Probe = JitterProbes.FindOrAdd(*It);
+		if (!bPlaying)
+		{
+			Probe.Break(); // kickoffs and restarts teleport the players
+			continue;
+		}
+		Probe.Sample(It->GetActorLocation(), It->GetVelocity(), It->GetActorRotation().Yaw, It->GetCharacterMovement()->MaxWalkSpeed, GetWorld()->GetDeltaSeconds());
+	}
 }
 
 void ASoccerGameMode::FinishPerf()
@@ -786,6 +801,10 @@ void ASoccerGameMode::FinishPerf()
 		for (float V : PerfFrameMs) { Sum += V; }
 		UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf avg fps %.1f"), 1000.0 * PerfFrameMs.Num() / Sum);
 	}
+	FSoccerJitterCounts Jitter;
+	for (const auto& Pair : JitterProbes) { Jitter += Pair.Value.Counts; }
+	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf jitter over %.0f player-seconds: flips %d  toggles %d  jumps %d  jerks %d"),
+		Jitter.Seconds, Jitter.HeadingFlips, Jitter.SprintToggles, Jitter.PositionJumps, Jitter.DirectionJerks);
 	FPlatformMisc::RequestExit(false);
 }
 
