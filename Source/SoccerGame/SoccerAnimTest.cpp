@@ -1,4 +1,7 @@
 #include "SoccerAnimInstance.h"
+#include "SoccerAnimNotifies.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimNotifies/AnimNotify.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -26,6 +29,44 @@ bool FSoccerAnimSpeedMappingTest::RunTest(const FString& Parameters)
 
 	USoccerAnimInstance::MapLocomotionSpeed(100.f, 0.f, AnimSpeed, PlayRate);
 	TestTrue(TEXT("Zero scale stays finite"), FMath::IsFinite(AnimSpeed) && PlayRate > 0.f);
+	return true;
+}
+
+// SEN-208: the inertialized blend-out removes a montage as soon as it triggers, so a kick or fall montage that blends out
+// early never reaches its notifies (no contact frame, no sound). These must play to the end and carry their sound.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerAnimAudioNotifyTest, "SoccerGame.Anim.AudioNotifies",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerAnimAudioNotifyTest::RunTest(const FString& Parameters)
+{
+	const TPair<const TCHAR*, const TCHAR*> Cases[] = {
+		{ TEXT("Shot"), TEXT("Kick") }, { TEXT("Pass"), TEXT("Pass") },
+		{ TEXT("HitFall"), TEXT("Fall") }, { TEXT("HitFromKickMaya"), TEXT("Fall") } };
+	for (const TCHAR* Side : { TEXT("Cat"), TEXT("Duck") })
+	{
+		for (const TPair<const TCHAR*, const TCHAR*>& Case : Cases)
+		{
+			const FString Name = FString::Printf(TEXT("AM_%s_%s"), Side, Case.Key);
+			const UAnimMontage* Montage = LoadObject<UAnimMontage>(nullptr,
+				*FString::Printf(TEXT("/Game/Characters/Montages/%s.%s"), *Name, *Name));
+			if (!TestNotNull(*Name, Montage))
+			{
+				continue;
+			}
+			TestEqual(*(Name + TEXT(" blends out only at its end")), Montage->BlendOutTriggerTime, 0.f);
+			const FString Sound = FString::Printf(TEXT("AN_MS_%s_C"), Case.Value);
+			const FAnimNotifyEvent* Audio = Montage->Notifies.FindByPredicate(
+				[&Sound](const FAnimNotifyEvent& Event) { return Event.Notify && Event.Notify->GetClass()->GetName() == Sound; });
+			TestNotNull(*(Name + TEXT(" has ") + Sound), Audio);
+			// On a kick, the sound and the ball must leave together.
+			const FAnimNotifyEvent* Contact = Montage->Notifies.FindByPredicate(
+				[](const FAnimNotifyEvent& Event) { return Cast<USoccerKickContactNotify>(Event.Notify) != nullptr; });
+			if (Audio && Contact)
+			{
+				TestEqual(*(Name + TEXT(" sound is on the contact frame")), Audio->GetTriggerTime(), Contact->GetTriggerTime(), 0.01f);
+			}
+		}
+	}
 	return true;
 }
 

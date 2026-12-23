@@ -480,6 +480,7 @@ void ASoccerPlayerController::UpdateCamera(float DeltaTime, bool bSnap)
 	if (bCameraParked)
 	{
 		FollowCamera->SetActorTransform(ParkedCamera);
+		ClearAudioListenerAttenuationOverride(); // a parked camera hears from where it is
 		return;
 	}
 	const FVector Focus = CameraFocus();
@@ -489,6 +490,9 @@ void ASoccerPlayerController::UpdateCamera(float DeltaTime, bool bSnap)
 	const FVector Wanted = Focus + CameraOffset * CurrentZoom;
 	const FVector Location = bSnap ? Wanted : FMath::VInterpTo(FollowCamera->GetActorLocation(), Wanted, DeltaTime, CameraLag);
 	FollowCamera->SetActorLocationAndRotation(Location, (Focus - Wanted).Rotation()); // fixed angle: only the position lags
+	// SEN-208: measure sound distance from where the camera looks; from the camera itself ATT_Player leaves kicks almost
+	// silent. Only distance is overridden, so left/right still follows whichever camera is on screen (cuts included).
+	SetAudioListenerAttenuationOverride(nullptr, Focus);
 }
 
 void ASoccerPlayerController::SoccerCamAt(float X, float Y, float Z, float Pitch, float Yaw)
