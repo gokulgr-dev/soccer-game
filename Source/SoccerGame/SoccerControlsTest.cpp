@@ -1,6 +1,8 @@
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
 #include "SoccerPlayerController.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -22,6 +24,28 @@ bool FSoccerPassTargetTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Height difference doesn't change the pick"),
 		ASoccerCharacter::ChoosePassTarget(FVector(0, 0, 500), FVector(1, 0, 0), Mates, 0.7f), 0);
 	TestEqual(TEXT("No candidates"), ASoccerCharacter::ChoosePassTarget(From, FVector(1, 0, 0), {}, 0.7f), INDEX_NONE);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerPromptLabelsTest, "SoccerGame.Controls.PromptLabels",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerPromptLabelsTest::RunTest(const FString& Parameters)
+{
+	const UInputMappingContext* IMC = LoadObject<UInputMappingContext>(nullptr, TEXT("/Game/Input/IMC_Soccer.IMC_Soccer"));
+	const UInputAction* Pass = LoadObject<UInputAction>(nullptr, TEXT("/Game/Input/IA_Pass.IA_Pass"));
+	const UInputAction* Aggressive = LoadObject<UInputAction>(nullptr, TEXT("/Game/Input/IA_AggressiveTackle.IA_AggressiveTackle"));
+	if (!TestNotNull(TEXT("IMC_Soccer"), IMC) || !TestNotNull(TEXT("IA_Pass"), Pass) || !TestNotNull(TEXT("IA_AggressiveTackle"), Aggressive))
+	{
+		return false;
+	}
+	auto Label = [IMC](const UInputAction* Action, bool bGamepad) { return ASoccerPlayerController::GetPromptLabel(IMC, Action, bGamepad).ToString(); };
+	TestEqual(TEXT("Argue, keyboard"), Label(Pass, false), TEXT("E"));
+	TestEqual(TEXT("Argue, gamepad"), Label(Pass, true), TEXT("A"));
+	TestEqual(TEXT("Shove ref, keyboard"), Label(Aggressive, false), TEXT("F"));
+	TestEqual(TEXT("Shove ref, gamepad"), Label(Aggressive, true), TEXT("Y"));
+	TestEqual(TEXT("An unbound action is visibly unknown"), Label(NewObject<UInputAction>(), false), TEXT("?"));
+	TestEqual(TEXT("No mapping context is visibly unknown"), ASoccerPlayerController::GetPromptLabel(nullptr, Pass, false).ToString(), TEXT("?"));
 	return true;
 }
 

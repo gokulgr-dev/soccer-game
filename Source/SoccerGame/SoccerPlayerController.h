@@ -121,6 +121,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "HUD")
 	void SetConfrontationPrompts(bool bShow);
 
+	/** Short name of the first keyboard or gamepad key bound to Action in Context, e.g. "E" or "A" (SEN-189). "?" if there is none. */
+	static FText GetPromptLabel(const UInputMappingContext* Context, const UInputAction* Action, bool bGamepad);
+
 	/**
 	 * Console / Home key: plays the whole control set hands-free in L_Match (run to the ball, dribble, pass, switch, shoot,
 	 * then tackle the Duck), logging every step. "SoccerDebugControls shots" also saves a screenshot every 0.5 s.
@@ -284,6 +287,9 @@ private:
 	TMap<FName, FVector> ProbeFootPrev;
 	TArray<float> ProbeBackSpeeds;
 	FTransform ParkedCamera;
+
+	/** Writes the Argue / Shove ref key names into WBP_Prompts. */
+	void FillConfrontationLabels();
 
 	/** WBP_Prompts, kept so SetConfrontationPrompts can reach it. */
 	UPROPERTY(Transient)
