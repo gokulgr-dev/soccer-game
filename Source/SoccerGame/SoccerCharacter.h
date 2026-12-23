@@ -123,6 +123,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Movement", meta = (ClampMin = "0"))
 	float SeparationSpeed = 220.f;
 
+	/** How hard (cm/s2) the push is at full overlap; a light brush is a light push. At touching capsules (28% overlap) it about matches MaxAcceleration. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Movement", meta = (ClampMin = "0"))
+	float SeparationAcceleration = 8000.f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UAnimMontage> StompMontage;
 

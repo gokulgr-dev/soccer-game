@@ -197,7 +197,12 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 		}
 		if (!Push.IsNearlyZero())
 		{
-			AddActorWorldOffset(Push.GetClampedToMaxSize(1.f) * SeparationSpeed * DeltaSeconds, true);
+			// SEN-184: as a force, so CharacterMovement and the animation see it. Moving the actor itself looked like a shake.
+			UCharacterMovementComponent* Move = GetCharacterMovement();
+			const FVector Dir = Push.GetSafeNormal();
+			const float Overlap = FMath::Min(Push.Size(), 1.f);
+			const float Short = SeparationSpeed * Overlap - FVector::DotProduct(Move->Velocity, Dir);
+			Move->AddForce(Dir * FMath::Clamp(Short / FMath::Max(DeltaSeconds, UE_KINDA_SMALL_NUMBER), 0.f, SeparationAcceleration * Overlap) * Move->Mass);
 		}
 	}
 

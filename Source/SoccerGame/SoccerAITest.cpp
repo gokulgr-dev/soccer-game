@@ -76,6 +76,41 @@ bool FSoccerAIStateTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// SEN-184: the sprint must not flicker around one distance.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerAISprintTest, "SoccerGame.AI.WantsSprint",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerAISprintTest::RunTest(const FString& Parameters)
+{
+	auto Wants = &ASoccerAIController::WantsSprint;
+	TestTrue(TEXT("Far away: sprints"), Wants(false, true, 1500.f, 10.f));
+	TestFalse(TEXT("Not asked to: jogs"), Wants(false, false, 1500.f, 10.f));
+	TestFalse(TEXT("In the gap, jogging: keeps jogging"), Wants(false, true, 400.f, 10.f));
+	TestTrue(TEXT("In the gap, sprinting: keeps sprinting"), Wants(true, true, 400.f, 10.f));
+	TestFalse(TEXT("There: stops sprinting"), Wants(true, true, 100.f, 10.f));
+	TestTrue(TEXT("Just started: holds the sprint"), Wants(true, false, 100.f, 0.1f));
+	TestFalse(TEXT("Just stopped: holds the jog"), Wants(false, true, 1500.f, 0.1f));
+
+	// A target wobbling around any distance for 10 s changes the pace once at most, not every frame.
+	for (float Middle = 100.f; Middle <= 900.f; Middle += 50.f)
+	{
+		bool bSprint = false;
+		float Held = 10.f;
+		int32 Changes = 0;
+		for (int32 i = 0; i < 600; ++i, Held += 1.f / 60.f)
+		{
+			if (Wants(bSprint, true, Middle + (i % 2 ? 40.f : -40.f), Held) != bSprint)
+			{
+				bSprint = !bSprint;
+				Held = 0.f;
+				++Changes;
+			}
+		}
+		TestTrue(FString::Printf(TEXT("Steady around %.0f cm"), Middle), Changes <= 1);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerAIChaseTest, "SoccerGame.AI.WinsChase",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
