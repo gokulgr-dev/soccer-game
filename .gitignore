@@ -14,3 +14,4 @@ Content/Cinematics/
 # Local-only planning docs (specs and task lists built from Linear)
 spec/
 tasks/
+Build/Windows/FileOpenOrder/
