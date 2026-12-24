@@ -286,12 +286,22 @@ public:
 	/** Forgets the queued kick: play was stopped, or the ball was handed over for a restart. */
 	void CancelKick() { bKickPending = false; }
 
-	/** Kick montages play faster, up to MaxKickPlayRate, so their KickContact lands about this many seconds after the press. */
+	/** Seconds from the press to the foot meeting the ball. A longer wind-up in the clip is trimmed at the front, not rushed. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0.05"))
-	float KickTargetDelay = 0.25f;
+	float PassContactDelay = 0.35f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0.05"))
+	float ShotContactDelay = 0.5f;
+
+	/** Top speed while the kick winds up, as a fraction of the normal one: the player plants a foot instead of skating through the swing. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0", ClampMax = "1"))
+	float KickMoveScale = 0.55f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "1"))
-	float MaxKickPlayRate = 3.f;
+	float MaxKickPlayRate = 1.25f;
+
+	/** Playback rate and start position (s) that put a clip's contact frame Delay seconds after the press, at no more than MaxRate. Pure, for the test. */
+	static void ComputeKickTiming(float ContactTime, float Delay, float MaxRate, float& OutRate, float& OutStart);
 
 	/** Standing tackle: a short lunge; an opponent's ball within reach during it comes loose. bAggressive = slide tackle (longer, harder, slower recovery). False while cooling down. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
@@ -368,8 +378,11 @@ private:
 	/** Tells the foul judge about a tackle that connected with Victim (SEN-113). */
 	void ReportTackle(ASoccerCharacter* Victim, bool bTouchedBallFirst);
 
-	/** Plays Montage and holds the kick until its KickContact notify; with no montage the ball goes now. Returns the montage length. */
-	float QueueKick(const FVector& Velocity, UAnimMontage* Montage);
+	/**
+	 * Plays Montage and holds the kick until its KickContact notify; with no montage the ball goes now. Returns the montage length.
+	 * Velocity is worked out as the ball leaves: the player and the target move during the wind-up.
+	 */
+	float QueueKick(TFunction<FVector()> Velocity, UAnimMontage* Montage, float ContactDelay);
 	/** Safety net for a queued kick with no notify: drops it if its swing was interrupted, releases it if the swing is past the contact frame. */
 	void UpdatePendingKick();
 	void ReleaseKick();
@@ -377,7 +390,7 @@ private:
 	bool bKickOverdue = false; // the notify was due by the last tick
 	int32 KickMontageID = INDEX_NONE; // the montage instance swinging for the queued kick
 	float KickContactTime = -1.f; // montage position of its KickContact notify, -1 = none
-	FVector PendingKickVelocity = FVector::ZeroVector;
+	TFunction<FVector()> PendingKickVelocity;
 	float KickPressTime = 0.f;
 	mutable TWeakObjectPtr<ASoccerBall> CachedBall;
 

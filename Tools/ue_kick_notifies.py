@@ -50,7 +50,7 @@ def main():
     notify_cls = unreal.SoccerKickContactNotify
     for char, mesh_path in MESHES.items():
         mesh = unreal.load_asset(mesh_path)
-        for kind in ("Pass", "Shot"):
+        for kind in ("Pass", "Shot") + (("ShotWindup",) if char == "Cat" else ()):
             path = "%s/AM_%s_%s" % (MONTAGES, char, kind)
             montage = unreal.load_asset(path)
             assert montage, "missing " + path

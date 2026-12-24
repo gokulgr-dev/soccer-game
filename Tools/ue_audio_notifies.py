@@ -54,6 +54,7 @@ def add(name, cue, time=None):
 for side in ("Cat", "Duck"):
     add("AM_%s_Shot" % side, "Kick")
     add("AM_%s_Pass" % side, "Pass")
+add("AM_Cat_ShotWindup", "Kick")
 for name, time in FALLS.items():
     add(name, "Fall", time)
 unreal.log("AUDIONOTIFY done")
