@@ -152,3 +152,35 @@ bool FSoccerMotionBlurTest::RunTest(const FString& Parameters)
 	return TestNotNull(TEXT("Motion blur default exists"), Blur) && TestEqual(TEXT("Motion blur is off by default"), Blur->GetInt(), 0);
 }
 #endif
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerBehindCameraTest, "SoccerGame.Camera.Behind",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerBehindCameraTest::RunTest(const FString& Parameters)
+{
+	// Every spot on the pitch, every way round, looking down, level and up.
+	for (float X = -SoccerPitch::HalfLength; X <= SoccerPitch::HalfLength; X += 620.f)
+	{
+		for (float Y = -SoccerPitch::HalfWidth; Y <= SoccerPitch::HalfWidth; Y += 390.f)
+		{
+			for (float Yaw = -180.f; Yaw < 180.f; Yaw += 30.f)
+			{
+				for (const float Pitch : { -40.f, -12.f, 5.f })
+				{
+					const FVector Pivot(X, Y, 150.f);
+					const FRotator View(Pitch, Yaw, 0.f);
+					const FVector Camera = ASoccerPlayerController::ComputeBehindPosition(Pivot, View, 560.f);
+					const FString At = FString::Printf(TEXT("(%.0f, %.0f) yaw %.0f pitch %.0f"), X, Y, Yaw, Pitch);
+					TestTrue(*(TEXT("outside the stands ") + At), FMath::Abs(Camera.X) <= SoccerPitch::HalfLength + 451.f && FMath::Abs(Camera.Y) <= SoccerPitch::HalfWidth + 451.f);
+					TestTrue(*(TEXT("above the grass ") + At), Camera.Z >= 35.f);
+					TestTrue(*(TEXT("the player is ahead ") + At), FVector::DotProduct((Pivot - Camera).GetSafeNormal(), View.Vector()) > 0.95f);
+				}
+			}
+		}
+	}
+	const FVector Open = ASoccerPlayerController::ComputeBehindPosition(FVector(0.f, 0.f, 150.f), FRotator(-12.f, 0.f, 0.f), 560.f);
+	TestTrue(TEXT("In the open it keeps its distance"), FMath::IsNearlyEqual(FVector::Dist(Open, FVector(0.f, 0.f, 150.f)), 560.f, 1.f));
+	return true;
+}
+#endif

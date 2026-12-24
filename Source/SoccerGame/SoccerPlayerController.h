@@ -15,9 +15,11 @@ enum class EConfrontationChoice : uint8;
 
 /*
  * SEN-106: the human player. Enhanced Input (IMC_Soccer, keyboard and gamepad) drives the possessed ASoccerCharacter's
- * shared actions (Pass, Shoot, Tackle, SetSprinting), and a side-on broadcast camera follows play.
+ * shared actions (Pass, Shoot, Tackle, SetSprinting), and a low camera behind the player follows play.
  *
  *   Move        WASD / left stick       relative to the camera: up = away from it
+ *   Look        Mouse / right stick     turns the camera, and with it the direction you run and aim
+ *   Camera      C / D-pad up            behind the player, or broadcast (side-on)
  *   Sprint      Shift / RT (hold)
  *   Pass        E / A
  *   Shoot       Space / B (hold to charge, 0-1 s)
@@ -63,13 +65,64 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> TauntAction;
 
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> LookAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> LookStickAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> CameraAction;
+
+	/** Degrees the camera turns per unit of mouse input. The engine passes on 0.07 units per pixel (measured with SoccerDebugLook), so 1.5 is about 0.1 degrees a pixel. */
+	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0.01"))
+	float MouseLookSpeed = 1.5f;
+
+	/** Degrees per second at full right stick. */
+	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "1"))
+	float StickLookSpeed = 150.f;
+
+	// ---- The camera behind the player (Soccer.Camera 0). ----
+	/** Distance (cm) from the player to the camera. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Behind", meta = (ClampMin = "150"))
+	float BehindDistance = 600.f;
+
+	/** The camera sits this far (cm) to the right of the player, so their body does not hide the ball. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Behind")
+	float BehindSide = 120.f;
+
+	/** The camera orbits a point this far (cm) above the middle of the player. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Behind")
+	float BehindPivotHeight = 60.f;
+
+	/** Resting pitch, and the range the player can look through (degrees, negative = down). */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Behind")
+	float BehindPitch = -17.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Behind")
+	FVector2f BehindPitchRange = FVector2f(-40.f, 5.f);
+
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Behind", meta = (ClampMin = "5", ClampMax = "170"))
+	float BehindFOV = 72.f;
+
+	/** After this long (s) without look input the camera eases round to face the ball, or the goal once you have the ball. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Behind", meta = (ClampMin = "0"))
+	float RecentreDelay = 1.5f;
+
+	/** How fast that turn is (per second). */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Behind", meta = (ClampMin = "0"))
+	float RecentreSpeed = 1.5f;
+
+	/** Camera position behind Pivot, pulled in along the view line so it never enters the stands. Pure, for the test. */
+	static FVector ComputeBehindPosition(const FVector& Pivot, const FRotator& View, float Distance);
+
 	/** Holding Shoot this long (s) gives full power. */
 	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0.05"))
 	float ShootChargeTime = 1.f;
 
 	/** Camera position relative to the point it watches: out past the +Y touchline and up, so screen right is +X. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera")
-	FVector CameraOffset = FVector(0.f, 2200.f, 1700.f);
+	FVector CameraOffset = FVector(0.f, 2300.f, 800.f);
 
 	/** The camera watches the player's Y scaled by this. 1 keeps the player level on screen (no drift toward the touchlines). */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0", ClampMax = "1"))
@@ -194,6 +247,10 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugCuts();
 
+	/** QA: holds W and moves the mouse right for 2 s through the real key mappings, then logs whether the run turned with the view. */
+	UFUNCTION(Exec)
+	void SoccerDebugLook();
+
 	/** Cuts to a camera at Position looking at LookAt, holds Hold seconds, then blends back to the broadcast camera. */
 	UFUNCTION(BlueprintCallable, Category = "Camera")
 	void PlayCinematic(FVector Position, FVector LookAt, float Hold = 2.5f);
@@ -230,6 +287,10 @@ private:
 	void OnAggressiveTackle(const FInputActionValue& Value);
 	void OnSwitch(const FInputActionValue& Value);
 	void OnTaunt(const FInputActionValue& Value);
+	void OnLook(const FInputActionValue& Value);
+	void OnLookStick(const FInputActionValue& Value);
+	void OnCamera(const FInputActionValue& Value);
+	void AddLook(const FVector2D& Degrees);
 	/** The E / F press while the red-card window is open for this pawn: consumed by the confrontation. */
 	bool TryConfront(EConfrontationChoice Choice);
 
@@ -238,6 +299,16 @@ private:
 	bool IsPlayAllowed() const;
 	FVector CameraFocus() const;
 	void UpdateCamera(float DeltaTime, bool bSnap);
+	/** True when the camera behind the player is on: Soccer.Camera 0 and a soccer player to follow. */
+	bool IsBehindCamera() const;
+	void UpdateBehindCamera(const ASoccerCharacter& Me, float DeltaTime, bool bSnap);
+	FRotator LookView = FRotator::ZeroRotator;
+	FVector LookPivot = FVector::ZeroVector;
+	float LastLookTime = -1000.f;
+	bool bWasBehind = false;
+	float DebugLookTime = -1.f;
+	float DebugLookYaw = 0.f;
+	void TickDebugLook(float DeltaTime);
 	void TickDebugControls(float DeltaTime);
 	/** Debug script: parks (or resumes) every AI controller by turning its tick off. */
 	void SetDebugAIEnabled(bool bEnabled) const;
