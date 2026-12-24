@@ -89,6 +89,7 @@ void ASoccerCrowdManager::BeginPlay()
 	{
 		MuteMix = NewObject<USoundMix>(this);
 		MuteMix->Duration = -1.f; // until popped
+		MuteMix->FadeOutTime = 0.f; // gone at once when popped: a rematch destroys this object straight after EndPlay
 		UGameplayStatics::SetSoundMixClassOverride(this, MuteMix, CrowdSoundClass, 0.f, 1.f, 0.f);
 		UGameplayStatics::PushSoundMixModifier(this, MuteMix);
 		UE_LOG(LogSoccerCrowd, Display, TEXT("Crowd off: fans hidden, %s muted (Soccer.Crowd 1 brings both back at the next match)"), *CrowdSoundClass->GetName());
@@ -100,8 +101,8 @@ void ASoccerCrowdManager::EndPlay(const EEndPlayReason::Type Reason)
 	if (MuteMix)
 	{
 		// The audio device outlives the level.
-		UGameplayStatics::ClearSoundMixClassOverride(this, MuteMix, CrowdSoundClass, 0.f);
 		UGameplayStatics::PopSoundMixModifier(this, MuteMix);
+		UGameplayStatics::ClearSoundMixClassOverride(this, MuteMix, CrowdSoundClass, 0.f); // after the pop, so it is removed and not faded
 	}
 	Super::EndPlay(Reason);
 }
