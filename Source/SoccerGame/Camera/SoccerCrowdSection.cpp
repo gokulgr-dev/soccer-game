@@ -191,6 +191,11 @@ void ASoccerCrowdSection::HandleMood(EStand InStand, ECrowdMood Mood)
 void ASoccerCrowdSection::BeginPlay()
 {
 	Super::BeginPlay();
+	if (!ASoccerCrowdManager::IsCrowdEnabled())
+	{
+		SetActorHiddenInGame(true);
+		return;
+	}
 	if (Salts.Num() == 0)
 	{
 		Rebuild();
