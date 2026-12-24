@@ -5,6 +5,9 @@
 #include "SoccerTypes.h"
 #include "SoccerCrowdManager.generated.h"
 
+class USoundClass;
+class USoundMix;
+
 /*
  * Crowd event bridge (SEN-115). Listens to ASoccerGameState::OnMatchEvent and works out a mood for each stand.
  * Asmita's crowd (SEN-117) and audio (SEN-118) bind to OnCrowdMood; the GameMode spawns one manager, so nothing is placed in a map.
@@ -26,6 +29,9 @@ class SOCCERGAME_API ASoccerCrowdManager : public AActor
 
 public:
 	ASoccerCrowdManager();
+
+	/** The Soccer.Crowd switch (0 or 1, read when a match starts). Off for now: no fans, and SC_Crowd is muted. */
+	static bool IsCrowdEnabled();
 
 	/** Fires once per stand whose mood changes. */
 	UPROPERTY(BlueprintAssignable, Category = "Soccer|Events")
@@ -49,6 +55,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
 	UFUNCTION()
@@ -59,4 +66,11 @@ private:
 
 	ECrowdMood Moods[4] = { ECrowdMood::Idle, ECrowdMood::Idle, ECrowdMood::Idle, ECrowdMood::Idle };
 	FTimerHandle HoldTimer;
+
+	UPROPERTY()
+	TObjectPtr<USoundClass> CrowdSoundClass;
+
+	/** Mutes CrowdSoundClass while the crowd is off. */
+	UPROPERTY(Transient)
+	TObjectPtr<USoundMix> MuteMix;
 };

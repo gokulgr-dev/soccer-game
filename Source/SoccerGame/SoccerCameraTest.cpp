@@ -4,6 +4,7 @@
 #include "SoccerPlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
+#include "Tests/AutomationCommon.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -181,6 +182,26 @@ bool FSoccerBehindCameraTest::RunTest(const FString& Parameters)
 	}
 	const FVector Open = ASoccerPlayerController::ComputeBehindPosition(FVector(0.f, 0.f, 150.f), FRotator(-12.f, 0.f, 0.f), 560.f);
 	TestTrue(TEXT("In the open it keeps its distance"), FMath::IsNearlyEqual(FVector::Dist(Open, FVector(0.f, 0.f, 150.f)), 560.f, 1.f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerCrowdSwitchTest, "SoccerGame.Camera.CrowdSwitch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerCrowdSwitchTest::RunTest(const FString& Parameters)
+{
+	IConsoleVariable* Switch = IConsoleManager::Get().FindConsoleVariable(TEXT("Soccer.Crowd"));
+	if (!TestNotNull(TEXT("Soccer.Crowd exists"), Switch)) { return false; }
+	const int32 Before = Switch->GetInt();
+	for (const int32 On : { 0, 1 })
+	{
+		Switch->SetWithCurrentPriority(On);
+		FTestWorldWrapper World;
+		if (!TestTrue(TEXT("world starts"), World.CreateTestWorld(EWorldType::Game) && World.BeginPlayInTestWorld())) { break; }
+		const ASoccerCrowdSection* Stand = World.GetTestWorld()->SpawnActor<ASoccerCrowdSection>();
+		TestEqual(TEXT("The stand is hidden exactly when the crowd is off"), Stand->IsHidden(), On == 0);
+	}
+	Switch->SetWithCurrentPriority(Before);
 	return true;
 }
 #endif
