@@ -51,6 +51,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
 	float SprintDribbleLead = 150.f;
 
+	/** The ball runs this many degrees to the right of straight ahead: on the right foot, and in view of the camera behind the player. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble")
+	float DribbleAngle = 22.f;
+
 	/** How hard the ball is pulled to the lead point, 1/s. Higher = tighter control. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
 	float DribbleStiffness = 6.f;
