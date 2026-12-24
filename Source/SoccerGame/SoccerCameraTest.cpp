@@ -173,7 +173,10 @@ bool FSoccerBehindCameraTest::RunTest(const FString& Parameters)
 					const FRotator View(Pitch, Yaw, 0.f);
 					const FVector Camera = ASoccerPlayerController::ComputeBehindPosition(Pivot, View, 560.f);
 					const FString At = FString::Printf(TEXT("(%.0f, %.0f) yaw %.0f pitch %.0f"), X, Y, Yaw, Pitch);
-					TestTrue(*(TEXT("outside the stands ") + At), FMath::Abs(Camera.X) <= SoccerPitch::HalfLength + 451.f && FMath::Abs(Camera.Y) <= SoccerPitch::HalfWidth + 451.f);
+					// The real stands: 8 rows, 80 cm deep, each 40 cm above the last, the first 50 cm high.
+					const float Row = FMath::Max(FMath::Abs(Camera.X) - 3600.f, FMath::Abs(Camera.Y) - 2210.f) / 80.f;
+					TestTrue(*(TEXT("above the stands ") + At), Row < 0.f || Camera.Z > 50.f + 40.f * FMath::FloorToFloat(Row) + 20.f);
+					TestTrue(*(TEXT("not in the player's back ") + At), FVector::Dist(Camera, Pivot) > 250.f);
 					TestTrue(*(TEXT("above the grass ") + At), Camera.Z >= 35.f);
 					TestTrue(*(TEXT("the player is ahead ") + At), FVector::DotProduct((Pivot - Camera).GetSafeNormal(), View.Vector()) > 0.95f);
 				}

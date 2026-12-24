@@ -560,12 +560,15 @@ bool ASoccerPlayerController::IsBehindCamera() const
 FVector ASoccerPlayerController::ComputeBehindPosition(const FVector& Pivot, const FRotator& View, float Distance)
 {
 	const FVector Back = -View.Vector();
-	const FVector2D Limit(SoccerPitch::HalfLength + 450.f, SoccerPitch::HalfWidth + 450.f);
+	// The stands rise 40 cm for every 80 cm outwards (Tools/ue_build_match_art.py): stop where the camera would sink into the seats.
+	const FVector2D FirstRow(SoccerPitch::HalfLength + 500.f, SoccerPitch::HalfWidth + 260.f);
 	for (int32 Axis = 0; Axis < 2; ++Axis)
 	{
-		if (FMath::Abs(Back[Axis]) > UE_KINDA_SMALL_NUMBER)
+		const float Clear = Pivot.Z - (90.f + 0.5f * (FMath::Abs(Pivot[Axis]) - FirstRow[Axis])); // first row is 50 cm high, plus 40 to spare
+		const float Closing = 0.5f * FMath::Sign(Pivot[Axis]) * Back[Axis] - Back.Z;
+		if (Closing > UE_KINDA_SMALL_NUMBER)
 		{
-			Distance = FMath::Min(Distance, FMath::Max((FMath::Sign(Back[Axis]) * Limit[Axis] - Pivot[Axis]) / Back[Axis], 0.f));
+			Distance = FMath::Min(Distance, FMath::Max(Clear / Closing, 0.f));
 		}
 	}
 	FVector Position = Pivot + Back * Distance;
@@ -595,7 +598,9 @@ void ASoccerPlayerController::UpdateBehindCamera(const ASoccerCharacter& Me, flo
 	}
 	else
 	{
-		if (!IsPlayAllowed() || GetWorld()->GetTimeSeconds() - LastLookTime > RecentreDelay)
+		// Never while the player runs with the ball: turning the view would steer the run.
+		const bool bDribbling = Me.HasBall() && Me.GetVelocity().Size2D() > 50.f;
+		if (!IsPlayAllowed() || (!bDribbling && GetWorld()->GetTimeSeconds() - LastLookTime > RecentreDelay))
 		{
 			LookView = FMath::RInterpTo(LookView, Rest, DeltaTime, RecentreSpeed);
 		}
