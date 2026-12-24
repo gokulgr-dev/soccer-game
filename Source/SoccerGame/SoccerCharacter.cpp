@@ -149,7 +149,7 @@ void ASoccerCharacter::SetSprinting(bool bSprint)
 
 void ASoccerCharacter::UpdateMaxWalkSpeed()
 {
-	GetCharacterMovement()->MaxWalkSpeed = IsSprinting() ? SprintSpeed : RunSpeed;
+	GetCharacterMovement()->MaxWalkSpeed = (IsSprinting() ? SprintSpeed : RunSpeed) * (bKickPending ? KickMoveScale : 1.f);
 }
 
 void ASoccerCharacter::Tick(float DeltaSeconds)
@@ -220,6 +220,7 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 			UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s wins the ball from %s"), *GetName(), *Victim->GetName());
 			// The victim is the one locked out of an instant re-pickup; the lunging tackler can collect it.
 			Ball->Kick(GetActorForwardVector() * ActiveKnockSpeed, Victim);
+			Victim->CancelKick(); // robbed mid-swing: free to run and tackle back at once
 			Ball->LastToucher = this; // the tackler won it, so an out-of-bounds knock-on gives it to the other team
 			TackleWindowEnd = 0.f;
 			if (!bActiveAggressive) // the aggressive one fires BigHit from Combat->Impact
@@ -309,7 +310,7 @@ bool ASoccerCharacter::CanKick(const ASoccerBall* Ball) const
 	// A swing already queued means no second kick: the AI asked every frame and restarted the montage, so the ball never left.
 	// An opponent's ball can only be won by a tackle (with its cooldown), not by passing it away from them.
 	return Ball && !IsDowned() && !bKickPending && (Ball->Dribbler == this
-		|| (!Ball->Dribbler && FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach));
+		|| (!Ball->Dribbler && !Ball->IsLockedOut(this) && FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach));
 }
 
 void ASoccerCharacter::SetDebugRun(bool bEnable, bool bWithMontages)
@@ -335,7 +336,13 @@ ASoccerGoal* ASoccerCharacter::GetAttackedGoal() const
 	return nullptr;
 }
 
-float ASoccerCharacter::QueueKick(const FVector& Velocity, UAnimMontage* Montage)
+void ASoccerCharacter::ComputeKickTiming(float ContactTime, float Delay, float MaxRate, float& OutRate, float& OutStart)
+{
+	OutRate = FMath::Clamp(ContactTime / FMath::Max(Delay, 0.01f), 1.f, FMath::Max(MaxRate, 1.f));
+	OutStart = FMath::Max(ContactTime - Delay * OutRate, 0.f);
+}
+
+float ASoccerCharacter::QueueKick(TFunction<FVector()> Velocity, UAnimMontage* Montage, float ContactDelay, const FVector& Facing)
 {
 	float ContactTime = -1.f;
 	if (Montage)
@@ -349,23 +356,43 @@ float ASoccerCharacter::QueueKick(const FVector& Velocity, UAnimMontage* Montage
 			}
 		}
 	}
-	const float Rate = ContactTime > KickTargetDelay ? FMath::Min(ContactTime / KickTargetDelay, MaxKickPlayRate) : 1.f;
-	const float Length = PlaySoccerMontage(Montage, Rate);
+	float Rate = 1.f, Start = 0.f;
+	if (ContactTime > 0.f)
+	{
+		ComputeKickTiming(ContactTime, ContactDelay, MaxKickPlayRate, Rate, Start);
+	}
+	const float Length = PlaySoccerMontage(Montage, Rate, NAME_None, Start);
 	if (Length <= 0.f)
 	{
 		// No montage to wait for: the ball goes now.
-		if (ASoccerBall* Ball = GetBall()) { Ball->Kick(Velocity, this); }
+		if (ASoccerBall* Ball = GetBall()) { Ball->Kick(Velocity(), this); }
 		return 0.f;
 	}
 	// The ball stays on the foot (dribble-attached) until the montage's KickContact notify, so the swing and the ball agree.
+	// A first-time kick traps a loose ball: left rolling, it would be gone before the foot arrives.
+	if (ASoccerBall* Ball = GetBall(); Ball && !Ball->Dribbler)
+	{
+		Ball->AttachToDribbler(this);
+	}
+	KickFacing = Facing.GetSafeNormal2D();
 	bKickPending = true;
 	bKickOverdue = false;
 	const FAnimMontageInstance* Swing = GetBodyMesh()->GetAnimInstance()->GetActiveInstanceForMontage(Montage);
 	KickMontageID = Swing ? Swing->GetInstanceID() : INDEX_NONE;
 	KickContactTime = ContactTime;
-	PendingKickVelocity = Velocity;
+	PendingKickVelocity = MoveTemp(Velocity);
 	KickPressTime = GetWorld()->GetTimeSeconds();
 	return Length;
+}
+
+void ASoccerCharacter::AddMovementInput(FVector WorldDirection, float ScaleValue, bool bForce)
+{
+	if (bKickPending)
+	{
+		ScaleValue = WorldDirection.Size2D() * FMath::Abs(ScaleValue);
+		WorldDirection = KickFacing;
+	}
+	Super::AddMovementInput(WorldDirection, ScaleValue, bForce);
 }
 
 void ASoccerCharacter::OnKickContact(int32 MontageInstanceID)
@@ -388,6 +415,10 @@ void ASoccerCharacter::UpdatePendingKick()
 	const bool bSwinging = Swing && Swing->IsActive();
 	if (bSwinging && Swing->GetPosition() < KickContactTime)
 	{
+		if (FVector::DotProduct(GetActorForwardVector(), KickFacing) < 0.97f)
+		{
+			AddMovementInput(KickFacing, 0.2f); // a small step turns a standing player into the kick
+		}
 		return;
 	}
 	if (!bKickOverdue)
@@ -414,7 +445,7 @@ void ASoccerCharacter::ReleaseKick()
 	ASoccerBall* Ball = GetBall();
 	if (Ball && CanKick(Ball))
 	{
-		Ball->Kick(PendingKickVelocity, this);
+		Ball->Kick(PendingKickVelocity(), this);
 		UE_LOG(LogSoccerPlayer, Display, TEXT("KickContact: %s released the ball %.2fs after the press"), *GetName(), GetWorld()->GetTimeSeconds() - KickPressTime);
 	}
 }
@@ -442,21 +473,26 @@ bool ASoccerCharacter::Pass(FVector AimDir)
 			MateLocations.Add(It->GetActorLocation());
 		}
 	}
-	const FVector From = Ball->GetActorLocation();
-	const int32 Pick = ChoosePassTarget(From, AimDir, MateLocations, PassAssistMinDot);
-	FVector Target = From + AimDir * BlindPassDistance;
-	if (Mates.IsValidIndex(Pick))
+	const FVector PressFrom = Ball->GetActorLocation();
+	const int32 Pick = ChoosePassTarget(PressFrom, AimDir, MateLocations, PassAssistMinDot);
+	const TWeakObjectPtr<ASoccerCharacter> Mate = Mates.IsValidIndex(Pick) ? Mates[Pick] : nullptr;
+	const float Length = QueueKick([this, Mate, AimDir]()
 	{
-		// Lead a running teammate by roughly the ball's travel time.
-		const float Travel = FVector::Dist2D(From, MateLocations[Pick])
-			/ ComputePassSpeed(FVector::Dist2D(From, MateLocations[Pick]), PassBaseSpeed, PassSpeedPerCm, PassSpeedRange);
-		Target = MateLocations[Pick] + Mates[Pick]->GetVelocity() * Travel;
-	}
-	const float Distance = FVector::Dist2D(From, Target);
-	const FVector Velocity = (Target - From).GetSafeNormal2D() * ComputePassSpeed(Distance, PassBaseSpeed, PassSpeedPerCm, PassSpeedRange);
-	const float Length = QueueKick(Velocity, PassMontage);
-	UE_LOG(LogSoccerPlayer, Display, TEXT("Pass: %s -> %s, %.0f cm/s over %.0f cm, montage %.2fs"), *GetName(),
-		Mates.IsValidIndex(Pick) ? *Mates[Pick]->GetName() : TEXT("space"), Velocity.Size(), Distance, Length);
+		const FVector From = GetBall()->GetActorLocation();
+		FVector Target = From + AimDir * BlindPassDistance;
+		if (Mate.IsValid())
+		{
+			// Lead a running teammate by roughly the ball's travel time.
+			const FVector MateLocation = Mate->GetActorLocation();
+			const float Gap = FVector::Dist2D(From, MateLocation);
+			Target = MateLocation + Mate->GetVelocity() * (Gap / ComputePassSpeed(Gap, PassBaseSpeed, PassSpeedPerCm, PassSpeedRange));
+		}
+		const float Distance = FVector::Dist2D(From, Target);
+		const FVector Velocity = (Target - From).GetSafeNormal2D() * ComputePassSpeed(Distance, PassBaseSpeed, PassSpeedPerCm, PassSpeedRange);
+		UE_LOG(LogSoccerPlayer, Display, TEXT("Pass: %s -> %s, %.0f cm/s over %.0f cm"), *GetName(), Mate.IsValid() ? *Mate->GetName() : TEXT("space"), Velocity.Size(), Distance);
+		return Velocity;
+	}, PassMontage, PassContactDelay, Mate.IsValid() ? Mate->GetActorLocation() - GetActorLocation() : AimDir);
+	UE_LOG(LogSoccerPlayer, Display, TEXT("Pass: %s winds up, montage %.2fs"), *GetName(), Length);
 	return true;
 }
 
@@ -472,11 +508,14 @@ bool ASoccerCharacter::Shoot(float Charge, FVector AimDir)
 	{
 		AimDir = GetActorForwardVector();
 	}
-	const float Gravity = -GetWorld()->GetGravityZ();
-	const FVector Velocity = ComputeShotVelocity(Ball->GetActorLocation(), Goal->GetActorLocation(), AimDir, Charge,
-		ShotCornerOffset, ShotSpeedRange, ShotHeightRange, Gravity);
-	const float Length = QueueKick(Velocity, ShotMontage);
-	UE_LOG(LogSoccerPlayer, Display, TEXT("Shot: %s charge %.2f, %.0f cm/s, montage %.2fs"), *GetName(), Charge, Velocity.Size(), Length);
+	const float Length = QueueKick([this, GoalLocation = Goal->GetActorLocation(), AimDir, Charge]()
+	{
+		const FVector Velocity = ComputeShotVelocity(GetBall()->GetActorLocation(), GoalLocation, AimDir, Charge,
+			ShotCornerOffset, ShotSpeedRange, ShotHeightRange, -GetWorld()->GetGravityZ());
+		UE_LOG(LogSoccerPlayer, Display, TEXT("Shot: %s charge %.2f, %.0f cm/s"), *GetName(), Charge, Velocity.Size());
+		return Velocity;
+	}, ShotMontage, ShotContactDelay, Goal->GetActorLocation() - GetActorLocation());
+	UE_LOG(LogSoccerPlayer, Display, TEXT("Shot: %s winds up, montage %.2fs"), *GetName(), Length);
 	return true;
 }
 

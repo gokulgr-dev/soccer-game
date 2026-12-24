@@ -5,6 +5,7 @@
 #include "Animation/AnimMontage.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationCommon.h"
 
@@ -45,7 +46,7 @@ bool FSoccerKickContactTest::RunTest(const FString& Parameters)
 			ASoccerCharacter* Kicker = World.GetTestWorld()->SpawnActor<ASoccerCharacter>(Class, FTransform(FVector(0.f, 0.f, 100.f)));
 			ASoccerBall* Ball = World.GetTestWorld()->SpawnActor<ASoccerBall>(ASoccerBall::StaticClass(), FTransform(FVector(80.f, 0.f, 30.f)));
 			UAnimInstance* Anim = Kicker ? Kicker->GetBodyMesh()->GetAnimInstance() : nullptr;
-			if (Kicker && Case.Key == EKickCase::Shot) { Kicker->PassMontage = Kicker->ShotMontage; }
+			if (Kicker && Case.Key == EKickCase::Shot) { Kicker->PassMontage = Kicker->ShotMontage; Kicker->PassContactDelay = Kicker->ShotContactDelay; }
 			UAnimMontage* Montage = Kicker ? Kicker->PassMontage.Get() : nullptr;
 			const FAnimNotifyEvent* Contact = Montage ? Montage->Notifies.FindByPredicate(
 				[](const FAnimNotifyEvent& Event) { return Cast<USoccerKickContactNotify>(Event.Notify) != nullptr; }) : nullptr;
@@ -56,10 +57,12 @@ bool FSoccerKickContactTest::RunTest(const FString& Parameters)
 			Ball->AttachToDribbler(Kicker);
 			World.TickTestWorld(1.f / 60.f);
 			TestTrue(*(Name + TEXT("pass starts")), Kicker->Pass(FVector::ForwardVector));
+			World.TickTestWorld(1.f / 60.f);
+			TestTrue(*(Name + TEXT("slows down for the swing")), Kicker->GetCharacterMovement()->MaxWalkSpeed < Kicker->RunSpeed);
 
 			const float ContactTime = Contact->GetTriggerTime();
 			float Before = 0.f, After = 0.f;
-			int32 Frame = 0;
+			int32 Frame = 1; // one is ticked above
 			for (; Frame < 120 && Kicker->HasBall(); ++Frame)
 			{
 				if (Case.Key == EKickCase::HitStop) { Kicker->CustomTimeDilation = Frame < 15 ? 0.1f : 1.f; }
@@ -79,6 +82,12 @@ bool FSoccerKickContactTest::RunTest(const FString& Parameters)
 				const FAnimMontageInstance* Swing = Anim->GetActiveInstanceForMontage(Montage);
 				After = Swing ? Swing->GetPosition() : Montage->GetPlayLength(); // a hitch can swallow the whole swing
 			}
+			if (Case.Key != EKickCase::Interrupted && Case.Key != EKickCase::Cancelled)
+			{
+				TestFalse(*(Name + TEXT("a second press right after the kick does not swing again")), Kicker->Pass(FVector::ForwardVector));
+			}
+			World.TickTestWorld(1.f / 60.f);
+			TestEqual(*(Name + TEXT("full speed again")), Kicker->GetCharacterMovement()->MaxWalkSpeed, Kicker->RunSpeed);
 			if (Case.Key == EKickCase::Interrupted || Case.Key == EKickCase::Cancelled)
 			{
 				TestTrue(*(Name + TEXT("a swing that never reached the ball does not kick it")), Kicker->HasBall());
@@ -87,6 +96,11 @@ bool FSoccerKickContactTest::RunTest(const FString& Parameters)
 			else
 			{
 				TestFalse(*(Name + TEXT("the ball leaves")), Kicker->HasBall());
+				if (Case.Key == EKickCase::Plain || Case.Key == EKickCase::Shot)
+				{
+					TestTrue(FString::Printf(TEXT("%scontact %.2f s after the press, wanted %.2f"), *Name, Frame / 60.f, Kicker->PassContactDelay),
+						FMath::Abs(Frame / 60.f - Kicker->PassContactDelay) <= 0.06f);
+				}
 				TestTrue(FString::Printf(TEXT("%sreleased as the swing passes contact %.3f s (went %.3f -> %.3f, frame %d)"), *Name, ContactTime, Before, After, Frame),
 					Before < ContactTime && After >= ContactTime - KINDA_SMALL_NUMBER);
 			}
@@ -95,4 +109,24 @@ bool FSoccerKickContactTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// The swing is never rushed: a long wind-up is trimmed at the front, a short one plays whole.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerKickTimingTest, "SoccerGame.Anim.KickTiming",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerKickTimingTest::RunTest(const FString& Parameters)
+{
+	float Rate = 0.f, Start = 0.f;
+	ASoccerCharacter::ComputeKickTiming(1.f, 0.5f, 1.25f, Rate, Start);
+	TestEqual(TEXT("Long wind-up: rate is capped"), Rate, 1.25f);
+	TestEqual(TEXT("Long wind-up: contact still lands on the delay"), (1.f - Start) / Rate, 0.5f);
+	ASoccerCharacter::ComputeKickTiming(0.55f, 0.5f, 1.25f, Rate, Start);
+	TestEqual(TEXT("Slightly long: the rate alone is enough"), Start, 0.f);
+	TestEqual(TEXT("Slightly long: contact on the delay"), 0.55f / Rate, 0.5f);
+	ASoccerCharacter::ComputeKickTiming(0.3f, 0.5f, 1.25f, Rate, Start);
+	TestEqual(TEXT("Short wind-up: normal speed"), Rate, 1.f);
+	TestEqual(TEXT("Short wind-up: played whole"), Start, 0.f);
+	return true;
+}
+
 #endif
+

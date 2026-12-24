@@ -74,6 +74,9 @@ public:
 	UPROPERTY(Transient)
 	TWeakObjectPtr<ASoccerCharacter> LastToucher;
 
+	/** True just after this player kicked or lost the ball: they can't take or kick it again yet. */
+	bool IsLockedOut(const ASoccerCharacter* Player) const;
+
 	/** Releases the ball from any dribbler and sets its velocity (cm/s). Kicker, if given, can't regain it for KickerIgnoreTime. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	void Kick(FVector Velocity, ASoccerCharacter* Kicker = nullptr);
