@@ -2,13 +2,28 @@
 #include "AI/SoccerFormation.h"
 #include "SoccerGameState.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundClass.h"
+#include "Sound/SoundMix.h"
 #include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerCrowd, Log, All);
+
+static TAutoConsoleVariable<int32> CVarSoccerCrowd(TEXT("Soccer.Crowd"), 0,
+	TEXT("1 = fans in the stands and crowd sound, 0 = neither. Read when a match starts."));
 
 ASoccerCrowdManager::ASoccerCrowdManager()
 {
 	PrimaryActorTick.bCanEverTick = false;
+	static ConstructorHelpers::FObjectFinder<USoundClass> Crowd(TEXT("/Game/Audio/Mix/SC_Crowd.SC_Crowd"));
+	CrowdSoundClass = Crowd.Object;
+}
+
+bool ASoccerCrowdManager::IsCrowdEnabled()
+{
+	return CVarSoccerCrowd.GetValueOnGameThread() != 0;
 }
 
 EStand ASoccerCrowdManager::NearestStand(const FVector& Location)
@@ -70,6 +85,25 @@ void ASoccerCrowdManager::BeginPlay()
 	{
 		GS->OnMatchEvent.AddDynamic(this, &ASoccerCrowdManager::HandleMatchEvent);
 	}
+	if (!IsCrowdEnabled() && CrowdSoundClass)
+	{
+		MuteMix = NewObject<USoundMix>(this);
+		MuteMix->Duration = -1.f; // until popped
+		UGameplayStatics::SetSoundMixClassOverride(this, MuteMix, CrowdSoundClass, 0.f, 1.f, 0.f);
+		UGameplayStatics::PushSoundMixModifier(this, MuteMix);
+		UE_LOG(LogSoccerCrowd, Display, TEXT("Crowd off: fans hidden, %s muted (Soccer.Crowd 1 brings both back at the next match)"), *CrowdSoundClass->GetName());
+	}
+}
+
+void ASoccerCrowdManager::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (MuteMix)
+	{
+		// The audio device outlives the level.
+		UGameplayStatics::ClearSoundMixClassOverride(this, MuteMix, CrowdSoundClass, 0.f);
+		UGameplayStatics::PopSoundMixModifier(this, MuteMix);
+	}
+	Super::EndPlay(Reason);
 }
 
 void ASoccerCrowdManager::HandleMatchEvent(EMatchEvent Event, FVector Location)

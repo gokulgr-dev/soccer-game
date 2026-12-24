@@ -4,6 +4,7 @@
 #include "SoccerPlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
+#include "Tests/AutomationCommon.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -150,5 +151,27 @@ bool FSoccerMotionBlurTest::RunTest(const FString& Parameters)
 {
 	const IConsoleVariable* Blur = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DefaultFeature.MotionBlur"));
 	return TestNotNull(TEXT("Motion blur default exists"), Blur) && TestEqual(TEXT("Motion blur is off by default"), Blur->GetInt(), 0);
+}
+#endif
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerCrowdSwitchTest, "SoccerGame.Camera.CrowdSwitch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerCrowdSwitchTest::RunTest(const FString& Parameters)
+{
+	IConsoleVariable* Switch = IConsoleManager::Get().FindConsoleVariable(TEXT("Soccer.Crowd"));
+	if (!TestNotNull(TEXT("Soccer.Crowd exists"), Switch)) { return false; }
+	const int32 Before = Switch->GetInt();
+	for (const int32 On : { 0, 1 })
+	{
+		Switch->SetWithCurrentPriority(On);
+		FTestWorldWrapper World;
+		if (!TestTrue(TEXT("world starts"), World.CreateTestWorld(EWorldType::Game) && World.BeginPlayInTestWorld())) { break; }
+		const ASoccerCrowdSection* Stand = World.GetTestWorld()->SpawnActor<ASoccerCrowdSection>();
+		TestEqual(TEXT("The stand is hidden exactly when the crowd is off"), Stand->IsHidden(), On == 0);
+	}
+	Switch->SetWithCurrentPriority(Before);
+	return true;
 }
 #endif
