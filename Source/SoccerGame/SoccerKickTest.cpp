@@ -5,6 +5,7 @@
 #include "Animation/AnimMontage.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationCommon.h"
 
@@ -56,10 +57,12 @@ bool FSoccerKickContactTest::RunTest(const FString& Parameters)
 			Ball->AttachToDribbler(Kicker);
 			World.TickTestWorld(1.f / 60.f);
 			TestTrue(*(Name + TEXT("pass starts")), Kicker->Pass(FVector::ForwardVector));
+			World.TickTestWorld(1.f / 60.f);
+			TestTrue(*(Name + TEXT("slows down for the swing")), Kicker->GetCharacterMovement()->MaxWalkSpeed < Kicker->RunSpeed);
 
 			const float ContactTime = Contact->GetTriggerTime();
 			float Before = 0.f, After = 0.f;
-			int32 Frame = 0;
+			int32 Frame = 1; // one is ticked above
 			for (; Frame < 120 && Kicker->HasBall(); ++Frame)
 			{
 				if (Case.Key == EKickCase::HitStop) { Kicker->CustomTimeDilation = Frame < 15 ? 0.1f : 1.f; }
@@ -79,6 +82,12 @@ bool FSoccerKickContactTest::RunTest(const FString& Parameters)
 				const FAnimMontageInstance* Swing = Anim->GetActiveInstanceForMontage(Montage);
 				After = Swing ? Swing->GetPosition() : Montage->GetPlayLength(); // a hitch can swallow the whole swing
 			}
+			if (Case.Key != EKickCase::Interrupted && Case.Key != EKickCase::Cancelled)
+			{
+				TestFalse(*(Name + TEXT("a second press right after the kick does not swing again")), Kicker->Pass(FVector::ForwardVector));
+			}
+			World.TickTestWorld(1.f / 60.f);
+			TestEqual(*(Name + TEXT("full speed again")), Kicker->GetCharacterMovement()->MaxWalkSpeed, Kicker->RunSpeed);
 			if (Case.Key == EKickCase::Interrupted || Case.Key == EKickCase::Cancelled)
 			{
 				TestTrue(*(Name + TEXT("a swing that never reached the ball does not kick it")), Kicker->HasBall());

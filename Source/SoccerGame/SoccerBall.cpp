@@ -56,6 +56,11 @@ void ASoccerBall::Kick(FVector Velocity, ASoccerCharacter* Kicker)
 	Mesh->SetPhysicsLinearVelocity(Velocity);
 }
 
+bool ASoccerBall::IsLockedOut(const ASoccerCharacter* Player) const
+{
+	return Player == IgnoredKicker.Get() && GetWorld()->GetTimeSeconds() < IgnoreKickerUntil;
+}
+
 FVector ASoccerBall::ComputeDribbleVelocity(const FVector& BallLocation, const FVector& DribblerLocation, const FVector& DribblerForward,
 	const FVector& DribblerVelocity, float Lead, float Stiffness)
 {
@@ -94,12 +99,11 @@ void ASoccerBall::Tick(float DeltaSeconds)
 	{
 		return;
 	}
-	const float Now = GetWorld()->GetTimeSeconds();
 	ASoccerCharacter* Best = nullptr;
 	float BestDist = PickupRadius;
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		if (It->bIsReferee || (*It == IgnoredKicker.Get() && Now < IgnoreKickerUntil) || It->IsDowned())
+		if (It->bIsReferee || IsLockedOut(*It) || It->IsDowned())
 		{
 			continue;
 		}

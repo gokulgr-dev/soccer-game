@@ -283,6 +283,9 @@ public:
 	/** True from the press until the foot meets the ball. Tackle, stomp and taunt wait for it, so they can't swallow a pass or shot. */
 	bool IsKickPending() const { return bKickPending; }
 
+	/** During a wind-up any stick direction carries on into the kick, so the body never turns away from the ball it is about to hit. */
+	virtual void AddMovementInput(FVector WorldDirection, float ScaleValue = 1.f, bool bForce = false) override;
+
 	/** Forgets the queued kick: play was stopped, or the ball was handed over for a restart. */
 	void CancelKick() { bKickPending = false; }
 
@@ -381,8 +384,9 @@ private:
 	/**
 	 * Plays Montage and holds the kick until its KickContact notify; with no montage the ball goes now. Returns the montage length.
 	 * Velocity is worked out as the ball leaves: the player and the target move during the wind-up.
+	 * The player steps toward Facing during the swing.
 	 */
-	float QueueKick(TFunction<FVector()> Velocity, UAnimMontage* Montage, float ContactDelay);
+	float QueueKick(TFunction<FVector()> Velocity, UAnimMontage* Montage, float ContactDelay, const FVector& Facing);
 	/** Safety net for a queued kick with no notify: drops it if its swing was interrupted, releases it if the swing is past the contact frame. */
 	void UpdatePendingKick();
 	void ReleaseKick();
@@ -391,6 +395,7 @@ private:
 	int32 KickMontageID = INDEX_NONE; // the montage instance swinging for the queued kick
 	float KickContactTime = -1.f; // montage position of its KickContact notify, -1 = none
 	TFunction<FVector()> PendingKickVelocity;
+	FVector KickFacing = FVector::ForwardVector;
 	float KickPressTime = 0.f;
 	mutable TWeakObjectPtr<ASoccerBall> CachedBall;
 
