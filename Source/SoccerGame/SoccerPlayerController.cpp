@@ -26,6 +26,9 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerInput, Log, All);
 
+// A console variable so the choice survives a rematch, which reloads the level.
+static TAutoConsoleVariable<int32> CVarSoccerCamera(TEXT("Soccer.Camera"), 0, TEXT("0 = behind the player, 1 = broadcast (side-on)."));
+
 namespace
 {
 	template <typename T>
@@ -49,6 +52,9 @@ ASoccerPlayerController::ASoccerPlayerController()
 	static UInputAction* Aggressive = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_AggressiveTackle.IA_AggressiveTackle"));
 	static UInputAction* Switch = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_Switch.IA_Switch"));
 	static UInputAction* TauntIA = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_Taunt.IA_Taunt"));
+	static UInputAction* Look = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_Look.IA_Look"));
+	static UInputAction* LookStick = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_LookStick.IA_LookStick"));
+	static UInputAction* CameraIA = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_Camera.IA_Camera"));
 	MappingContext = IMC;
 	MoveAction = Move;
 	SprintAction = Sprint;
@@ -58,6 +64,9 @@ ASoccerPlayerController::ASoccerPlayerController()
 	AggressiveTackleAction = Aggressive;
 	SwitchAction = Switch;
 	TauntAction = TauntIA;
+	LookAction = Look;
+	LookStickAction = LookStick;
+	CameraAction = CameraIA;
 }
 
 void ASoccerPlayerController::SetConfrontationPrompts(bool bShow)
@@ -174,6 +183,9 @@ void ASoccerPlayerController::SetupInputComponent()
 	Bind(AggressiveTackleAction, ETriggerEvent::Started, &ASoccerPlayerController::OnAggressiveTackle);
 	Bind(SwitchAction, ETriggerEvent::Started, &ASoccerPlayerController::OnSwitch);
 	Bind(TauntAction, ETriggerEvent::Started, &ASoccerPlayerController::OnTaunt);
+	Bind(LookAction, ETriggerEvent::Triggered, &ASoccerPlayerController::OnLook);
+	Bind(LookStickAction, ETriggerEvent::Triggered, &ASoccerPlayerController::OnLookStick);
+	Bind(CameraAction, ETriggerEvent::Started, &ASoccerPlayerController::OnCamera);
 	// Full-time screen: Enter or the gamepad's bottom face button plays again.
 	InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &ASoccerPlayerController::OnRematch);
 	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Bottom, IE_Pressed, this, &ASoccerPlayerController::OnRematch);
@@ -235,6 +247,10 @@ ASoccerCharacter* ASoccerPlayerController::GetSoccerPawn() const
 FVector ASoccerPlayerController::GetAimDirection() const
 {
 	const APawn* P = GetPawn();
+	if (MoveInput.SizeSquared() < 0.04f && IsBehindCamera())
+	{
+		return FRotator(0.f, LookView.Yaw, 0.f).Vector(); // standing still, you aim where you look
+	}
 	if (MoveInput.SizeSquared() < 0.04f || !FollowCamera)
 	{
 		return P ? P->GetActorForwardVector() : FVector::ForwardVector;
@@ -258,6 +274,32 @@ void ASoccerPlayerController::OnMove(const FInputActionValue& Value)
 	{
 		P->AddMovementInput(GetAimDirection(), FMath::Min(MoveInput.Size(), 1.f));
 	}
+}
+
+void ASoccerPlayerController::AddLook(const FVector2D& Degrees)
+{
+	if (!IsBehindCamera() || Degrees.IsNearlyZero())
+	{
+		return;
+	}
+	LookView.Yaw = FRotator::NormalizeAxis(LookView.Yaw + Degrees.X);
+	LookView.Pitch = FMath::Clamp(LookView.Pitch + Degrees.Y, BehindPitchRange.X, BehindPitchRange.Y);
+	LastLookTime = GetWorld()->GetTimeSeconds();
+}
+
+void ASoccerPlayerController::OnLook(const FInputActionValue& Value)
+{
+	AddLook(Value.Get<FVector2D>() * MouseLookSpeed); // travel since the last frame, so no delta time
+}
+
+void ASoccerPlayerController::OnLookStick(const FInputActionValue& Value)
+{
+	AddLook(Value.Get<FVector2D>() * StickLookSpeed * GetWorld()->GetDeltaSeconds());
+}
+
+void ASoccerPlayerController::OnCamera(const FInputActionValue&)
+{
+	CVarSoccerCamera->Set(CVarSoccerCamera.GetValueOnGameThread() == 0 ? 1 : 0, ECVF_SetByConsole);
 }
 
 void ASoccerPlayerController::OnMoveStopped(const FInputActionValue&)
@@ -510,6 +552,67 @@ FVector ASoccerPlayerController::CameraFocus() const
 	return FVector(FMath::Clamp(L.X, -CameraMaxX, CameraMaxX), FMath::Clamp(L.Y * CameraFollowY, -CameraMaxY, CameraMaxY), 0.f);
 }
 
+bool ASoccerPlayerController::IsBehindCamera() const
+{
+	return CVarSoccerCamera.GetValueOnGameThread() == 0 && GetSoccerPawn();
+}
+
+FVector ASoccerPlayerController::ComputeBehindPosition(const FVector& Pivot, const FRotator& View, float Distance)
+{
+	const FVector Back = -View.Vector();
+	// The stands rise 40 cm for every 80 cm outwards (Tools/ue_build_match_art.py): stop where the camera would sink into the seats.
+	const FVector2D FirstRow(SoccerPitch::HalfLength + 500.f, SoccerPitch::HalfWidth + 260.f);
+	for (int32 Axis = 0; Axis < 2; ++Axis)
+	{
+		const float Clear = Pivot.Z - (90.f + 0.5f * (FMath::Abs(Pivot[Axis]) - FirstRow[Axis])); // first row is 50 cm high, plus 40 to spare
+		const float Closing = 0.5f * FMath::Sign(Pivot[Axis]) * Back[Axis] - Back.Z;
+		if (Closing > UE_KINDA_SMALL_NUMBER)
+		{
+			Distance = FMath::Min(Distance, FMath::Max(Clear / Closing, 0.f));
+		}
+	}
+	FVector Position = Pivot + Back * Distance;
+	Position.Z = FMath::Max(Position.Z, 35.f); // looking up from the grass, not from under it
+	return Position;
+}
+
+void ASoccerPlayerController::UpdateBehindCamera(const ASoccerCharacter& Me, float DeltaTime, bool bSnap)
+{
+	const FVector Pivot = Me.GetActorLocation() + FVector(0.f, 0.f, BehindPivotHeight);
+	// Face the ball, or the goal once the player has it. Straight away while play is frozen: the ends swap at half time.
+	FVector Face = bSnap ? Me.GetActorForwardVector() : LookView.Vector();
+	const ASoccerBall* Ball = Me.GetBall();
+	if (const ASoccerGoal* Goal = Me.HasBall() || !IsPlayAllowed() ? Me.GetAttackedGoal() : nullptr)
+	{
+		Face = Goal->GetActorLocation() - Pivot;
+	}
+	else if (Ball && FVector::Dist2D(Ball->GetActorLocation(), Pivot) > 200.f) // closer, its direction swings too fast to follow
+	{
+		Face = Ball->GetActorLocation() - Pivot;
+	}
+	const FRotator Rest(BehindPitch, Face.Rotation().Yaw, 0.f);
+	if (bSnap)
+	{
+		LookView = Rest;
+		LookPivot = Pivot;
+	}
+	else
+	{
+		// Never while the player runs with the ball: turning the view would steer the run.
+		const bool bDribbling = Me.HasBall() && Me.GetVelocity().Size2D() > 50.f;
+		if (!IsPlayAllowed() || (!bDribbling && GetWorld()->GetTimeSeconds() - LastLookTime > RecentreDelay))
+		{
+			LookView = FMath::RInterpTo(LookView, Rest, DeltaTime, RecentreSpeed);
+		}
+		// Tight on your own player, slower across the pitch when control moves to a team-mate.
+		const float Lag = FMath::GetMappedRangeValueClamped(FVector2D(100.f, 600.f), FVector2D(12.f, 5.f), FVector::Dist(LookPivot, Pivot));
+		LookPivot = FMath::VInterpTo(LookPivot, Pivot, DeltaTime, Lag);
+	}
+	const FVector Shoulder = LookPivot + FRotationMatrix(LookView).GetUnitAxis(EAxis::Y) * BehindSide;
+	FollowCamera->SetActorLocationAndRotation(ComputeBehindPosition(Shoulder, LookView, BehindDistance), LookView);
+	SetAudioListenerAttenuationOverride(nullptr, Me.GetActorLocation());
+}
+
 void ASoccerPlayerController::UpdateCamera(float DeltaTime, bool bSnap)
 {
 	if (!FollowCamera)
@@ -522,8 +625,17 @@ void ASoccerPlayerController::UpdateCamera(float DeltaTime, bool bSnap)
 		ClearAudioListenerAttenuationOverride(); // a parked camera hears from where it is
 		return;
 	}
-	const FVector Focus = CameraFocus();
 	const ASoccerCharacter* ControlledSoccer = GetSoccerPawn();
+	const bool bBehind = IsBehindCamera();
+	bSnap |= bBehind != bWasBehind; // a camera change is a cut
+	bWasBehind = bBehind;
+	FollowCamera->GetCameraComponent()->SetFieldOfView(bBehind ? BehindFOV : CameraFOV);
+	if (bBehind)
+	{
+		UpdateBehindCamera(*ControlledSoccer, DeltaTime, bSnap);
+		return;
+	}
+	const FVector Focus = CameraFocus();
 	const float WantedZoom = (ControlledSoccer && ControlledSoccer->HasBall()) ? CameraBallZoom : 1.f;
 	CurrentZoom = bSnap ? WantedZoom : FMath::FInterpTo(CurrentZoom, WantedZoom, DeltaTime, CameraZoomSpeed);
 	const FVector Wanted = Focus + CameraOffset * CurrentZoom;
@@ -549,6 +661,7 @@ void ASoccerPlayerController::PlayerTick(float DeltaTime)
 	TickAutoSwitch();
 	TickScorerDolly();
 	UpdateCamera(DeltaTime, false);
+	TickDebugLook(DeltaTime);
 	const float Now = GetWorld()->GetTimeSeconds();
 	for (int32 i = 0; i < BufferedUntil.Num(); ++i)
 	{
@@ -578,6 +691,47 @@ void ASoccerPlayerController::PlayerTick(float DeltaTime)
 	if (bProbe)
 	{
 		TickAnimProbe(DeltaTime);
+	}
+}
+
+void ASoccerPlayerController::SoccerDebugLook()
+{
+	DebugLookTime = 0.f;
+	SetDebugAIEnabled(false);
+}
+
+void ASoccerPlayerController::TickDebugLook(float DeltaTime)
+{
+	const ASoccerCharacter* Me = GetSoccerPawn();
+	if (DebugLookTime < 0.f || !Me || !IsPlayAllowed())
+	{
+		return;
+	}
+	auto Press = [this, DeltaTime](const FKey& Key, float Amount, int32 Samples)
+	{
+		InputKey(FInputKeyEventArgs(nullptr, FInputDeviceId::CreateFromInternalId(0), Key, Amount, DeltaTime, Samples, 0));
+	};
+	if (DebugLookTime == 0.f)
+	{
+		InputKey(FInputKeyEventArgs(nullptr, FInputDeviceId::CreateFromInternalId(0), EKeys::W, IE_Pressed, 1.f, false, 0));
+	}
+	if (DebugLookTime < 1.f)
+	{
+		DebugLookYaw = LookView.Yaw;
+	}
+	else
+	{
+		Press(EKeys::MouseX, 600.f * DeltaTime, 1);
+	}
+	if ((DebugLookTime += DeltaTime) > 3.f)
+	{
+		InputKey(FInputKeyEventArgs(nullptr, FInputDeviceId::CreateFromInternalId(0), EKeys::W, IE_Released, 0.f, false, 0));
+		const float Turned = FMath::FindDeltaAngleDegrees(DebugLookYaw, LookView.Yaw);
+		const float Off = FMath::FindDeltaAngleDegrees(LookView.Yaw, Me->GetVelocity().Rotation().Yaw);
+		UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugLook RESULT %s: view turned %.0f degrees, the run is %.0f degrees off the view at %.0f cm/s"),
+			Turned > 45.f && FMath::Abs(Off) < 25.f ? TEXT("OK") : TEXT("FAIL"), Turned, Off, Me->GetVelocity().Size2D());
+		DebugLookTime = -1.f;
+		SetDebugAIEnabled(true);
 	}
 }
 

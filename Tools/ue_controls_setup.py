@@ -15,6 +15,9 @@ ASoccerPlayerController loads these by path (/Game/Input/...), so don't rename t
   IA_AggressiveTackle  Bool    F         Y (face top), Phase 3 (SEN-112)
   IA_Switch            Bool    Tab       LB
   IA_Taunt             Bool    T         R3, Phase 3 (SEN-114), only near a touchline
+  IA_Look              Axis2D  Mouse     -
+  IA_LookStick         Axis2D  -         right stick (radial dead zone)
+  IA_Camera            Bool    C         D-pad up, behind the player or broadcast
 
 IA_Move's X is right and Y is forward (away from the camera), the usual Enhanced Input layout.
 M_PlayerRing (Content/Gameplay): deferred decal, an emissive yellow ring for ASoccerCharacter::SelectionRing.
@@ -41,6 +44,9 @@ ACTIONS = {
     "IA_AggressiveTackle": (unreal.InputActionValueType.BOOLEAN, [("F", []), ("Gamepad_FaceButton_Top", [])]),
     "IA_Switch": (unreal.InputActionValueType.BOOLEAN, [("Tab", []), ("Gamepad_LeftShoulder", [])]),
     "IA_Taunt": (unreal.InputActionValueType.BOOLEAN, [("T", []), ("Gamepad_RightThumbstick", [])]),
+    "IA_Look": (unreal.InputActionValueType.AXIS2D, [("Mouse2D", [])]),
+    "IA_LookStick": (unreal.InputActionValueType.AXIS2D, [("Gamepad_Right2D", ["dz"])]),
+    "IA_Camera": (unreal.InputActionValueType.BOOLEAN, [("C", []), ("Gamepad_DPad_Up", [])]),
 }
 
 

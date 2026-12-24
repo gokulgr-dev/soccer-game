@@ -569,7 +569,8 @@ bool ASoccerGameMode::GiveBall(ETeam Team, const FVector& BallSpot, const FVecto
 	Ball->SetActorLocation(BallSpot, false, nullptr, ETeleportType::TeleportPhysics);
 	Ball->Mesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
 	Ball->Mesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
-	const FVector Feet(BallSpot.X - Dir.X * Ball->DribbleLead, BallSpot.Y - Dir.Y * Ball->DribbleLead, Taker->GetActorLocation().Z);
+	const FVector ToBall = Dir.RotateAngleAxis(Ball->DribbleAngle, FVector::UpVector) * Ball->DribbleLead; // where a dribbler carries it, so it stays on the spot
+	const FVector Feet(BallSpot.X - ToBall.X, BallSpot.Y - ToBall.Y, Taker->GetActorLocation().Z);
 	Taker->SetActorLocationAndRotation(Feet, Dir.Rotation(), false, nullptr, ETeleportType::TeleportPhysics);
 	if (FSoccerJitterProbe* Probe = JitterProbes.Find(Taker)) { Probe->Break(); } // a ball-out restart stays in Playing
 	Taker->GetCharacterMovement()->StopMovementImmediately();

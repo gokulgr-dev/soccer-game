@@ -81,7 +81,8 @@ void ASoccerBall::Tick(float DeltaSeconds)
 			return;
 		}
 		const float Lead = Dribbler->IsSprinting() ? SprintDribbleLead : DribbleLead;
-		FVector Velocity = ComputeDribbleVelocity(BallLocation, Dribbler->GetActorLocation(), Dribbler->GetActorForwardVector(),
+		FVector Velocity = ComputeDribbleVelocity(BallLocation, Dribbler->GetActorLocation(),
+			Dribbler->GetActorForwardVector().RotateAngleAxis(DribbleAngle, FVector::UpVector),
 			Dribbler->GetVelocity(), Lead, DribbleStiffness);
 		Velocity.Z = Mesh->GetPhysicsLinearVelocity().Z; // gravity and bounces stay physical
 		Mesh->SetPhysicsLinearVelocity(Velocity);
