@@ -129,7 +129,6 @@ public:
 	void CutToFreeKick(ASoccerCharacter* Taker);
 
 	/** Holding Shoot this long (s) gives full power. */
-
 	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0.05"))
 	float ShootChargeTime = 1.f;
 
@@ -320,8 +319,9 @@ private:
 	void TickFreeKick(float DeltaTime);
 	USoccerSetPieceComponent* GetSetPiece() const;
 	bool bFreeKickCamera = false;
+#if !UE_BUILD_SHIPPING
 	float FreeKickTestTime = 0.f;
-	int32 FreeKickTestCount = 0;
+#endif
 	float ExtraDistance = 0.f; // on top of BehindDistance; runs out after a free kick
 	FRotator LookView = FRotator::ZeroRotator;
 	FVector LookPivot = FVector::ZeroVector;

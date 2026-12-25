@@ -28,7 +28,9 @@
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerInput, Log, All);
 
 // A console variable so the choice survives a rematch, which reloads the level.
-static TAutoConsoleVariable<int32> CVarFreeKickTest(TEXT("Soccer.FreeKickTest"), 0, TEXT("QA: presses the real keys at the human's free kicks. 1 = aim and shoot, 2 = pass, 3 = the taker is taken off, 4 = nothing, 9 = 1 to 4 in turn, 0 = off."));
+#if !UE_BUILD_SHIPPING
+static TAutoConsoleVariable<int32> CVarFreeKickTest(TEXT("Soccer.FreeKickTest"), 0, TEXT("QA: presses the real keys at the human's free kicks. 1 = aim and shoot, 2 = pass, 0 = off."));
+#endif
 static TAutoConsoleVariable<int32> CVarSoccerCamera(TEXT("Soccer.Camera"), 0, TEXT("0 = behind the player, 1 = broadcast (side-on)."));
 
 namespace
@@ -674,8 +676,9 @@ void ASoccerPlayerController::CutToFreeKick(ASoccerCharacter* Taker)
 {
 	SwitchTo(Taker);
 	ShootPressTime = -1.f; // a button held through the stoppage is not a charge
+#if !UE_BUILD_SHIPPING
 	FreeKickTestTime = 0.f;
-	++FreeKickTestCount;
+#endif
 	if (!FollowCamera)
 	{
 		return;
@@ -702,7 +705,8 @@ bool ASoccerPlayerController::UpdateFreeKickCamera(bool& bSnap)
 	{
 		bFreeKickCamera = false;
 		// Your own kick: the behind camera carries on from this very shot. Anything else is a cut back to your player.
-		if (!SetPiece || SetPiece->GetTaker() != GetSoccerPawn() || !IsBehindCamera())
+		// Not while another camera is on screen (a goal straight from the kick): its blend starts from this one, and a jump here would show.
+		if (GetViewTarget() == FollowCamera && (!SetPiece || SetPiece->GetTaker() != GetSoccerPawn() || !IsBehindCamera()))
 		{
 			bSnap = true;
 			PlayerCameraManager->SetGameCameraCutThisFrame();
@@ -733,12 +737,9 @@ void ASoccerPlayerController::TickFreeKick(float DeltaTime)
 		return;
 	}
 	SetPiece->TurnAim(MoveInput.X * SetPiece->AimTurnSpeed * DeltaTime);
-	if (int32 Test = CVarFreeKickTest.GetValueOnGameThread())
+#if !UE_BUILD_SHIPPING
+	if (const int32 Test = CVarFreeKickTest.GetValueOnGameThread())
 	{
-		if (Test == 9)
-		{
-			Test = (FreeKickTestCount - 1) % 4 + 1;
-		}
 		auto Key = [this](const FKey& Which, bool bDown)
 		{
 			InputKey(FInputKeyEventArgs(nullptr, FInputDeviceId::CreateFromInternalId(0), Which, bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f, false, 0));
@@ -750,18 +751,9 @@ void ASoccerPlayerController::TickFreeKick(float DeltaTime)
 		if (At(1.7f) && Test == 1) { Key(EKeys::SpaceBar, false); }
 		if (At(1.2f) && Test == 2) { Key(EKeys::E, true); }
 		if (At(1.3f) && Test == 2) { Key(EKeys::E, false); }
-		if (At(1.2f) && Test == 3)
-		{
-			ASoccerCharacter* Gone = GetSoccerPawn(); // like a send-off: control passes on, then he and his controller go
-			if (SwitchTo(PickSwitchTarget(Gone, false)))
-			{
-				if (AController* Freed = Gone->GetController()) { Freed->Destroy(); }
-				Gone->Destroy();
-				return;
-			}
-		}
 		FreeKickTestTime += DeltaTime;
 	}
+#endif
 }
 
 void ASoccerPlayerController::SoccerCamAt(float X, float Y, float Z, float Pitch, float Yaw)

@@ -256,7 +256,7 @@ void ASoccerGameMode::SoccerDebugFoul(const FString& Args)
 		}
 		if (!Attacker || !Victim)
 		{
-			UE_LOG(LogTemp, Warning, TEXT("SoccerDebugFoul: needs a ball, a Cat and a Duck"));
+			UE_LOG(LogTemp, Warning, TEXT("SoccerDebugFoul: needs a ball, a fouler and an outfield opponent"));
 			return;
 		}
 		if (bAt) // before the whistle, so the free-kick probe does not count it
@@ -274,11 +274,14 @@ void ASoccerGameMode::SoccerDebugFoul(const FString& Args)
 		Foul();
 		return;
 	}
+	if (GS && GS->MatchPhase == EMatchPhase::FullTime)
+	{
+		return; // nobody left to foul
+	}
 	// Later, and if play is stopped by then (a goal, half time) as soon as it is on again.
 	FTimerHandle Handle;
 	const FString Rest = FString::JoinBy(TArrayView<FString>(Parts).RightChop(FMath::Min(2, Parts.Num())), TEXT(" "), [](const FString& Part) { return Part; });
 	GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Kind, Rest]() { SoccerDebugFoul(Kind + TEXT(" 0 ") + Rest); }), FMath::Max(Delay, 1.f), false);
-
 }
 
 void ASoccerGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
