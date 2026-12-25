@@ -766,8 +766,15 @@ void ASoccerGameMode::SamplePerfFrame()
 			Probe.Break(); // kickoffs and restarts teleport the players
 			continue;
 		}
+		const int32 Stands = Probe.Counts.LongStands;
 		Probe.Sample(It->GetActorLocation(), It->GetVelocity(), It->GetActorRotation().Yaw, It->GetCharacterMovement()->MaxWalkSpeed,
 			GetWorld()->GetDeltaSeconds() * It->CustomTimeDilation); // hit-stop slows the player, not the world
+		if (Probe.Counts.LongStands > Stands)
+		{
+			const ASoccerAIController* AI = Cast<ASoccerAIController>(It->GetController());
+			UE_LOG(LogTemp, Display, TEXT("AIMatch: %s has stood still for %.0f s at (%.0f, %.0f), state %s%s"), *It->GetName(), FSoccerJitterProbe::MaxStandSeconds,
+				It->GetActorLocation().X, It->GetActorLocation().Y, AI ? *UEnum::GetValueAsString(AI->State) : TEXT("human"), It->IsDowned() ? TEXT(", knocked down") : TEXT(""));
+		}
 	}
 }
 
@@ -806,10 +813,16 @@ void ASoccerGameMode::FinishPerf()
 		for (float V : PerfFrameMs) { Sum += V; }
 		UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf avg fps %.1f"), 1000.0 * PerfFrameMs.Num() / Sum);
 	}
-	FSoccerJitterCounts Jitter;
-	for (const auto& Pair : JitterProbes) { Jitter += Pair.Value.Counts; }
+	FSoccerJitterCounts Jitter, Outfield;
+	for (const auto& Pair : JitterProbes)
+	{
+		Jitter += Pair.Value.Counts;
+		if (Pair.Key.IsValid() && Pair.Key->FormationRole != EFormationRole::Keeper) { Outfield += Pair.Value.Counts; }
+	}
 	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf jitter over %.0f player-seconds: flips %d  toggles %d  jumps %d  jerks %d"),
 		Jitter.Seconds, Jitter.HeadingFlips, Jitter.SprintToggles, Jitter.PositionJumps, Jitter.DirectionJerks);
+	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf standing (outfield): %d stands over %.0f s, longest %.1f s, %.0f%% of the time"),
+		Outfield.LongStands, FSoccerJitterProbe::MaxStandSeconds, Outfield.LongestStand, 100.0 * Outfield.StandSeconds / FMath::Max(Outfield.Seconds, 1.0));
 	FPlatformMisc::RequestExit(false);
 }
 
