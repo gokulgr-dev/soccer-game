@@ -112,6 +112,9 @@ public:
 	/** The free-kick camera, while there is one: the point it orbits, on the ground, and where it looks. */
 	bool GetCameraView(FVector& OutPivot, float& OutYaw) const;
 
+	/** Where the aim marker points: along the aim, or while Shoot is held (Charge > 0) at the corner of the goal the shot will go for. */
+	FVector GetMarkerDirection(float Charge) const;
+
 	ASoccerCharacter* GetTaker() const { return Taker.Get(); }
 
 	// ---- Pure rules, static so the automation tests can check them without a world. ----
@@ -136,6 +139,15 @@ public:
 
 	/** The keeper stands off his line, on the side the wall leaves open. */
 	static FVector ComputeKeeperSpot(const FVector& Spot, const FVector& Goal);
+
+	/**
+	 * Everyone else's places, the keepers excepted. OutAttack: a runner in each channel, then the short pass and the cover behind the
+	 * ball. OutDefence: the wall (OutWall men), a marker goal-side of each runner, then the space in front of goal. Taken: places that are
+	 * gone already (the taker, the keepers, the referee). Apart from the wall nobody stands closer than PlaceGap to anyone else.
+	 */
+	static void ComputePlaces(const FVector& Spot, const FVector& Goal, int32 Attackers, int32 Defenders, float WallRange, float WallDistance,
+		TArray<FVector> Taken, TArray<FVector>& OutAttack, TArray<FVector>& OutDefence, int32& OutWall);
+	static constexpr float PlaceGap = 150.f; // cm
 
 	/** The side of the goal (Y sign) nearer the ball: the wall's side. */
 	static float NearSide(const FVector& Spot) { return Spot.Y >= 0.f ? 1.f : -1.f; }

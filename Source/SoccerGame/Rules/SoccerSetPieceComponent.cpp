@@ -1,5 +1,6 @@
 #include "Rules/SoccerSetPieceComponent.h"
 #include "AI/SoccerFormation.h"
+#include "Algo/Count.h"
 #include "Animation/AnimInstance.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Combat/SoccerCombatComponent.h"
@@ -16,6 +17,7 @@
 #include "SoccerCharacter.h"
 #include "SoccerGameMode.h"
 #include "SoccerGameState.h"
+#include "SoccerGoal.h"
 #include "SoccerPlayerController.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -122,6 +124,61 @@ TArray<FVector> USoccerSetPieceComponent::ComputeWall(const FVector& Spot, const
 FVector USoccerSetPieceComponent::ComputeKeeperSpot(const FVector& Spot, const FVector& Goal)
 {
 	return FVector(Goal.X - FMath::Sign(Goal.X) * 150.f, -NearSide(Spot) * SoccerPitch::GoalHalfWidth * 0.35f, 0.f);
+}
+
+void USoccerSetPieceComponent::ComputePlaces(const FVector& Spot, const FVector& Goal, int32 Attackers, int32 Defenders, float WallRange, float WallDistance,
+	TArray<FVector> Taken, TArray<FVector>& OutAttack, TArray<FVector>& OutDefence, int32& OutWall)
+{
+	const FVector ToGoal = (Goal - Spot) * FlatXY;
+	const float Sign = FMath::Sign(Goal.X);
+	const FVector Dir = ToGoal.GetSafeNormal(UE_SMALL_NUMBER, FVector(Sign, 0.f, 0.f));
+	OutWall = FMath::Min(WallSize(ToGoal.Size(), WallRange), Defenders);
+	OutDefence = ComputeWall(Spot, Goal, OutWall, WallDistance);
+	Taken.Append(OutDefence);
+	/** Want, or the nearest place to it that is free and far enough from the ball. */
+	auto Add = [&Taken, &Spot](TArray<FVector>& Out, const FVector& Want, float FromBall)
+	{
+		const FVector Centre = ClampToPitch(Want, 100.f) * FlatXY;
+		FVector At = Centre;
+		bool bFree = false;
+		for (int32 Ring = 0; Ring < 20 && !bFree; ++Ring)
+		{
+			for (int32 i = 0; i < (Ring ? 16 : 1) && !bFree; ++i)
+			{
+				const FVector Try = ClampToPitch(Centre + FVector(Ring * 50.f, 0.f, 0.f).RotateAngleAxis(i * 22.5f, FVector::UpVector), 100.f) * FlatXY;
+				bFree = FVector::Dist2D(Try, Spot) >= FromBall
+					&& !Taken.ContainsByPredicate([&Try](const FVector& Other) { return FVector::Dist2D(Try, Other) < PlaceGap; });
+				if (bFree) { At = Try; }
+			}
+		}
+		Taken.Add(At);
+		Out.Add(At);
+	};
+
+	OutAttack.Reset();
+	const float RunX = FMath::Min(Spot.X * Sign + 800.f, SoccerPitch::HalfLength - 550.f) * Sign;
+	for (int32 i = 0; i < FMath::Min(Attackers, 2); ++i)
+	{
+		FVector Run(RunX, i ? 850.f : -850.f, 0.f);
+		if (FVector::Dist2D(Run, Spot) < 650.f) // the ball is in this channel: move to the middle of the pitch
+		{
+			Run = Spot + FVector(Sign * -150.f, -FMath::Sign(Spot.Y) * 700.f, 0.f);
+		}
+		Add(OutAttack, Run, 250.f);
+	}
+	const int32 Runners = OutAttack.Num();
+	for (int32 i = Runners; i < Attackers; ++i)
+	{
+		Add(OutAttack, Spot - Dir * 900.f + FVector(0.f, (i - Runners) % 2 ? 450.f : -450.f, 0.f), 250.f);
+	}
+	for (int32 i = 0; i < Runners && OutDefence.Num() < Defenders; ++i)
+	{
+		Add(OutDefence, OutAttack[i] + ((Goal - OutAttack[i]) * FlatXY).GetSafeNormal() * 160.f, WallDistance);
+	}
+	for (int32 i = 0; OutDefence.Num() < Defenders; ++i)
+	{
+		Add(OutDefence, Spot + Dir * 1100.f + FVector(0.f, i % 2 ? 350.f : -350.f, 0.f), WallDistance);
+	}
 }
 
 FVector USoccerSetPieceComponent::ComputeMark(const FVector& Plant, const FVector& AimDir, float Distance, float Angle)
@@ -237,7 +294,7 @@ bool USoccerSetPieceComponent::GetCameraView(FVector& OutPivot, float& OutYaw) c
 
 float USoccerSetPieceComponent::MaxSeconds() const
 {
-	return SetupSeconds + WhistleDelay + FMath::Max(HumanSeconds, AIDecisionSeconds.Y) + RunUpTimeout + 1.f;
+	return SetupSeconds + DipSeconds + WhistleDelay + FMath::Max(HumanSeconds, AIDecisionSeconds.Y) + RunUpTimeout + 1.f;
 }
 
 FVector USoccerSetPieceComponent::Plant() const
@@ -352,56 +409,42 @@ void USoccerSetPieceComponent::AssignPlaces()
 		return Best;
 	};
 
-	const float Sign = FMath::Sign(Goal.X);
-	const FVector ToGoal = (Goal - Foul.Spot) * FlatXY;
-	const FVector Dir = ToGoal.GetSafeNormal(UE_SMALL_NUMBER, FVector(Sign, 0.f, 0.f));
+	// What is gone before the others choose: the taker's run-up, both keepers and the referee.
+	TArray<FVector> Taken = { ComputeKeeperSpot(Foul.Spot, Goal), ASoccerReferee::ComputeFreeKickStand(Foul.Spot, Goal) };
 	if (Taker.IsValid())
 	{
-		Place(Taker.Get(), ComputeMark(Plant(), AimDir, RunUpDistance, RunUpAngle), true);
+		const FVector Mark = ComputeMark(Plant(), AimDir, RunUpDistance, RunUpAngle);
+		Place(Taker.Get(), Mark, true);
+		Taken.Add(Mark);
 	}
-
-	// Attack: one runner in each channel ahead of the ball, the rest behind it for the short pass and as cover.
-	TArray<FVector> Runs;
-	const float RunX = FMath::Min(Foul.Spot.X * Sign + 800.f, SoccerPitch::HalfLength - 550.f) * Sign;
-	for (const float Lane : { -1.f, 1.f })
+	auto Outfielders = [](const TArray<ASoccerCharacter*>& From)
 	{
-		FVector Run(RunX, Lane * 850.f, 0.f);
-		if (FVector::Dist2D(Run, Foul.Spot) < 650.f) // the ball is in this channel: move to the middle of the pitch
-		{
-			Run = ClampToPitch(Foul.Spot + FVector(Sign * -150.f, -FMath::Sign(Foul.Spot.Y) * 700.f, 0.f), 150.f) * FlatXY;
-		}
-		if (Fill(Mates, Run, false))
-		{
-			Runs.Add(Run);
-		}
+		return Algo::CountIf(From, [](const ASoccerCharacter* Who) { return Who->FormationRole != EFormationRole::Keeper; });
+	};
+	for (const ASoccerCharacter* Mate : Mates)
+	{
+		if (Mate->FormationRole == EFormationRole::Keeper) { Taken.Add(Mate->HomeLocation * FlatXY); }
 	}
-	const FVector Behind = Foul.Spot * FlatXY - Dir * 900.f;
-	for (int32 i = 0; Fill(Mates, ClampToPitch(Behind + FVector(0.f, (i % 2 ? 1.f : -1.f) * 450.f, 0.f), 250.f), false); ++i) {}
-
-	// Defence: the wall, then one marker goal-side of each runner, then the space in front of goal.
 	const USoccerFoulRules* Rules = GetDefault<USoccerFoulRules>();
 	if (const ASoccerGameMode* Mode = Cast<ASoccerGameMode>(GetOwner()); Mode && Mode->Fouls)
 	{
 		Rules = &Mode->Fouls->GetRules();
 	}
-	const float WallDistance = Rules->FreeKickWallDistance;
-	for (const FVector& Man : ComputeWall(Foul.Spot, Goal, WallSize(ToGoal.Size(), WallRange), WallDistance))
+	TArray<FVector> Attack, Defence;
+	int32 WallMen = 0;
+	ComputePlaces(Foul.Spot, Goal, Outfielders(Mates), Outfielders(Foes), WallRange, Rules->FreeKickWallDistance, Taken, Attack, Defence, WallMen);
+	for (const FVector& At : Attack)
 	{
-		if (ASoccerCharacter* Who = Fill(Foes, Man, true))
+		Fill(Mates, At, false);
+	}
+	for (int32 i = 0; i < Defence.Num(); ++i)
+	{
+		ASoccerCharacter* Who = Fill(Foes, Defence[i], i < WallMen);
+		if (Who && i < WallMen)
 		{
 			Wall.Add(Who);
 		}
 	}
-	for (const FVector& Run : Runs)
-	{
-		FVector Mark = Run + ((Goal - Run) * FlatXY).GetSafeNormal() * 160.f;
-		if (FVector::Dist2D(Mark, Foul.Spot) < WallDistance)
-		{
-			Mark = Foul.Spot * FlatXY + ((Mark - Foul.Spot) * FlatXY).GetSafeNormal() * WallDistance;
-		}
-		Fill(Foes, ClampToPitch(Mark, 100.f), false);
-	}
-	for (int32 i = 0; Fill(Foes, ClampToPitch(Foul.Spot * FlatXY + Dir * 1100.f + FVector(0.f, (i % 2 ? 1.f : -1.f) * 350.f, 0.f), 300.f), false); ++i) {}
 
 	for (ASoccerCharacter* Keeper : Mates) // only keepers are left
 	{
@@ -598,7 +641,10 @@ void USoccerSetPieceComponent::CutToKick()
 	DecideAt = WhistleDelay + (bHuman ? HumanSeconds : FMath::FRandRange(AIDecisionSeconds.X, AIDecisionSeconds.Y));
 	if (PC)
 	{
-		PC->PlayerCameraManager->SetManualCameraFade(1.f, FLinearColor::Black, false); // this frame is black; TickAiming opens it again
+		if (PC->PlayerCameraManager)
+		{
+			PC->PlayerCameraManager->SetManualCameraFade(1.f, FLinearColor::Black, false); // this frame is black; TickAiming opens it again
+		}
 		PC->CutToFreeKick(bHuman ? Kicker : nullptr);
 	}
 	UE_LOG(LogSoccerSetPiece, Display, TEXT("Free kick: %s on the ball at (%.0f, %.0f), %.0f cm from goal, wall of %d, %d placed on the cut, %s"), *Kicker->GetName(),
@@ -863,6 +909,13 @@ void USoccerSetPieceComponent::EndPlay(const EEndPlayReason::Type Reason)
 
 // ---------------------------------------------------------------- aim marker
 
+FVector USoccerSetPieceComponent::GetMarkerDirection(float Charge) const
+{
+	const ASoccerGoal* Attacked = Charge > 0.f && Taker.IsValid() ? Taker->GetAttackedGoal() : nullptr;
+	return Attacked ? ASoccerCharacter::ComputeShotVelocity(Foul.Spot, Attacked->GetActorLocation(), AimDir, Charge,
+		Taker->ShotCornerOffset, Taker->ShotSpeedRange, Taker->ShotHeightRange, -GetWorld()->GetGravityZ()).GetSafeNormal2D() : AimDir;
+}
+
 void USoccerSetPieceComponent::UpdateMarker(bool bShow)
 {
 	if (bShow && Marker.IsEmpty() && MarkerMaterial)
@@ -874,7 +927,9 @@ void USoccerSetPieceComponent::UpdateMarker(bool bShow)
 		}
 	}
 	const ASoccerPlayerController* PC = bShow ? GetHuman() : nullptr;
-	const int32 Shown = PC ? 5 + FMath::RoundToInt(PC->GetShootCharge() * (MarkerDots - 6)) : 0;
+	const float Charge = PC ? PC->GetShootCharge() : 0.f;
+	const FVector Direction = GetMarkerDirection(Charge);
+	const int32 Shown = PC ? 5 + FMath::RoundToInt(Charge * (MarkerDots - 6)) : 0;
 	for (int32 i = 0; i < Marker.Num(); ++i)
 	{
 		if (!Marker[i])
@@ -882,7 +937,7 @@ void USoccerSetPieceComponent::UpdateMarker(bool bShow)
 			continue;
 		}
 		bool bOn = i < Shown;
-		FVector At = Foul.Spot + AimDir * (120.f + 110.f * i);
+		FVector At = Foul.Spot + Direction * (120.f + 110.f * i);
 		if (i == MarkerDots - 1)
 		{
 			// The ring: the team-mate a pass would go to.
@@ -895,7 +950,7 @@ void USoccerSetPieceComponent::UpdateMarker(bool bShow)
 				}
 			}
 			const int32 Pick = Taker.IsValid() ? ASoccerCharacter::ChoosePassTarget(Foul.Spot, AimDir, Mates, Taker->PassAssistMinDot) : INDEX_NONE;
-			bOn = Mates.IsValidIndex(Pick);
+			bOn = Mates.IsValidIndex(Pick) && Charge <= 0.f; // a shot has no receiver
 			At = bOn ? Mates[Pick] : At;
 		}
 		At.Z = 0.f;

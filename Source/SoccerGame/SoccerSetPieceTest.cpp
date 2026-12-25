@@ -24,20 +24,17 @@ bool FSoccerSetPieceWallTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Out of range: one man in front of the ball"), SP::WallSize(3500.f, 2600.f), 1);
 
 	constexpr float Distance = 400.f;
-	for (const FVector& Spot : Spots)
+	for (const FVector& Where : Spots)
 	{
+		const FVector Spot = USoccerFoulRules::ComputeFreeKickSpot(Where);
 		const TArray<FVector> Wall = SP::ComputeWall(Spot, EastGoal, 3, Distance);
 		const FString At = FString::Printf(TEXT(" (ball at %.0f, %.0f)"), Spot.X, Spot.Y);
 		TestEqual(TEXT("Three men asked, three places") + At, Wall.Num(), 3);
-		const bool bRoom = FVector::Dist2D(Spot, EastGoal) > Distance + 100.f; // on the goal line itself the wall has nowhere to go
 		for (int32 i = 0; i < Wall.Num(); ++i)
 		{
 			TestTrue(TEXT("Inside the pitch") + At, FMath::Abs(Wall[i].X) < SoccerPitch::HalfLength && FMath::Abs(Wall[i].Y) < SoccerPitch::HalfWidth);
-			if (bRoom)
-			{
-				TestTrue(TEXT("At least the wall distance from the ball") + At, FVector::Dist2D(Wall[i], Spot) >= Distance - 60.f);
-				TestTrue(TEXT("Nearer the goal than the ball is") + At, FVector::Dist2D(Wall[i], EastGoal) < FVector::Dist2D(Spot, EastGoal));
-			}
+			TestTrue(TEXT("At least the wall distance from the ball") + At, FVector::Dist2D(Wall[i], Spot) >= Distance - 60.f);
+			TestTrue(TEXT("Nearer the goal than the ball is") + At, FVector::Dist2D(Wall[i], EastGoal) < FVector::Dist2D(Spot, EastGoal));
 			for (int32 j = i + 1; j < Wall.Num(); ++j)
 			{
 				TestTrue(TEXT("Side by side, not on top of each other") + At, FVector::Dist2D(Wall[i], Wall[j]) > 90.f);
@@ -64,6 +61,63 @@ bool FSoccerSetPieceWallTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("...in front of his line"), SP::ComputeKeeperSpot(Spot, EastGoal).X < SoccerPitch::HalfLength);
 	TestFalse(TEXT("A ball over their heads is not blocked"), SP::HitsMan(FVector(0.f, 0.f, 250.f), FVector(400.f, 0.f, 260.f), FVector(200.f, 0.f, 92.f)));
 	TestTrue(TEXT("A fast ball does not skip through between two frames"), SP::HitsMan(FVector(0.f, 0.f, 50.f), FVector(400.f, 0.f, 50.f), FVector(200.f, 30.f, 92.f)));
+	return true;
+}
+
+// Every spot on the pitch, both goals, full and short-handed teams: room between ball and goal line, and nobody shares a place.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerSetPiecePlacesTest, "SoccerGame.SetPiece.Places", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerSetPiecePlacesTest::RunTest(const FString& Parameters)
+{
+	using SP = USoccerSetPieceComponent;
+	constexpr float Distance = 400.f;
+	int32 Layouts = 0, BadLayouts = 0;
+	for (float X = -SoccerPitch::HalfLength; X <= SoccerPitch::HalfLength; X += 100.f)
+	{
+		for (float Y = -SoccerPitch::HalfWidth; Y <= SoccerPitch::HalfWidth; Y += 50.f)
+		{
+			for (const float Sign : { 1.f, -1.f })
+			{
+				for (const FIntPoint Men : { FIntPoint(3, 4), FIntPoint(2, 3), FIntPoint(1, 2), FIntPoint(3, 5), FIntPoint(0, 0) })
+				{
+					const FVector Spot = USoccerFoulRules::ComputeFreeKickSpot(FVector(X, Y, 90.f)), Goal(Sign * SoccerPitch::HalfLength, 0.f, 0.f);
+					const FVector Aim = (Goal - Spot).GetSafeNormal2D();
+					const FVector Mark = SP::ComputeMark(Spot - Aim * 75.f, Aim, 260.f, 25.f), Keeper = SP::ComputeKeeperSpot(Spot, Goal);
+					const TArray<FVector> Taken = { Keeper, ASoccerReferee::ComputeFreeKickStand(Spot, Goal), Mark, FVector(-Goal.X * 0.95f, 0.f, 0.f) };
+					TArray<FVector> Attack, Defence;
+					int32 Wall = 0;
+					SP::ComputePlaces(Spot, Goal, Men.X, Men.Y, 2600.f, Distance, Taken, Attack, Defence, Wall);
+					++Layouts;
+					FString Bad;
+					if (Attack.Num() != Men.X || Defence.Num() != Men.Y) { Bad += TEXT("wrong number of places; "); }
+					if (FVector::Dist2D(Keeper, Spot) < 300.f) { Bad += FString::Printf(TEXT("keeper %.0f cm from the ball; "), FVector::Dist2D(Keeper, Spot)); }
+					for (const FVector& Man : Defence)
+					{
+						if (FVector::Dist2D(Man, Spot) < Distance - 60.f) { Bad += FString::Printf(TEXT("a defender %.0f cm from the ball; "), FVector::Dist2D(Man, Spot)); }
+					}
+					TArray<FVector> All = Defence;
+					All.Append(Attack);
+					All.Append(Taken);
+					for (int32 i = 0; i < All.Num(); ++i)
+					{
+						if (FMath::Abs(All[i].X) > SoccerPitch::HalfLength || (FMath::Abs(All[i].Y) > SoccerPitch::HalfWidth && !All[i].Equals(Mark))) { Bad += TEXT("a place off the pitch; "); }
+						for (int32 j = FMath::Max(i + 1, Wall); j < All.Num() && i < Defence.Num() + Attack.Num(); ++j)
+						{
+							// The wall is where it is: only a body's width is asked of it towards the keeper and the referee.
+							const float Gap = i < Wall && j >= Defence.Num() + Attack.Num() ? 90.f : SP::PlaceGap - 1.f;
+							if (FVector::Dist2D(All[i], All[j]) < Gap) { Bad += FString::Printf(TEXT("places %d and %d are %.0f cm apart; "), i, j, FVector::Dist2D(All[i], All[j])); }
+						}
+					}
+					if (!Bad.IsEmpty())
+					{
+						AddError(FString::Printf(TEXT("Ball at (%.0f, %.0f), goal %+.0f, %d v %d, wall of %d: %s"), Spot.X, Spot.Y, Goal.X, Men.X, Men.Y, Wall, *Bad));
+						if (++BadLayouts > 15) { return false; } // enough to see the pattern
+					}
+				}
+			}
+		}
+	}
+	AddInfo(FString::Printf(TEXT("%d layouts checked"), Layouts));
 	return true;
 }
 
