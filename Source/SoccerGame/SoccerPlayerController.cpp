@@ -619,8 +619,9 @@ void ASoccerPlayerController::UpdateBehindCamera(const ASoccerCharacter& Me, flo
 		const float Lag = FMath::GetMappedRangeValueClamped(FVector2D(100.f, 600.f), FVector2D(12.f, 5.f), FVector::Dist(LookPivot, Pivot));
 		LookPivot = FMath::VInterpTo(LookPivot, Pivot, DeltaTime, Lag);
 	}
+	ExtraDistance = bSnap ? 0.f : FMath::FInterpTo(ExtraDistance, 0.f, DeltaTime, 2.f);
 	const FVector Shoulder = LookPivot + FRotationMatrix(LookView).GetUnitAxis(EAxis::Y) * BehindSide;
-	FollowCamera->SetActorLocationAndRotation(ComputeBehindPosition(Shoulder, LookView, BehindDistance), LookView);
+	FollowCamera->SetActorLocationAndRotation(ComputeBehindPosition(Shoulder, LookView, BehindDistance + ExtraDistance), LookView);
 	SetAudioListenerAttenuationOverride(nullptr, Me.GetActorLocation());
 }
 
@@ -708,12 +709,13 @@ bool ASoccerPlayerController::UpdateFreeKickCamera(bool& bSnap)
 		return false;
 	}
 	LookView = FRotator(FreeKickPitch, Yaw, 0.f);
+	ExtraDistance = FreeKickExtraDistance;
 	LookPivot = Pivot + FVector(0.f, 0.f, 92.f + BehindPivotHeight); // a standing player's middle is 92 cm up
 	LastLookTime = GetWorld()->GetTimeSeconds();
 	bWasBehind = IsBehindCamera();
 	FollowCamera->GetCameraComponent()->SetFieldOfView(BehindFOV);
 	const FVector Shoulder = LookPivot + FRotationMatrix(LookView).GetUnitAxis(EAxis::Y) * BehindSide;
-	FollowCamera->SetActorLocationAndRotation(ComputeBehindPosition(Shoulder, LookView, BehindDistance), LookView);
+	FollowCamera->SetActorLocationAndRotation(ComputeBehindPosition(Shoulder, LookView, BehindDistance + ExtraDistance), LookView);
 	SetAudioListenerAttenuationOverride(nullptr, Pivot);
 	return true;
 }
@@ -721,6 +723,10 @@ bool ASoccerPlayerController::UpdateFreeKickCamera(bool& bSnap)
 void ASoccerPlayerController::TickFreeKick(float DeltaTime)
 {
 	USoccerSetPieceComponent* SetPiece = GetSetPiece();
+	if (SetPiece && SetPiece->IsTaking())
+	{
+		NextSwitchTime = GetWorld()->GetTimeSeconds() + AutoSwitchCooldown; // you stay with the taker for a moment after his kick
+	}
 	if (!SetPiece || !SetPiece->IsHumanAiming())
 	{
 		return;

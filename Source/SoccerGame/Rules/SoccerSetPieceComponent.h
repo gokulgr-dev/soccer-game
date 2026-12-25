@@ -86,8 +86,11 @@ public:
 	/** Longest it can take from Ready to the kick (s), for the failsafe. */
 	float MaxSeconds() const;
 
-	/** True from the whistle to the kick: the AI leaves the movement of its player to this component. */
+	/** True from the whistle to the kick: this component moves the players. */
 	bool IsDriving() const { return Stage == EStage::Setup || Stage == EStage::Aiming || Stage == EStage::RunUp; }
+
+	/** The AI leaves its player alone while this is true: until the kick, and the wall holds until the ball has passed it. */
+	bool Holds(const ASoccerCharacter& Who) const;
 
 	/** True once the taker is on the ball (after the cut) until the kick. */
 	bool IsTaking() const { return Stage == EStage::Aiming || Stage == EStage::RunUp; }

@@ -187,6 +187,11 @@ bool USoccerSetPieceComponent::IsHumanTaker() const
 	return PC && Taker.IsValid() && PC->GetPawn() == Taker.Get();
 }
 
+bool USoccerSetPieceComponent::Holds(const ASoccerCharacter& Who) const
+{
+	return IsDriving() || (Stage == EStage::Flight && StageTime < 0.5f && Wall.Contains(&Who));
+}
+
 bool USoccerSetPieceComponent::IsHumanAiming() const
 {
 	return Stage == EStage::Aiming && bWhistled && IsHumanTaker();

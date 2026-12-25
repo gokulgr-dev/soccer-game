@@ -121,6 +121,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Camera|Behind")
 	float FreeKickPitch = -13.f;
 
+	/** ...and this much (cm) further back, so the whole run-up is in it. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Behind", meta = (ClampMin = "0"))
+	float FreeKickExtraDistance = 220.f;
+
 	/** Free kick (USoccerSetPieceComponent): cuts to the camera behind the taker, and hands the taker to the human if he is on the human's team (null = not). */
 	void CutToFreeKick(ASoccerCharacter* Taker);
 
@@ -317,6 +321,7 @@ private:
 	USoccerSetPieceComponent* GetSetPiece() const;
 	bool bFreeKickCamera = false;
 	float FreeKickTestTime = 0.f;
+	float ExtraDistance = 0.f; // on top of BehindDistance; runs out after a free kick
 	FRotator LookView = FRotator::ZeroRotator;
 	FVector LookPivot = FVector::ZeroVector;
 	float LastLookTime = -1000.f;

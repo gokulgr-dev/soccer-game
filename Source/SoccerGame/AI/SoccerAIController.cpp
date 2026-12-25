@@ -107,7 +107,7 @@ void ASoccerAIController::Tick(float DeltaSeconds)
 	}
 	LastLocation = Me->GetActorLocation();
 	// Free kick: USoccerSetPieceComponent walks everyone to his place and keeps him there until the kick.
-	if (const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); Mode && Mode->SetPiece->IsDriving())
+	if (const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); Mode && Mode->SetPiece->Holds(*Me))
 	{
 		ResetSteering();
 		return;

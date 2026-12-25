@@ -268,13 +268,17 @@ void ASoccerGameMode::SoccerDebugFoul(const FString& Args)
 		const FFoulVerdict Verdict = Fouls->ReportTackle(Attacker, Victim, !bPlain, Kind == TEXT("red"), Kind == TEXT("yellow") || Kind == TEXT("red"), Kind == TEXT("stomp"));
 		UE_LOG(LogTemp, Display, TEXT("SoccerDebugFoul %s: foul=%d card=%d"), *Kind, Verdict.bFoul, static_cast<int32>(Verdict.Card));
 	};
-	if (Delay <= 0.f)
+	const ASoccerGameState* GS = GetSoccerState();
+	if (Delay <= 0.f && GS && GS->MatchPhase == EMatchPhase::Playing)
 	{
 		Foul();
 		return;
 	}
+	// Later, and if play is stopped by then (a goal, half time) as soon as it is on again.
 	FTimerHandle Handle;
-	GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, Foul), Delay, false);
+	const FString Rest = FString::JoinBy(TArrayView<FString>(Parts).RightChop(FMath::Min(2, Parts.Num())), TEXT(" "), [](const FString& Part) { return Part; });
+	GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Kind, Rest]() { SoccerDebugFoul(Kind + TEXT(" 0 ") + Rest); }), FMath::Max(Delay, 1.f), false);
+
 }
 
 void ASoccerGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
