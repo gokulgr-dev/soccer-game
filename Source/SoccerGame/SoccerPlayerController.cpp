@@ -23,6 +23,7 @@
 #include "SoccerGoal.h"
 #include "SoccerGameMode.h"
 #include "Kismet/GameplayStatics.h"
+#include "SoccerHUD.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerInput, Log, All);
 
@@ -193,6 +194,7 @@ void ASoccerPlayerController::SetupInputComponent()
 
 void ASoccerPlayerController::OnRematch()
 {
+	if (TrySkipGoal()) { return; }
 	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
 	ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
 	if (GS && Mode && GS->MatchPhase == EMatchPhase::FullTime)
@@ -346,12 +348,13 @@ void ASoccerPlayerController::PressBuffered(EBufferedAction Action)
 
 void ASoccerPlayerController::OnPass(const FInputActionValue&)
 {
-	if (TryConfront(EConfrontationChoice::Argue)) { return; } // after a red card E is "argue"
+	if (TrySkipGoal() || TryConfront(EConfrontationChoice::Argue)) { return; } // after a red card E is "argue"
 	PressBuffered(EBufferedAction::Pass);
 }
 
 void ASoccerPlayerController::OnShootStarted(const FInputActionValue&)
 {
+	if (TrySkipGoal()) { return; }
 	ShootPressTime = GetWorld()->GetTimeSeconds();
 }
 
@@ -374,12 +377,13 @@ void ASoccerPlayerController::OnShootReleased(const FInputActionValue&)
 
 void ASoccerPlayerController::OnTackle(const FInputActionValue&)
 {
+	if (TrySkipGoal()) { return; }
 	PressBuffered(EBufferedAction::Tackle);
 }
 
 void ASoccerPlayerController::OnAggressiveTackle(const FInputActionValue&)
 {
-	if (TryConfront(EConfrontationChoice::Shove)) { return; } // after a red card F is "shove the ref"
+	if (TrySkipGoal() || TryConfront(EConfrontationChoice::Shove)) { return; } // after a red card F is "shove the ref"
 	PressBuffered(EBufferedAction::Aggressive);
 }
 
@@ -390,6 +394,7 @@ float ASoccerPlayerController::GetShootCharge() const
 
 void ASoccerPlayerController::OnSwitch(const FInputActionValue&)
 {
+	if (TrySkipGoal()) { return; }
 	SwitchPlayer();
 }
 
@@ -591,6 +596,8 @@ void ASoccerPlayerController::UpdateBehindCamera(const ASoccerCharacter& Me, flo
 		Face = Ball->GetActorLocation() - Pivot;
 	}
 	const FRotator Rest(BehindPitch, Face.Rotation().Yaw, 0.f);
+	// While play is frozen nobody runs: a jump of the player means a kickoff placed him (or control moved). Cut, or the camera flies through bodies.
+	bSnap |= !IsPlayAllowed() && FVector::Dist(LookPivot, Pivot) > 300.f;
 	if (bSnap)
 	{
 		LookView = Rest;
@@ -659,7 +666,8 @@ void ASoccerPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
 	TickAutoSwitch();
-	TickScorerDolly();
+	TickGoalShots(DeltaTime);
+	TickDebugCuts();
 	UpdateCamera(DeltaTime, false);
 	TickDebugLook(DeltaTime);
 	const float Now = GetWorld()->GetTimeSeconds();
@@ -1049,14 +1057,6 @@ bool ASoccerPlayerController::ComputeCut(EMatchEvent Event, const FVector& Locat
 {
 	switch (Event)
 	{
-	case EMatchEvent::Goal:
-	{
-		// Behind the goal the ball went into, looking back up the pitch at the net.
-		const float Sign = Location.X >= 0.f ? 1.f : -1.f;
-		OutPosition = FVector(Sign * (SoccerPitch::HalfLength + 700.f), FMath::Clamp(Location.Y, -400.f, 400.f), 260.f);
-		OutLookAt = FVector(Sign * (SoccerPitch::HalfLength - 150.f), Location.Y * 0.5f, 150.f);
-		return true;
-	}
 	case EMatchEvent::Card:
 		// Close on the carded player (the referee stands beside them).
 		OutPosition = Location + CardCutOffset;
@@ -1069,20 +1069,30 @@ bool ASoccerPlayerController::ComputeCut(EMatchEvent Event, const FVector& Locat
 
 void ASoccerPlayerController::OnCutEvent(EMatchEvent Event, FVector Location)
 {
-	FVector Position, LookAt;
-	if (!ComputeCut(Event, Location, Position, LookAt))
-	{
-		return;
-	}
 	if (Event == EMatchEvent::Goal)
 	{
-		PlayCinematic(Position, LookAt, CutScorerDelay + ScorerHoldSeconds);
-		GetWorldTimerManager().SetTimer(ScorerCutTimer, this, &ASoccerPlayerController::CutToScorer, FMath::Max(CutScorerDelay, 0.05f), false);
+		StartGoalShots(Location);
 	}
-	else
+	else if (Event == EMatchEvent::Kickoff)
+	{
+		EndGoalShots(); // the teams have just been put in place, this same frame
+	}
+	else if (FVector Position, LookAt; ComputeCut(Event, Location, Position, LookAt))
 	{
 		PlayCinematic(Position, LookAt, CutHoldSeconds);
 	}
+}
+
+void ASoccerPlayerController::SpawnCutCamera()
+{
+	if (CutCamera)
+	{
+		return;
+	}
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	CutCamera = GetWorld()->SpawnActor<ACameraActor>(Params);
+	CutCamera->GetCameraComponent()->bConstrainAspectRatio = false;
 }
 
 void ASoccerPlayerController::PlayCinematic(FVector Position, FVector LookAt, float Hold)
@@ -1091,16 +1101,10 @@ void ASoccerPlayerController::PlayCinematic(FVector Position, FVector LookAt, fl
 	{
 		return; // no soccer pawn yet (test map): nothing to return to
 	}
-	if (!CutCamera)
-	{
-		FActorSpawnParameters Params;
-		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		CutCamera = GetWorld()->SpawnActor<ACameraActor>(Params);
-		CutCamera->GetCameraComponent()->SetFieldOfView(CameraFOV);
-		CutCamera->GetCameraComponent()->bConstrainAspectRatio = false;
-	}
-	GetWorldTimerManager().ClearTimer(ScorerCutTimer); // a new cut replaces a pending scorer shot
-	bScorerDolly = false;
+	SpawnCutCamera();
+	GoalShot = EGoalShot::None;
+	CutCamera->GetCameraComponent()->SetFieldOfView(CameraFOV);
+	CutCamera->GetCameraComponent()->PostProcessBlendWeight = 0.f; // the goal shots' focus blur
 	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation());
 	SetViewTargetWithBlend(CutCamera, CutBlendSeconds);
 	GetWorldTimerManager().SetTimer(CutTimer, this, &ASoccerPlayerController::EndCinematic, FMath::Max(Hold, 0.1f), false);
@@ -1108,69 +1112,139 @@ void ASoccerPlayerController::PlayCinematic(FVector Position, FVector LookAt, fl
 
 void ASoccerPlayerController::EndCinematic()
 {
-	bScorerDolly = false;
 	if (FollowCamera)
 	{
 		SetViewTargetWithBlend(FollowCamera, CutBlendSeconds);
 	}
 }
 
-void ASoccerPlayerController::ComputeScorerCut(const FVector& ScorerLocation, const FVector& ScorerForward, FVector& OutPosition, FVector& OutLookAt, float Distance)
+bool ASoccerPlayerController::TrySkipGoal()
 {
-	const FVector Forward = ScorerForward.GetSafeNormal2D(UE_SMALL_NUMBER, FVector::ForwardVector);
-	// Front-on if there is room, else turn away in steps: a scorer at the goal line faces the stands, and a camera out there sees a wall.
-	const float MaxX = SoccerPitch::HalfLength + 500.f, MaxY = SoccerPitch::HalfWidth + 500.f;
-	FVector Spot = FVector::ZeroVector;
-	bool bFound = false;
-	for (const float Turn : { 0.f, 40.f, -40.f, 80.f, -80.f, 120.f, -120.f, 180.f })
-	{
-		Spot = ScorerLocation + Forward.RotateAngleAxis(Turn, FVector::UpVector) * Distance;
-		if (FMath::Abs(Spot.X) <= MaxX && FMath::Abs(Spot.Y) <= MaxY)
-		{
-			bFound = true;
-			break;
-		}
-	}
-	if (!bFound)
-	{
-		Spot = ScorerLocation + (-ScorerLocation).GetSafeNormal2D(UE_SMALL_NUMBER, FVector::ForwardVector) * Distance; // toward the centre spot
-	}
-	OutPosition = FVector(Spot.X, Spot.Y, 150.f);
-	OutLookAt = ScorerLocation + FVector(0.f, 0.f, 95.f); // chest height: the whole player, arms up, with room above
+	ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	return GM && GM->SkipGoalMoment();
 }
 
-void ASoccerPlayerController::CutToScorer()
+TArray<FVector> ASoccerPlayerController::GetOthers(const ASoccerCharacter* Subject) const
 {
-	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
-	const ASoccerCharacter* Scorer = GM ? GM->LastScorer.Get() : nullptr;
-	if (!Scorer || !CutCamera)
+	TArray<FVector> Others;
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		return; // no scorer found: stay on the goal shot
+		if (*It != Subject) { Others.Add(It->GetActorLocation()); }
 	}
+	return Others;
+}
+
+void ASoccerPlayerController::StartGoalShots(const FVector& Location)
+{
+	if (!FollowCamera || bCameraParked)
+	{
+		return; // no soccer pawn yet (test map), or a QA camera that must stay where it is
+	}
+	SpawnCutCamera();
+	GetWorldTimerManager().ClearTimer(CutTimer); // a card cut must not end this one
+	GoalShot = EGoalShot::Net;
+	// Aim where the ball will meet the net, not where it crossed the line.
+	FVector Ball = Location;
+	if (const TActorIterator<ASoccerBall> It(GetWorld()); It)
+	{
+		const FVector Velocity = It->Mesh->GetPhysicsLinearVelocity();
+		Ball += Velocity * FMath::Min(ASoccerGoal::NetDepth / FMath::Max(FMath::Abs(Velocity.X), 300.f), 0.5f);
+	}
+	Ball.X = Location.X;
 	FVector Position, LookAt;
-	ComputeScorerCut(Scorer->GetActorLocation(), Scorer->GetActorForwardVector(), Position, LookAt, ScorerCutDistance);
-	UE_LOG(LogSoccerInput, Display, TEXT("CutToScorer: %s at %s facing %s, camera at %s"), *Scorer->GetName(), *Scorer->GetActorLocation().ToString(), *Scorer->GetActorForwardVector().ToString(), *Position.ToString());
-	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation()); // already the view target: a hard cut
-	bScorerDolly = true;
-	ScorerDollyBase = Position;
-	ScorerDollyStart = GetWorld()->GetTimeSeconds();
-	ScorerDollyHold = FMath::Max(ScorerHoldSeconds, 0.1f);
+	SoccerGoalShots::PlaceNetCamera(Ball, SoccerGoalShots::FindSun(GetWorld()), GetOthers(nullptr), Position, LookAt);
+	UCameraComponent* Lens = CutCamera->GetCameraComponent();
+	Lens->SetFieldOfView(NetFOV);
+	const bool bShade = FVector::DotProduct(Position - LookAt, SoccerGoalShots::FindSun(GetWorld())) < 0.f;
+	Lens->PostProcessBlendWeight = 1.f;
+	Lens->PostProcessSettings = FPostProcessSettings();
+	Lens->PostProcessSettings.bOverride_AutoExposureBias = bShade;
+	Lens->PostProcessSettings.AutoExposureBias = NetShadeExposure;
+	if (PromptsWidget) { PromptsWidget->SetRenderOpacity(0.f); } // the controls list would cover the picture
+	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation());
+	SetViewTarget(CutCamera); // a hard cut: a blend would spend the moment the ball hits the net
 }
 
-void ASoccerPlayerController::TickScorerDolly()
+void ASoccerPlayerController::EndGoalShots()
 {
-	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
-	const ASoccerCharacter* Scorer = GM ? GM->LastScorer.Get() : nullptr;
-	if (!bScorerDolly || !CutCamera || !Scorer)
+	if (GoalShot == EGoalShot::None)
 	{
 		return;
 	}
-	// Slow push-in while the camera keeps the scorer framed as they run off to celebrate.
-	const float Alpha = FMath::Clamp((GetWorld()->GetTimeSeconds() - ScorerDollyStart) / ScorerDollyHold, 0.f, 1.f);
-	const FVector LookAt = Scorer->GetActorLocation() + FVector(0.f, 0.f, 95.f);
-	const FVector Push = (LookAt - ScorerDollyBase).GetSafeNormal2D() * ScorerPushIn * FMath::InterpEaseInOut(0.f, 1.f, Alpha, 2.f);
-	const FVector Position = ScorerDollyBase + Push;
-	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation());
+	GoalShot = EGoalShot::None;
+	if (PromptsWidget) { PromptsWidget->SetRenderOpacity(1.f); }
+	UpdateCamera(0.f, true);
+	SetViewTarget(FollowCamera);
+}
+
+void ASoccerPlayerController::TickGoalShots(float DeltaTime)
+{
+	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	const ASoccerCharacter* Scorer = GM ? GM->LastScorer.Get() : nullptr;
+	if (GoalShot == EGoalShot::None || !CutCamera || !GM || !GM->IsCelebrating() || !Scorer)
+	{
+		return; // no scorer found: stay on the goal
+	}
+	const USoccerConfrontationComponent& Party = *GM->Confrontation;
+	const EGoalShot Want = SoccerGoalShots::ShotAt(Party.GetCelebrationTime(), NetShotSeconds, ScorerShotSeconds);
+	if (Want == EGoalShot::Net)
+	{
+		return;
+	}
+	bool bCut = Want != GoalShot;
+	GoalShot = Want;
+	const bool bGroup = Want == EGoalShot::Group;
+
+	// Follow the body, not the capsule: a celebration clip can carry it away from there. Bones are only fresh while he is on screen.
+	const FVector Capsule = Scorer->GetActorLocation();
+	const USkeletalMeshComponent* Body = Scorer->GetBodyMesh();
+	const bool bFresh = !bCut && Body->WasRecentlyRendered(0.1f);
+	const FVector Offset = bFresh ? ((Body->GetBoneLocation(TEXT("pelvis")) - Capsule) * FVector(1.f, 1.f, 0.f)).GetClampedToMaxSize(600.f) : FVector::ZeroVector;
+	GoalBodyOffset = bCut ? (bGroup ? GoalBodyOffset : FVector::ZeroVector) : FMath::VInterpTo(GoalBodyOffset, Offset, DeltaTime, 5.f);
+	const FVector Subject = Capsule + GoalBodyOffset;
+
+	FVector Aim = Subject;
+	if (bGroup)
+	{
+		TArray<const ASoccerCharacter*> Mates;
+		Party.GetArrivedMates(Mates);
+		for (const ASoccerCharacter* Mate : Mates) { Aim += (Mate->GetActorLocation() - Subject) / (Mates.Num() + 1); }
+	}
+	const float Distance = bGroup ? GroupDistance : (Party.HasRunOff() ? ScorerCelebrateDistance : ScorerRunDistance);
+	const float Height = bGroup ? 165.f : 130.f, AimHeight = bGroup ? 108.f : (Party.HasRunOff() ? 122.f : 116.f); // waist to hat, or raised hands
+	GoalDistance = bCut ? Distance : FMath::FInterpTo(GoalDistance, Distance, DeltaTime, 2.f);
+	const FVector Facing = Party.GetCelebrationFacing();
+	const TArray<FVector> Others = GetOthers(Scorer);
+	GoalTurn += GoalOrbitSpeed * DeltaTime;
+	auto Place = [&]() { return SoccerGoalShots::PlaceSubjectCamera(Subject, Facing, GoalDistance, Height, GoalTurn); };
+	if (!bCut)
+	{
+		const FVector Camera = Place();
+		const bool bClear = SoccerGoalShots::IsInsideGround(Camera) && SoccerGoalShots::SeesPlayer(Camera, Subject, Others);
+		const bool bRoomy = !SoccerGoalShots::IsLensCrowded(Camera, Subject, Others);
+		GoalBlockedFor = bClear && bRoomy ? 0.f : GoalBlockedFor + DeltaTime * (bClear ? 0.4f : 1.f);
+		GoalCutAge += DeltaTime;
+		bCut = GoalBlockedFor > 0.15f && GoalCutAge > 1.f; // someone walked into the shot: cut to an angle that is clear
+	}
+	if (bCut)
+	{
+		GoalBlockedFor = GoalCutAge = 0.f;
+		const bool bFound = SoccerGoalShots::PickTurn(Subject, Facing, GoalDistance, Height, Others, SoccerGoalShots::FindSun(GetWorld()), bGroup ? 0.f : ScorerTurn, GoalTurn);
+		GoalAim = Aim;
+		UE_LOG(LogSoccerInput, Display, TEXT("Goal shot: %s on %s, %.0f cm away at %.0f degrees%s"), bGroup ? TEXT("group") : TEXT("scorer"), *Scorer->GetName(),
+			GoalDistance, GoalTurn, bFound ? TEXT("") : TEXT(", NO CLEAR ANGLE"));
+		UCameraComponent* Lens = CutCamera->GetCameraComponent();
+		Lens->SetFieldOfView(bGroup ? GroupFOV : ScorerFOV);
+		Lens->PostProcessBlendWeight = ScorerFStop > 0.f ? 1.f : 0.f;
+		Lens->PostProcessSettings.bOverride_AutoExposureBias = false;
+		Lens->PostProcessSettings.bOverride_DepthOfFieldFstop = true;
+		Lens->PostProcessSettings.DepthOfFieldFstop = FMath::Max(ScorerFStop, 0.1f) * (bGroup ? 1.6f : 1.f);
+		Lens->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = true;
+	}
+	GoalAim = FMath::VInterpTo(GoalAim, Aim, DeltaTime, bGroup ? 3.f : 14.f);
+	const FVector Camera = Place(), LookAt(GoalAim.X, GoalAim.Y, AimHeight);
+	CutCamera->SetActorLocationAndRotation(Camera, (LookAt - Camera).Rotation());
+	CutCamera->GetCameraComponent()->PostProcessSettings.DepthOfFieldFocalDistance = FVector::Dist(Camera, Subject);
 }
 
 void ASoccerPlayerController::SoccerShot(const FString& Name, float Delay)
@@ -1179,28 +1253,141 @@ void ASoccerPlayerController::SoccerShot(const FString& Name, float Delay)
 	GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [Name]() { FScreenshotRequest::RequestScreenshot(Name, true, false); }), FMath::Max(Delay, 0.05f), false);
 }
 
-void ASoccerPlayerController::SoccerDebugCuts()
+void ASoccerPlayerController::SoccerDebugCuts(const FString& Count, const FString& Option)
 {
-	if (!FollowCamera) // run from -ExecCmds before the pawn is possessed: try again shortly
-	{
-		FTimerHandle Retry;
-		GetWorldTimerManager().SetTimer(Retry, this, &ASoccerPlayerController::SoccerDebugCuts, 1.f, false);
-		return;
-	}
-	ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	DebugCutsLeft = FMath::Max(FCString::Atoi(*Count), 1);
+	DebugCut = DebugCutStage = DebugCutTries = 0;
+	DebugCutTime = -1.f;
+	DebugCutChecks = DebugCutBad = 0;
+	bDebugCutShots = !Option.Equals(TEXT("noshots"), ESearchCase::IgnoreCase);
+	bDebugCutFilm = Option.Equals(TEXT("film"), ESearchCase::IgnoreCase);
+	bAutoSwitch = false;
+	if (ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>()) { GM->KickoffDelaySeconds = 0.6f; } // no need to watch 20 countdowns
+	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts: %d goals"), DebugCutsLeft);
+}
+
+void ASoccerPlayerController::ShootDebugGoal()
+{
 	ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
-	if (!GM || !GS)
+	const TActorIterator<ASoccerBall> Ball(GetWorld());
+	FRandomStream Random(1000 + DebugCut + 100 * DebugCutTries); // the same goals every run
+	const ETeam Team = DebugCut % 2 ? ETeam::Duck : ETeam::Cat;
+	const float End = GS->GetAttackSign(Team);
+	TArray<ASoccerCharacter*> Field; // the scoring team's outfielders
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		if (It->bIsReferee || It->FormationRole == EFormationRole::Keeper) { continue; }
+		if (It->Team == Team) { Field.Add(*It); }
+		// Everyone somewhere between halfway and the box, as in a real attack.
+		It->SetActorLocation(FVector(End * Random.FRandRange(300.f, 2500.f), Random.FRandRange(-1600.f, 1600.f), It->HomeLocation.Z), false, nullptr, ETeleportType::TeleportPhysics);
+	}
+	if (!Ball || Field.IsEmpty())
 	{
 		return;
 	}
-	GS->SetMatchPhase(EMatchPhase::Playing); // OnGoalScored ignores goals outside play
-	GM->OnGoalScored(ETeam::Cat, FVector(SoccerPitch::HalfLength, 0.f, 50.f));
-	const float Times[] = { 0.15f, 1.0f, 1.6f, 2.8f, 4.5f }; // blending in, goal shot, scorer shot, still scorer, back on the broadcast camera
-	for (int32 i = 0; i < UE_ARRAY_COUNT(Times); ++i)
+	Field.Sort([](const ASoccerCharacter& A, const ASoccerCharacter& B) { return A.GetName() < B.GetName(); });
+	ASoccerCharacter* Scorer = Field[(DebugCut / 2) % Field.Num()];
+	const FVector From(End * Random.FRandRange(900.f, 2700.f), Random.FRandRange(-1300.f, 1300.f), Scorer->HomeLocation.Z);
+	const FVector Goal(End * SoccerPitch::HalfLength, 0.f, 0.f);
+	Scorer->SetActorLocationAndRotation(From, FRotator(0.f, (Goal - From).Rotation().Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+	Scorer->PlaySoccerMontage(Scorer->ShotMontage);
+	const FVector At = From + (Goal - From).GetSafeNormal2D() * 90.f;
+	Ball->Release();
+	Ball->SetActorLocation(FVector(At.X, At.Y, 30.f), false, nullptr, ETeleportType::TeleportPhysics);
+	const FVector Aim = (Goal + FVector(0.f, Random.FRandRange(-1.f, 1.f) * 300.f, 0.f) - At).GetSafeNormal2D();
+	Ball->Kick(ASoccerCharacter::ComputeShotVelocity(Ball->GetActorLocation(), Goal, Aim, Random.FRandRange(0.35f, 1.f), Random.FRandRange(40.f, 300.f),
+		Scorer->ShotSpeedRange, Scorer->ShotHeightRange, -GetWorld()->GetGravityZ()), Scorer);
+	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts goal %02d: %s shoots at the %s goal from (%.0f, %.0f)"), DebugCut, *Scorer->GetName(), End > 0.f ? TEXT("+X") : TEXT("-X"), From.X, From.Y);
+}
+
+void ASoccerPlayerController::CheckScorerView(int32 Stage) const
+{
+	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	const ASoccerCharacter* Scorer = GM ? GM->LastScorer.Get() : nullptr;
+	int32 W = 0, H = 0;
+	GetViewportSize(W, H);
+	if (!Scorer || !W || !H)
 	{
-		FTimerHandle Handle;
-		const FString Name = FString::Printf(TEXT("CUT_%d"), i);
-		GetWorldTimerManager().SetTimer(Handle, [Name]() { FScreenshotRequest::RequestScreenshot(Name, true, false); }, Times[i], false);
+		return;
 	}
-	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts: Cat goal fired, screenshots CUT_0..CUT_4 over 4.5 s"));
+	const USkeletalMeshComponent* Body = Scorer->GetBodyMesh();
+	const FVector HeadAt = Body->GetBoneLocation(TEXT("head")), WaistAt = Body->GetBoneLocation(TEXT("pelvis")), Camera = PlayerCameraManager->GetCameraLocation();
+	FVector2D Head, Waist;
+	const bool bOnScreen = ProjectWorldLocationToScreen(HeadAt, Head) && ProjectWorldLocationToScreen(WaistAt, Waist);
+	Head /= FVector2D(W, H);
+	Waist /= FVector2D(W, H);
+	const bool bFramed = bOnScreen && Head.X > 0.1f && Head.X < 0.9f && Head.Y > 0.08f && Head.Y < 0.75f && Waist.Y < 1.1f && Waist.X > 0.05f && Waist.X < 0.95f;
+	FVector2D Crown, Middle;
+	const FVector At = Scorer->GetActorLocation();
+	const float Tall = ProjectWorldLocationToScreen(At + FVector(0.f, 0.f, 95.f), Crown) && ProjectWorldLocationToScreen(At, Middle) ? (Middle.Y - Crown.Y) / H : 0.f; // waist to crown, as a share of the picture
+	const TArray<FVector> Others = GetOthers(Scorer);
+	const bool bClear = !SoccerGoalShots::CrossesGoal(Camera, HeadAt) && !SoccerGoalShots::IsBlockedByPlayer(Camera, HeadAt, Others, 30.f) && !SoccerGoalShots::IsBlockedByPlayer(Camera, WaistAt, Others, 30.f);
+	const float Light = FVector::DotProduct((Camera - HeadAt).GetSafeNormal2D(), SoccerGoalShots::FindSun(GetWorld())); // > 0: we look at the lit side
+	const bool bUnderPanel = Waist.X * 1920.f < 60.f + ASoccerHUD::GoalPanelWidth + 60.f && Waist.Y * 1080.f > 890.f;
+	const bool bOk = bFramed && bClear && !bUnderPanel && Light > 0.f && Tall > (Stage >= 7 ? 0.25f : 0.4f);
+	++DebugCutChecks;
+	DebugCutBad += bOk ? 0 : 1;
+	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts goal %02d still %d: %s. %s framed=%d clear=%d light=%.2f size=%.2f head=(%.2f, %.2f) underPanel=%d"), DebugCut, Stage,
+		bOk ? TEXT("OK") : TEXT("BAD"), *Scorer->GetName(), bFramed, bClear, Light, Tall, Head.X, Head.Y, bUnderPanel);
+}
+
+void ASoccerPlayerController::TickDebugCuts()
+{
+	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	if (DebugCutsLeft <= 0 || !GM)
+	{
+		return;
+	}
+	const float Now = GetWorld()->GetTimeSeconds();
+	auto Still = [this](int32 Stage)
+	{
+		if (bDebugCutShots) { FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("CUT_%02d_%d"), DebugCut, Stage), true, false); }
+	};
+	if (GM->IsCelebrating())
+	{
+		static constexpr float Times[] = { 0.02f, 0.14f, 0.3f, 1.1f, 2.2f, 4.4f, 6.4f, 8.8f, 10.8f }; // s after the goal
+		if (DebugCutStage < UE_ARRAY_COUNT(Times) && GM->Confrontation->GetCelebrationTime() >= Times[DebugCutStage])
+		{
+			if (!bDebugCutFilm) { Still(DebugCutStage); }
+			if (DebugCutStage >= 4) { CheckScorerView(DebugCutStage); }
+			++DebugCutStage;
+		}
+		if (const int32 Frame = FMath::FloorToInt(GM->Confrontation->GetCelebrationTime() * 4.f); bDebugCutFilm && Frame != DebugCutFrame)
+		{
+			DebugCutFrame = Frame;
+			FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("FILM_%02d_%02d"), DebugCut, Frame), true, false);
+		}
+		DebugCutTime = Now;
+		return;
+	}
+	if (DebugCutStage > 0)
+	{
+		if (Now - DebugCutTime < 0.3f) { return; }
+		Still(9); // back at the kickoff
+		DebugCutStage = 0;
+		DebugCutTries = 0;
+		++DebugCut;
+		if (--DebugCutsLeft == 0)
+		{
+			UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts RESULT: %d goals, %d checks of the scorer, %d bad"), DebugCut, DebugCutChecks, DebugCutBad);
+			SetDebugAIEnabled(true);
+			return;
+		}
+	}
+	if (!IsPlayAllowed())
+	{
+		DebugCutTime = -1.f; // shoot as soon as play is on
+		return;
+	}
+	SetDebugAIEnabled(false); // nobody saves or clears it
+	if (DebugCutTime < 0.f || Now - DebugCutTime > 4.f)
+	{
+		if (DebugCutTime >= 0.f)
+		{
+			++DebugCutTries;
+			UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts goal %02d: the shot missed, again from another place"), DebugCut);
+		}
+		DebugCutTime = Now;
+		ShootDebugGoal();
+	}
 }

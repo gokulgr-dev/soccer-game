@@ -334,6 +334,7 @@ void ASoccerGameMode::StartMatch()
 		return;
 	}
 	GetWorldTimerManager().ClearTimer(PhaseTimer);
+	EndGoalMoment();
 	SetSidesSwapped(false);
 	GS->CatsScore = 0;
 	GS->DucksScore = 0;
@@ -418,14 +419,13 @@ void ASoccerGameMode::StartSecondHalf()
 void ASoccerGameMode::OnGoalScored(ETeam Team, FVector Location)
 {
 	ASoccerGameState* GS = GetSoccerState();
-	if (!GS || GS->MatchPhase != EMatchPhase::Playing)
+	if (!GS || GS->MatchPhase != EMatchPhase::Playing || OutUntil >= 0.f)
 	{
-		return; // ignore the ball rolling around in the net after a goal, during a restart or after the whistle
+		return; // ignore the ball rolling around in the net after a goal, during a restart, after the whistle or once it is out
 	}
 	GS->AddGoal(Team);
 	GS->BroadcastMatchEvent(EMatchEvent::Goal, Location);
-	GS->SetMatchPhase(EMatchPhase::Kickoff); // frozen until the kickoff after the celebration
-	SetCharactersFrozen(true);
+	GS->SetMatchPhase(EMatchPhase::Kickoff); // no play until the kickoff after the celebration
 
 	// The scorer is whoever last touched the ball, unless that was an own goal: then the nearest player of the scoring team.
 	ASoccerCharacter* Scorer = nullptr;
@@ -448,9 +448,18 @@ void ASoccerGameMode::OnGoalScored(ETeam Team, FVector Location)
 		}
 	}
 	LastScorer = Scorer;
+	if (ASoccerBall* Ball = GetBall())
+	{
+		Ball->Release(); // walked in: the net takes it, not the dribble
+	}
+	GoalRealTime = GetWorld()->GetRealTimeSeconds();
 	if (Scorer && Confrontation)
 	{
-		Confrontation->StartCelebration(Scorer); // a random clip, and the nearest teammate runs in
+		Confrontation->StartCelebration(Scorer); // from here it moves everyone, scorer and losers alike
+	}
+	else
+	{
+		SetCharactersFrozen(true);
 	}
 	PendingKickoffTeam = OtherTeam(Team); // the team that conceded kicks off
 	GetWorldTimerManager().SetTimer(PhaseTimer, this, &ASoccerGameMode::KickoffAfterGoal, FMath::Max(CelebrationSeconds, 0.01f), false);
@@ -458,11 +467,51 @@ void ASoccerGameMode::OnGoalScored(ETeam Team, FVector Location)
 
 void ASoccerGameMode::KickoffAfterGoal()
 {
-	if (Confrontation)
+	// Replay goes here (SEN-182): the celebration is over, nobody has moved to the kickoff yet, and both ways out (time up and
+	// SkipGoalMoment) come through this function. Play it, then run the two lines below.
+	EndGoalMoment();
+	StartKickoff(PendingKickoffTeam);
+}
+
+void ASoccerGameMode::EndGoalMoment()
+{
+	if (IsCelebrating())
 	{
 		Confrontation->EndCelebration();
+		UGameplayStatics::SetGlobalTimeDilation(this, 1.f);
 	}
-	StartKickoff(PendingKickoffTeam);
+}
+
+bool ASoccerGameMode::IsCelebrating() const
+{
+	return Confrontation && Confrontation->IsCelebrating();
+}
+
+bool ASoccerGameMode::CanSkipGoalMoment() const
+{
+	return IsCelebrating() && GetWorld()->GetRealTimeSeconds() - GoalRealTime >= GoalSkipAfterSeconds;
+}
+
+bool ASoccerGameMode::SkipGoalMoment()
+{
+	if (!CanSkipGoalMoment())
+	{
+		return false;
+	}
+	GetWorldTimerManager().ClearTimer(PhaseTimer);
+	KickoffAfterGoal();
+	return true;
+}
+
+float ASoccerGameMode::GetKickoffCountdown() const
+{
+	const ASoccerGameState* GS = GetSoccerState();
+	return GS && GS->MatchPhase == EMatchPhase::Kickoff && !IsCelebrating() ? FMath::Max(GetWorldTimerManager().GetTimerRemaining(PhaseTimer), 0.f) : 0.f;
+}
+
+float ASoccerGameMode::ComputeSlowMotion(float Time, float Hold, float Rate)
+{
+	return FMath::GetMappedRangeValueClamped(FVector2f(Hold, 2.f * Hold), FVector2f(Rate, 1.f), Time);
 }
 
 void ASoccerGameMode::SetCharactersFrozen(bool bFrozen)
@@ -613,9 +662,27 @@ void ASoccerGameMode::Tick(float DeltaSeconds)
 			bDebugShots = GetWorld()->GetTimeSeconds() < DebugShotsEndTime;
 		}
 	}
+	if (IsCelebrating())
+	{
+		UGameplayStatics::SetGlobalTimeDilation(this, ComputeSlowMotion(Confrontation->GetCelebrationTime(), GoalSlowMotionSeconds, GoalSlowMotion));
+	}
 	ASoccerBall* Ball = GS && GS->MatchPhase == EMatchPhase::Playing ? GetBall() : nullptr;
+	if (!Ball)
+	{
+		OutUntil = -1.f;
+		return;
+	}
+	if (OutUntil >= 0.f)
+	{
+		if (GetWorld()->GetTimeSeconds() >= OutUntil)
+		{
+			OutUntil = -1.f;
+			GiveBall(OutReceiver, OutSpot, OutInward);
+		}
+		return;
+	}
 	FVector Spot, Inward;
-	if (!Ball || !ComputeOutOfBounds(Ball->GetActorLocation(), Spot, Inward))
+	if (!ComputeOutOfBounds(Ball->GetActorLocation(), Spot, Inward))
 	{
 		return;
 	}
@@ -624,6 +691,15 @@ void ASoccerGameMode::Tick(float DeltaSeconds)
 	const ETeam Receiver = Last ? OtherTeam(Last->Team) : ETeam::Cat;
 	UE_LOG(LogTemp, Display, TEXT("SoccerGameMode: ball out at (%.0f, %.0f), %s get it"), Ball->GetActorLocation().X, Ball->GetActorLocation().Y,
 		Receiver == ETeam::Cat ? TEXT("Cats") : TEXT("Ducks"));
+	if (FMath::Abs(Ball->GetActorLocation().X) > SoccerPitch::HalfLength && FMath::Abs(Ball->GetActorLocation().Y) < SoccerPitch::GoalHalfWidth + 200.f)
+	{
+		// Just over or wide of the goal: let it hit the net first. The decision above stands whatever it does there.
+		OutUntil = GetWorld()->GetTimeSeconds() + OutAtNetSeconds;
+		OutReceiver = Receiver;
+		OutSpot = Spot;
+		OutInward = Inward;
+		return;
+	}
 	GiveBall(Receiver, Spot, Inward);
 }
 

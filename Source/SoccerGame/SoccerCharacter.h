@@ -363,9 +363,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Performance")
 	bool bHideGroomOnAI = true;
 
-private:
-	/** Controlled player: full detail. AI: forced LOD, no groom, URO. Called when the controller changes. */
+	/** Controlled player: full detail. AI: forced LOD, no groom, URO. Called when the controller changes, and for the scorer's close-up. */
 	void ApplyPerformanceTier(bool bControlled);
+
+private:
 	void UpdateMaxWalkSpeed();
 
 	bool bWantsSprint = false;

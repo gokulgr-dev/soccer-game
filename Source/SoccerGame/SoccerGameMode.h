@@ -27,9 +27,24 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer", meta = (ClampMin = "1"))
 	float HalfLengthSeconds = 180.f;
 
-	/** Freeze time after a goal: the scorer celebrates, then positions reset (s). */
+	/** The goal moment, from the ball crossing the line to the reset for the kickoff (s of game time; the slow motion makes it about 1 s longer to watch). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
-	float CelebrationSeconds = 3.f;
+	float CelebrationSeconds = 11.5f;
+
+	/** The ball hits the net in slow motion: this fraction of normal speed, for this long (s of game time), then it eases back in the same time again. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0.05", ClampMax = "1"))
+	float GoalSlowMotion = 0.3f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
+	float GoalSlowMotionSeconds = 0.35f;
+
+	/** A main button skips the rest of the goal moment once this long (s, real time) has passed. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
+	float GoalSkipAfterSeconds = 1.f;
+
+	/** A ball that goes out over or beside the net is left to hit it for this long (s) before the restart. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
+	float OutAtNetSeconds = 0.8f;
 
 	/** Players and ball stand in place after a reset before the whistle starts play (s). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
@@ -45,6 +60,19 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	void OnGoalScored(ETeam Team, FVector Location);
+
+	/** Ends the goal moment now and goes on to the kickoff exactly as if it had run out. False if there is none, or it has only just started. */
+	bool SkipGoalMoment();
+	bool CanSkipGoalMoment() const;
+
+	/** True from a goal until the teams line up for the kickoff. */
+	bool IsCelebrating() const;
+
+	/** Seconds until the whistle once the teams have lined up, 0 at any other time. For the HUD. */
+	float GetKickoffCountdown() const;
+
+	/** Speed of the game Time seconds after a goal. Pure, for the test. */
+	static float ComputeSlowMotion(float Time, float Hold, float Rate);
 
 	/** The last goal scorer, for the camera cut onto the celebration (SEN-115). */
 	TWeakObjectPtr<ASoccerCharacter> LastScorer;
@@ -212,6 +240,14 @@ protected:
 	void BeginPlaying();
 	UFUNCTION()
 	void KickoffAfterGoal();
+	/** Gives the players and the clock back after a goal moment. Safe to call when there is none. */
+	void EndGoalMoment();
+	float GoalRealTime = 0.f;
+	/** The ball went out at a net: the restart it will get at OutUntil (game time). */
+	float OutUntil = -1.f;
+	ETeam OutReceiver = ETeam::Cat;
+	FVector OutSpot = FVector::ZeroVector;
+	FVector OutInward = FVector::ZeroVector;
 	void EndHalf();
 	UFUNCTION()
 	void StartSecondHalf();

@@ -5,6 +5,7 @@
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
 #include "SoccerCharacter.h"
+#include "SoccerGameState.h"
 
 ASoccerBall::ASoccerBall()
 {
@@ -94,6 +95,11 @@ void ASoccerBall::Tick(float DeltaSeconds)
 		return;
 	}
 
+	// After a goal the ball lies in the net: nobody walking past picks it up.
+	if (const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>(); GS && GS->MatchPhase == EMatchPhase::Kickoff)
+	{
+		return;
+	}
 	// Free ball: the nearest running player within reach takes it, unless it's travelling too fast to control.
 	if (Mesh->GetPhysicsLinearVelocity().Size2D() > PickupMaxBallSpeed)
 	{
