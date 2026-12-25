@@ -97,17 +97,17 @@ void SoccerGoalShots::PlaceNetCamera(const FVector& Ball, const FVector& ToSun, 
 	const FVector InNet(End * (SoccerPitch::HalfLength + ASoccerGoal::NetDepth), FMath::Clamp(Ball.Y, -330.f, 330.f), FMath::Clamp(Ball.Z, 25.f, 200.f));
 	bool bFound = false;
 	// Wide and low first; then closer in, higher and over the heads. The sunny side if a post is not in the way from there.
-	for (const FVector& Try : { FVector(520.f, 640.f, 150.f), FVector(420.f, 420.f, 150.f), FVector(620.f, 800.f, 240.f), FVector(560.f, 300.f, 230.f), FVector(760.f, 520.f, 330.f), FVector(900.f, 760.f, 420.f) })
+	for (const float Side : { Sunny, -Sunny })
 	{
-		for (const float Side : { Sunny, -Sunny })
+		for (const FVector& Try : { FVector(520.f, 640.f, 150.f), FVector(420.f, 420.f, 150.f), FVector(720.f, 560.f, 150.f), FVector(620.f, 800.f, 240.f), FVector(560.f, 300.f, 230.f), FVector(760.f, 520.f, 330.f), FVector(900.f, 760.f, 420.f) })
 		{
 			const FVector Camera(End * (SoccerPitch::HalfLength - Try.X), Side * Try.Y, Try.Z);
 			const float AtLine = FMath::Lerp(Camera.Y, InNet.Y, Try.X / (Try.X + ASoccerGoal::NetDepth));
-			if (FMath::Abs(AtLine) > SoccerPitch::GoalHalfWidth - 40.f || FMath::Abs((InNet - Camera).GetSafeNormal2D().Y) < 0.35f)
+			if (FMath::Abs(AtLine) > SoccerPitch::GoalHalfWidth - 40.f || FMath::Abs((InNet - Camera).GetSafeNormal2D().Y) < 0.32f)
 			{
 				continue;
 			}
-			const bool bClear = !IsBlockedByPlayer(Camera, InNet, Others);
+			const bool bClear = !IsBlockedByPlayer(Camera, InNet, Others, 60.f) && !IsBlockedByPlayer(Camera, FMath::Lerp(Ball, InNet, 0.4f), Others, 60.f);
 			if (bClear || !bFound)
 			{
 				OutPosition = Camera;
@@ -121,20 +121,30 @@ void SoccerGoalShots::PlaceNetCamera(const FVector& Ball, const FVector& ToSun, 
 	}
 }
 
-FVector SoccerGoalShots::PickRunDirection(const FVector& Scorer, const FVector& ToSun, float Length, TConstArrayView<FVector> Others)
+FVector SoccerGoalShots::PickRunDirection(const FVector& Scorer, const FVector& ToSun, float Length, TConstArrayView<FVector> Others, float& OutLength)
 {
 	const FVector Sun = ToSun.GetSafeNormal2D(UE_SMALL_NUMBER, -FVector::ForwardVector);
 	const bool bInGoal = CrossesGoal(Scorer, Scorer);
 	const float End = Scorer.X >= 0.f ? 1.f : -1.f;
 	FVector Best = (-Scorer).GetSafeNormal2D(UE_SMALL_NUMBER, FVector::ForwardVector);
 	float BestScore = -TNumericLimits<float>::Max();
+	OutLength = 0.f;
 	for (int32 i = 0; i < 24; ++i)
 	{
 		const FVector Dir = FRotator(0.f, i * 15.f, 0.f).Vector();
-		const FVector Stop = Scorer + Dir * Length, Camera = Stop + Dir * 430.f;
-		// Metres past where the celebration should end: anywhere on the pitch with a step to spare.
-		const float Over = FMath::Max3<double>(FMath::Abs(Stop.X) - (SoccerPitch::HalfLength - 250.f), FMath::Abs(Stop.Y) - (SoccerPitch::HalfWidth - 200.f), 0.0) / 100.0;
-		float Score = FVector::DotProduct(Dir, Sun) - Over;
+		// As far as he can go that way: he stops on the pitch, with room for the widest camera in front of him.
+		float Reach = Length;
+		for (; Reach > 0.f; Reach -= 50.f)
+		{
+			const FVector At = Scorer + Dir * Reach;
+			if (FMath::Abs(At.X) < SoccerPitch::HalfLength - 250.f && FMath::Abs(At.Y) < SoccerPitch::HalfWidth - 200.f && IsInsideGround(FVector(At.X, At.Y, 100.f) + Dir * 660.f))
+			{
+				break;
+			}
+		}
+		const FVector Stop = Scorer + Dir * Reach, Camera = Stop + Dir * 660.f;
+		// Into the sun, and a real run if there is room for one.
+		float Score = FVector::DotProduct(Dir, Sun) - 0.9f * (1.f - Reach / Length) - (Reach < 350.f ? 3.f : 0.f);
 		// A scorer who followed the ball in comes out through the mouth, not through the net.
 		Score -= bInGoal ? (End * Dir.X > -0.7f ? 10.f : 0.f) : (CrossesGoal(Scorer, Camera) ? 10.f : 0.f);
 		for (const FVector& Other : Others)
@@ -147,6 +157,7 @@ FVector SoccerGoalShots::PickRunDirection(const FVector& Scorer, const FVector& 
 		{
 			BestScore = Score;
 			Best = Dir;
+			OutLength = Reach;
 		}
 	}
 	return Best;
@@ -161,12 +172,13 @@ FVector SoccerGoalShots::PlaceSubjectCamera(const FVector& Subject, const FVecto
 bool SoccerGoalShots::PickTurn(const FVector& Subject, const FVector& Forward, float Distance, float Height, TConstArrayView<FVector> Others, const FVector& ToSun, float Preferred, float& OutTurn)
 {
 	const float Sunny = FVector::CrossProduct(Forward, ToSun).Z >= 0.f ? 1.f : -1.f;
-	for (const bool bRoomy : { true, false }) // nobody big in the foreground, or else at least a clear view
+	for (int32 Give = 0; Give < 3; ++Give) // on his lit side with nobody big in the foreground; then lit; then at least a clear view
 	{
 		for (const float Step : { 0.f, 20.f, -20.f, 40.f, -40.f, 60.f, -60.f, 80.f, -80.f, 100.f, -100.f })
 		{
 			const FVector Camera = PlaceSubjectCamera(Subject, Forward, Distance, Height, Sunny * (Preferred + Step));
-			if (IsInsideGround(Camera) && SeesPlayer(Camera, Subject, Others) && !(bRoomy && IsLensCrowded(Camera, Subject, Others)))
+			const bool bLit = FVector::DotProduct((Camera - Subject).GetSafeNormal2D(), ToSun) > 0.15f;
+			if (IsInsideGround(Camera) && SeesPlayer(Camera, Subject, Others) && (bLit || Give > 1) && (Give > 0 || !IsLensCrowded(Camera, Subject, Others)))
 			{
 				OutTurn = Sunny * (Preferred + Step);
 				return true;

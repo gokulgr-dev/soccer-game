@@ -43,10 +43,10 @@ namespace SoccerGoalShots
 	void PlaceNetCamera(const FVector& Ball, const FVector& ToSun, TConstArrayView<FVector> Others, FVector& OutPosition, FVector& OutLookAt);
 
 	/**
-	 * Which way the scorer runs off: Length cm of clear grass that ends well inside the lines, with room for a camera in front of him,
+	 * Which way the scorer runs off: up to Length cm of clear grass (OutLength) that ends well inside the lines, with room for a camera in front of him,
 	 * and his face toward the sun as far as that allows. Unit, on the ground.
 	 */
-	FVector PickRunDirection(const FVector& Scorer, const FVector& ToSun, float Length, TConstArrayView<FVector> Others);
+	FVector PickRunDirection(const FVector& Scorer, const FVector& ToSun, float Length, TConstArrayView<FVector> Others, float& OutLength);
 
 	/**
 	 * Angle (degrees, 0 = straight in front of a player facing Forward) for a camera Distance away at Height that sees all of Subject.

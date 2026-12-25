@@ -369,10 +369,15 @@ void USoccerConfrontationComponent::PlayCelebration(ASoccerCharacter* Who)
 	for (UAnimMontage* Clip : Who->CelebrationMontages) { if (Clip) { Clips.AddUnique(Clip); } }
 	if (Clips.IsEmpty() && Who->CelebrationMontage) { Clips.Add(Who->CelebrationMontage); }
 	int32& Last = LastCelebration[Who->Team == ETeam::Cat ? 0 : 1];
-	const int32 Index = PickIndexExcept(Clips.Num(), FMath::FRand(), Last);
+	int32 Index = PickIndexExcept(Clips.Num(), FMath::FRand(), Last);
+	if (const int32* Own = LastOwn.Find(Who); Own && *Own == Index && Clips.Num() > 2)
+	{
+		do { Index = (Index + 1) % Clips.Num(); } while (Index == *Own || Index == Last); // nor the one he has just done himself
+	}
 	if (Clips.IsValidIndex(Index))
 	{
 		Last = Index;
+		LastOwn.Add(Who, Index);
 		const float Length = Who->PlaySoccerMontage(Clips[Index]);
 		UE_LOG(LogSoccerConfront, Display, TEXT("Celebration: %s plays %s, %.1fs"), *Who->GetName(), *Clips[Index]->GetName(), Length);
 	}
@@ -471,14 +476,15 @@ void USoccerConfrontationComponent::TickCelebration(float DeltaTime)
 		{
 			if (*It != Scorer && (It->bIsReferee || It->Team != Scorer->Team)) { InTheWay.Add(It->GetActorLocation()); }
 		}
-		CelebFacing = SoccerGoalShots::PickRunDirection(Scorer->GetActorLocation(), SoccerGoalShots::FindSun(GetWorld()), RunOffSeconds * Scorer->RunSpeed, InTheWay);
+		CelebRunFrom = Scorer->GetActorLocation();
+		CelebFacing = SoccerGoalShots::PickRunDirection(CelebRunFrom, SoccerGoalShots::FindSun(GetWorld()), RunOffSeconds * Scorer->RunSpeed, InTheWay, CelebRunLength);
 		if (Anim) { Anim->Montage_Stop(0.25f); } // the end of the shot
 	}
 	if (!HasRunOff())
 	{
-		// He stops when the time is up, or as soon as something holds him.
+		// He stops when the time or the room is up, or as soon as something holds him.
 		const float Running = CelebTime - RunOffDelay;
-		if (Running < RunOffSeconds && (Running < 0.8f || Scorer->GetVelocity().Size2D() > 60.f))
+		if (Running < RunOffSeconds && FVector::Dist2D(Scorer->GetActorLocation(), CelebRunFrom) < CelebRunLength && (Running < 0.8f || Scorer->GetVelocity().Size2D() > 60.f))
 		{
 			Scorer->AddMovementInput(CelebFacing, 1.f);
 			return;
@@ -553,10 +559,24 @@ void USoccerConfrontationComponent::TickLoser(int32 Index, const ASoccerCharacte
 	FVector Dir = To.GetSafeNormal();
 	if (Scorer)
 	{
-		// Give the celebration and its camera a wide berth.
-		const FVector From = Scorer->GetActorLocation();
-		const FVector Away = Me->GetActorLocation() - FMath::ClosestPointOnSegment(Me->GetActorLocation(), From, From + CelebFacing * 700.f);
-		Dir = (Dir + Away.GetSafeNormal2D() * FMath::Clamp(1.6f - Away.Size2D() / 300.f, 0.f, 1.2f)).GetSafeNormal2D();
+		// Give the celebration and its camera a wide berth: out of that strip if he is in it, then round the edge of it.
+		const FVector From = Scorer->GetActorLocation() * FVector(1.f, 1.f, 0.f), At = Me->GetActorLocation() * FVector(1.f, 1.f, 0.f);
+		const FVector Away = At - FMath::ClosestPointOnSegment(At, From, From + CelebFacing * 750.f);
+		const FVector Out = Away.GetSafeNormal(UE_SMALL_NUMBER, FVector::CrossProduct(FVector::UpVector, CelebFacing));
+		if (Away.Size() < 430.f)
+		{
+			Dir = Out;
+		}
+		else if (const float In = FVector::DotProduct(Dir, Out); Away.Size() < 600.f && In < 0.f)
+		{
+			Dir -= Out * In;
+			if (Dir.Size() < 0.25f)
+			{
+				if (bHeadDown) { Anim->Montage_Stop(0.3f, Me->WalkOffMontage); }
+				return; // his place is on the far side of it: he waits
+			}
+			Dir = Dir.GetSafeNormal();
+		}
 	}
 	Me->AddMovementInput(Dir, WalkOffSpeed / FMath::Max(Me->RunSpeed, 1.f));
 	if (!bHeadDown && Me->WalkOffMontage && Me->GetVelocity().Size2D() > 60.f && FVector::DotProduct(Me->GetActorForwardVector(), Dir) > 0.85f)
@@ -591,6 +611,7 @@ void USoccerConfrontationComponent::EndCelebration()
 	CelebScorer.Reset();
 	CelebMates.Reset();
 	CelebLosers.Reset();
+	LastOwn.Reset();
 	ParkedAI.Reset();
 	bCelebrating = bRunStarted = false;
 	CelebTime = 0.f;

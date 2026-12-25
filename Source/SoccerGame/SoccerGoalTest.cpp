@@ -122,7 +122,7 @@ bool FSoccerGoalCamerasTest::RunTest(const FString& Parameters)
 	}
 
 	// Scorers all over both halves, with the other side spread around them.
-	int32 Shots = 0, Unlit = 0;
+	int32 Shots = 0, Unlit = 0, Sideways = 0;
 	const float Run = 1300.f;
 	for (int32 Seed = 0; Seed < 300; ++Seed)
 	{
@@ -135,12 +135,14 @@ bool FSoccerGoalCamerasTest::RunTest(const FString& Parameters)
 			const FVector Other(End * Random.FRandRange(0.f, 3000.f), Random.FRandRange(-1900.f, 1900.f), 92.f);
 			if (FVector::Dist2D(Other, Scorer) > 100.f) { Others.Add(Other); }
 		}
-		const FVector Dir = PickRunDirection(Scorer, Sun, Run, Others);
-		const FVector Stop = Scorer + Dir * Run;
+		float Length = 0.f;
+		const FVector Dir = PickRunDirection(Scorer, Sun, Run, Others, Length);
+		const FVector Stop = Scorer + Dir * Length;
 		const FString At = FString::Printf(TEXT(" (seed %d: from (%.0f, %.0f) to (%.0f, %.0f))"), Seed, Scorer.X, Scorer.Y, Stop.X, Stop.Y);
 		TestTrue(*(TEXT("the run ends on the pitch") + At), FMath::Abs(Stop.X) < SoccerPitch::HalfLength && FMath::Abs(Stop.Y) < SoccerPitch::HalfWidth);
+		TestTrue(*(TEXT("it is a run, not a step") + At), Length >= 350.f && Length <= Run);
 		TestFalse(*(TEXT("the run does not cross a goal") + At), CrossesGoal(Scorer, Stop));
-		for (const TPair<FVector, float>& Shot : { TPair<FVector, float>(Scorer + Dir * 300.f, 330.f), TPair<FVector, float>(Stop, 430.f), TPair<FVector, float>(Stop, 620.f) })
+		for (const TPair<FVector, float>& Shot : { TPair<FVector, float>(Scorer + Dir * 300.f, 440.f), TPair<FVector, float>(Stop, 470.f), TPair<FVector, float>(Stop, 620.f) })
 		{
 			float Turn = 0.f;
 			TestTrue(*(TEXT("some angle is clear") + At), PickTurn(Shot.Key, Dir, Shot.Value, 140.f, Others, Sun, 14.f, Turn));
@@ -148,10 +150,12 @@ bool FSoccerGoalCamerasTest::RunTest(const FString& Parameters)
 			TestTrue(*(TEXT("scorer camera is inside the ground") + At), IsInsideGround(Camera));
 			TestTrue(*(TEXT("head and waist in plain view") + At), SeesPlayer(Camera, Shot.Key, Others));
 			++Shots;
+			Sideways += FMath::Abs(Turn) > 60.f;
 			Unlit += FVector::DotProduct((Camera - Shot.Key).GetSafeNormal2D(), Sun) <= 0.f;
 		}
 	}
-	TestTrue(FString::Printf(TEXT("the camera is on the sunny side (%d of %d are not)"), Unlit, Shots), Unlit < Shots / 20);
+	TestTrue(FString::Printf(TEXT("the camera is on the sunny side (%d of %d are not)"), Unlit, Shots), Unlit < Shots / 50);
+	TestTrue(FString::Printf(TEXT("and in front of him (%d of %d are more than 60 degrees round)"), Sideways, Shots), Sideways < Shots / 10);
 
 	const FVector Me(0.f, 0.f, 92.f), Front(330.f, 0.f, 140.f);
 	TestTrue(TEXT("a man between: blocked"), IsBlockedByPlayer(Front, Me, TArray<FVector>{ FVector(150.f, 10.f, 92.f) }));

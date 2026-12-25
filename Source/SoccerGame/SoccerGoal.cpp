@@ -152,7 +152,7 @@ bool ASoccerGoal::StepNet(int32 Panel, FSoccerNetContact& Contact, const FVector
 		Contact.Speed += (Gravity - Stiffness * Stiffness * Contact.Depth - 1.8f * Stiffness * Contact.Speed) * H; // 0.9 of critical: gives, and does not throw the ball back out
 		Contact.Depth += Contact.Speed * H;
 	}
-	const float Grab = FMath::Exp(-4.f * Time); // the mesh drags on the ball along the panel too
+	const float Grab = FMath::Exp(-4.f * FMath::Min(Contact.Depth / 30.f, 1.f) * Time); // deep in the mesh it drags on the ball along the panel too; then the ball drops
 	Velocity *= Grab;
 	Velocity[P.Axis] = Push * Contact.Speed;
 	Contact.Depth = FMath::Max(Contact.Depth, 0.f);

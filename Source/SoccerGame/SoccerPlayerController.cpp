@@ -1155,7 +1155,7 @@ void ASoccerPlayerController::StartGoalShots(const FVector& Location)
 	SoccerGoalShots::PlaceNetCamera(Ball, SoccerGoalShots::FindSun(GetWorld()), GetOthers(nullptr), Position, LookAt);
 	UCameraComponent* Lens = CutCamera->GetCameraComponent();
 	Lens->SetFieldOfView(NetFOV);
-	const bool bShade = FVector::DotProduct(Position - LookAt, SoccerGoalShots::FindSun(GetWorld())) < 0.f;
+	const bool bShade = SoccerGoalShots::FindSun(GetWorld()).X * Location.X > 0.f;
 	Lens->PostProcessBlendWeight = 1.f;
 	Lens->PostProcessSettings = FPostProcessSettings();
 	Lens->PostProcessSettings.bOverride_AutoExposureBias = bShade;
@@ -1202,6 +1202,7 @@ void ASoccerPlayerController::TickGoalShots(float DeltaTime)
 	const FVector Offset = bFresh ? ((Body->GetBoneLocation(TEXT("pelvis")) - Capsule) * FVector(1.f, 1.f, 0.f)).GetClampedToMaxSize(600.f) : FVector::ZeroVector;
 	GoalBodyOffset = bCut ? (bGroup ? GoalBodyOffset : FVector::ZeroVector) : FMath::VInterpTo(GoalBodyOffset, Offset, DeltaTime, 5.f);
 	const FVector Subject = Capsule + GoalBodyOffset;
+	GoalHead = bFresh ? FMath::FInterpTo(GoalHead, FMath::Clamp(Body->GetBoneLocation(TEXT("head")).Z, 80.f, 190.f), DeltaTime, 5.f) : 118.f;
 
 	FVector Aim = Subject;
 	if (bGroup)
@@ -1211,11 +1212,11 @@ void ASoccerPlayerController::TickGoalShots(float DeltaTime)
 		for (const ASoccerCharacter* Mate : Mates) { Aim += (Mate->GetActorLocation() - Subject) / (Mates.Num() + 1); }
 	}
 	const float Distance = bGroup ? GroupDistance : (Party.HasRunOff() ? ScorerCelebrateDistance : ScorerRunDistance);
-	const float Height = bGroup ? 165.f : 130.f, AimHeight = bGroup ? 108.f : (Party.HasRunOff() ? 122.f : 116.f); // waist to hat, or raised hands
+	const float Height = bGroup ? 150.f : 105.f, AimHeight = bGroup ? 108.f : GoalHead + 8.f; // the head bone is at the chin of these big heads: this keeps waist and crown in
 	GoalDistance = bCut ? Distance : FMath::FInterpTo(GoalDistance, Distance, DeltaTime, 2.f);
 	const FVector Facing = Party.GetCelebrationFacing();
 	const TArray<FVector> Others = GetOthers(Scorer);
-	GoalTurn += GoalOrbitSpeed * DeltaTime;
+	GoalTurn += GoalOrbit * GoalOrbitSpeed * DeltaTime;
 	auto Place = [&]() { return SoccerGoalShots::PlaceSubjectCamera(Subject, Facing, GoalDistance, Height, GoalTurn); };
 	if (!bCut)
 	{
@@ -1229,7 +1230,9 @@ void ASoccerPlayerController::TickGoalShots(float DeltaTime)
 	if (bCut)
 	{
 		GoalBlockedFor = GoalCutAge = 0.f;
-		const bool bFound = SoccerGoalShots::PickTurn(Subject, Facing, GoalDistance, Height, Others, SoccerGoalShots::FindSun(GetWorld()), bGroup ? 0.f : ScorerTurn, GoalTurn);
+		const FVector Sun = SoccerGoalShots::FindSun(GetWorld());
+		const bool bFound = SoccerGoalShots::PickTurn(Subject, Facing, GoalDistance, Height, Others, Sun, bGroup ? 0.f : ScorerTurn, GoalTurn);
+		GoalOrbit = FVector::CrossProduct(Place() - Subject, Sun).Z >= 0.f ? 1.f : -1.f;
 		GoalAim = Aim;
 		UE_LOG(LogSoccerInput, Display, TEXT("Goal shot: %s on %s, %.0f cm away at %.0f degrees%s"), bGroup ? TEXT("group") : TEXT("scorer"), *Scorer->GetName(),
 			GoalDistance, GoalTurn, bFound ? TEXT("") : TEXT(", NO CLEAR ANGLE"));
@@ -1316,7 +1319,7 @@ void ASoccerPlayerController::CheckScorerView(int32 Stage) const
 	const bool bOnScreen = ProjectWorldLocationToScreen(HeadAt, Head) && ProjectWorldLocationToScreen(WaistAt, Waist);
 	Head /= FVector2D(W, H);
 	Waist /= FVector2D(W, H);
-	const bool bFramed = bOnScreen && Head.X > 0.1f && Head.X < 0.9f && Head.Y > 0.08f && Head.Y < 0.75f && Waist.Y < 1.1f && Waist.X > 0.05f && Waist.X < 0.95f;
+	const bool bFramed = bOnScreen && Head.X > 0.1f && Head.X < 0.9f && Head.Y > (Stage >= 7 ? 0.2f : 0.38f) && Head.Y < 0.75f && Waist.Y < 1.1f && Waist.X > 0.05f && Waist.X < 0.95f;
 	FVector2D Crown, Middle;
 	const FVector At = Scorer->GetActorLocation();
 	const float Tall = ProjectWorldLocationToScreen(At + FVector(0.f, 0.f, 95.f), Crown) && ProjectWorldLocationToScreen(At, Middle) ? (Middle.Y - Crown.Y) / H : 0.f; // waist to crown, as a share of the picture
@@ -1324,11 +1327,12 @@ void ASoccerPlayerController::CheckScorerView(int32 Stage) const
 	const bool bClear = !SoccerGoalShots::CrossesGoal(Camera, HeadAt) && !SoccerGoalShots::IsBlockedByPlayer(Camera, HeadAt, Others, 30.f) && !SoccerGoalShots::IsBlockedByPlayer(Camera, WaistAt, Others, 30.f);
 	const float Light = FVector::DotProduct((Camera - HeadAt).GetSafeNormal2D(), SoccerGoalShots::FindSun(GetWorld())); // > 0: we look at the lit side
 	const bool bUnderPanel = Waist.X * 1920.f < 60.f + ASoccerHUD::GoalPanelWidth + 60.f && Waist.Y * 1080.f > 890.f;
-	const bool bOk = bFramed && bClear && !bUnderPanel && Light > 0.f && Tall > (Stage >= 7 ? 0.25f : 0.4f);
+	const float Front = FVector::DotProduct((Camera - HeadAt).GetSafeNormal2D(), GM->Confrontation->GetCelebrationFacing()); // 1: from straight ahead of him
+	const bool bOk = bFramed && bClear && Front > 0.5f && !bUnderPanel && Light > 0.f && Tall > (Stage >= 7 ? 0.25f : 0.4f);
 	++DebugCutChecks;
 	DebugCutBad += bOk ? 0 : 1;
-	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts goal %02d still %d: %s. %s framed=%d clear=%d light=%.2f size=%.2f head=(%.2f, %.2f) underPanel=%d"), DebugCut, Stage,
-		bOk ? TEXT("OK") : TEXT("BAD"), *Scorer->GetName(), bFramed, bClear, Light, Tall, Head.X, Head.Y, bUnderPanel);
+	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts goal %02d still %d: %s. %s framed=%d clear=%d light=%.2f front=%.2f size=%.2f head=(%.2f, %.2f) underPanel=%d"), DebugCut, Stage,
+		bOk ? TEXT("OK") : TEXT("BAD"), *Scorer->GetName(), bFramed, bClear, Light, Front, Tall, Head.X, Head.Y, bUnderPanel);
 }
 
 void ASoccerPlayerController::TickDebugCuts()

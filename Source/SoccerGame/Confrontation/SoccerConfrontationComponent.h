@@ -186,4 +186,7 @@ private:
 	float CelebTime = 0.f;
 	float CelebRunEnd = -1.f;
 	int32 LastCelebration[2] = { INDEX_NONE, INDEX_NONE }; // per team
+	FVector CelebRunFrom = FVector::ZeroVector;
+	float CelebRunLength = 0.f;
+	TMap<TWeakObjectPtr<ASoccerCharacter>, int32> LastOwn; // and per player, for the rest of one goal
 };

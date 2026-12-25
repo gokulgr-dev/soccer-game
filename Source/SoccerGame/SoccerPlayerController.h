@@ -217,7 +217,7 @@ public:
 
 	/** Distance (cm) to the scorer while he runs (waist to head), once he celebrates (room for his arms), and to the group. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "150"))
-	float ScorerRunDistance = 415.f;
+	float ScorerRunDistance = 440.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "150"))
 	float ScorerCelebrateDistance = 470.f;
@@ -242,9 +242,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal")
 	float GoalOrbitSpeed = 2.5f;
 
-	/** Extra exposure (stops) for the net when the camera has to look toward the sun, into the shade. */
+	/** Extra exposure (stops) for the net of the goal that has its back to the sun: it stands in its own shade, and that of the seats behind it. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal")
-	float NetShadeExposure = 1.3f;
+	float NetShadeExposure = 2.f;
 
 	/** Blur behind the scorer: lower = shallower focus, 0 = off. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "0"))
@@ -369,11 +369,13 @@ private:
 	TArray<FVector> GetOthers(const ASoccerCharacter* Subject) const;
 	EGoalShot GoalShot = EGoalShot::None;
 	float GoalTurn = 0.f;
+	float GoalOrbit = 1.f; // which way it drifts: toward the sun
 	float GoalDistance = 0.f;
 	float GoalBlockedFor = 0.f;
 	float GoalCutAge = 0.f;
 	FVector GoalBodyOffset = FVector::ZeroVector; // from the scorer's capsule to his body, eased
 	FVector GoalAim = FVector::ZeroVector;
+	float GoalHead = 0.f; // height of the scorer's head bone, eased: he jumps, bows and drops to his knees
 
 	// SoccerDebugCuts
 	void TickDebugCuts();
