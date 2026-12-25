@@ -80,13 +80,14 @@ float USoccerCombatComponent::BeginFlyingKick(ASoccerCharacter* Victim)
 	GetWorld()->GetTimerManager().ClearTimer(StompTimer); // a stomp still waiting for its hit must not consume this kick's victim
 	bStompPending = false;
 	PendingVictim = Victim;
+	Me->MotionWarping->RemoveWarpTarget(TEXT("AttackTarget")); // no victim: the clip's own leap, not a warp to the last kick's target
 	if (Victim)
 	{
 		FaceTowards(Victim->GetActorLocation());
-		if (UMotionWarpingComponent* Warp = Me->FindComponentByClass<UMotionWarpingComponent>())
-		{
-			Warp->AddOrUpdateWarpTargetFromLocationAndRotation(TEXT("AttackTarget"), Victim->GetActorLocation(), (-Me->GetActorForwardVector()).Rotation());
-		}
+		// Land facing the victim with the two capsules just touching, not inside it.
+		const float Touching = Me->GetCapsuleComponent()->GetScaledCapsuleRadius() + Victim->GetCapsuleComponent()->GetScaledCapsuleRadius();
+		Me->MotionWarping->AddOrUpdateWarpTargetFromLocationAndRotation(TEXT("AttackTarget"),
+			Victim->GetActorLocation() - Me->GetActorForwardVector() * Touching, Me->GetActorRotation());
 	}
 	return Me->PlaySoccerMontage(Me->FlyingKickMontage);
 }
@@ -122,7 +123,7 @@ bool USoccerCombatComponent::TryStomp()
 	{
 		Montage = bHead ? Me->StompMontage.Get() : Me->HeadKickMontage.Get(); // Maya has no Duck stomp or Cat head kick: use the character's other attack
 	}
-	const float Length = Me->PlaySoccerMontage(Montage);
+	const float Length = Me->PlaySoccerMontage(Montage, 1.f, NAME_None, 0.f, 0.f); // in place: the victim's capsule is in the way
 	UE_LOG(LogSoccerCombat, Display, TEXT("Stomp: %s %s %s, montage %s %.2fs"), *Me->GetName(), bHead ? TEXT("head-kicks") : TEXT("stomps"), *Target->GetName(),
 		*GetNameSafe(Montage), Length);
 	if (ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); Mode && Mode->Fouls)
@@ -222,13 +223,7 @@ void USoccerCombatComponent::ReceiveHit(ASoccerCharacter* Attacker)
 	bDowned = true;
 	GetWorld()->GetTimerManager().ClearTimer(StompTimer); // knocked down mid-stomp: the stomp is off
 	bStompPending = false;
-	if (Attacker)
-	{
-		FaceTowards(Attacker->GetActorLocation()); // the fall clip is a fall onto the back
-	}
-	UCharacterMovementComponent* Move = Me->GetCharacterMovement();
-	Move->StopMovementImmediately();
-	Move->DisableMovement();
+	Me->GetCharacterMovement()->StopMovementImmediately(); // from here the fall clip's root motion moves the body; input is ignored while downed
 	Me->SetSprinting(false);
 
 	// The paired Maya fall starts at its contact frame; a character without one falls with the Mixamo clip from the start.
@@ -245,6 +240,15 @@ void USoccerCombatComponent::ReceiveHit(ASoccerCharacter* Attacker)
 	if (FallMontage)
 	{
 		ComputeFall(FallMontage->GetPlayLength(), Start, MaxFallTime, FallRate, Fall);
+		if (Attacker)
+		{
+			FaceTowards(Attacker->GetActorLocation());
+			// The hit throws the body away from the attacker: turn it so the clip's own travel goes that way (a fall onto the back faces the attacker).
+			if (const FVector Travel = Me->GetMontageTravel(FallMontage, Start); Travel.Size2D() > 30.f)
+			{
+				Me->AddActorWorldRotation(FRotator(0.f, 180.f - Travel.Rotation().Yaw, 0.f));
+			}
+		}
 		Me->PlaySoccerMontage(FallMontage, FallRate, NAME_None, Start);
 	}
 	const float Lie = PickDownTime(DownTimeRange, FMath::FRand());
@@ -304,7 +308,6 @@ void USoccerCombatComponent::FinishGetUp()
 {
 	ASoccerCharacter* Me = Self();
 	bDowned = false;
-	Me->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 	UE_LOG(LogSoccerCombat, Display, TEXT("Hit: %s is back up"), *Me->GetName());
 }
 

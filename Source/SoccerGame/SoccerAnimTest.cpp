@@ -2,7 +2,13 @@
 #include "SoccerAnimNotifies.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimNotifies/AnimNotify.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMeshActor.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/AutomationTest.h"
+#include "SoccerCharacter.h"
+#include "Tests/AutomationCommon.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -65,6 +71,72 @@ bool FSoccerAnimAudioNotifyTest::RunTest(const FString& Parameters)
 			{
 				TestEqual(*(Name + TEXT(" sound is on the contact frame")), Audio->GetTriggerTime(), Contact->GetTriggerTime(), 0.01f);
 			}
+		}
+	}
+	return true;
+}
+
+// Client feedback "slides and dives look wrong": the clip's root motion must carry the capsule, so the body never leaves it and
+// nothing snaps back when the clip ends. 20 cm covers the hips' own sway in the idle and run clips.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerRootMotionTest, "SoccerGame.Anim.RootMotion",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerRootMotionTest::RunTest(const FString& Parameters)
+{
+	constexpr float Step = 1.f / 60.f;
+	for (const TCHAR* Side : { TEXT("Cat"), TEXT("Duck") })
+	{
+		UClass* Class = LoadClass<ASoccerCharacter>(nullptr, *FString::Printf(TEXT("/Game/Characters/Player/BP_%s_Player.BP_%s_Player_C"), Side, Side));
+		FTestWorldWrapper World;
+		if (!TestNotNull(Side, Class) || !TestTrue(TEXT("world starts"), World.CreateTestWorld(EWorldType::Game) && World.BeginPlayInTestWorld()))
+		{
+			World.ForwardErrorMessages(this);
+			continue;
+		}
+		AStaticMeshActor* Floor = World.GetTestWorld()->SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass(), FTransform(FRotator::ZeroRotator, FVector(0.f, 0.f, -50.f)));
+		Floor->SetMobility(EComponentMobility::Movable);
+		Floor->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+		Floor->SetActorScale3D(FVector(100.f, 100.f, 1.f));
+		ASoccerCharacter* Player = World.GetTestWorld()->SpawnActor<ASoccerCharacter>(Class, FTransform(FVector(0.f, 0.f, 92.f)));
+		if (!TestNotNull(TEXT("player"), Player))
+		{
+			continue;
+		}
+		Player->SpawnDefaultController();
+		USkeletalMeshComponent* Body = Player->GetBodyMesh();
+		TestTrue(TEXT("CharacterMovement reads the animated body"), Player->GetMesh() == Body);
+		const TPair<const TCHAR*, UAnimMontage*> Moves[] = {
+			{ TEXT("slide"), Player->SlideTackleMontage }, { TEXT("dive left"), Player->DiveLeftMontage }, { TEXT("dive right"), Player->DiveRightMontage },
+			{ TEXT("flying kick"), Player->FlyingKickMontage }, { TEXT("get-up"), Player->GetUpMontage } };
+		for (const TPair<const TCHAR*, UAnimMontage*>& Move : Moves)
+		{
+			Player->SetActorLocationAndRotation(FVector(0.f, 0.f, 92.f), FRotator::ZeroRotator);
+			for (int32 i = 0; i < 30; ++i) { World.TickTestWorld(Step); }
+			const FVector Start = Player->GetActorLocation();
+			const FVector Wanted = Player->GetMontageTravel(Move.Value);
+			const float Length = Player->PlaySoccerMontage(Move.Value);
+			float Apart = 0.f, Snap = 0.f;
+			FVector LastPelvis = FVector::ZeroVector;
+			const int32 Frames = FMath::CeilToInt(Length / Step) + 30; // and half a second of idle after it
+			for (int32 i = 0; i < Frames; ++i)
+			{
+				World.TickTestWorld(Step);
+				Body->TickAnimation(0.f, false);
+				Body->RefreshBoneTransforms();
+				const FVector Pelvis = Body->GetBoneLocation(TEXT("pelvis"));
+				Apart = FMath::Max(Apart, FVector::Dist2D(Pelvis, Player->GetActorLocation()));
+				if (i * Step > Length - 0.05f)
+				{
+					Snap = FMath::Max(Snap, FVector::Dist2D(Pelvis, LastPelvis));
+				}
+				LastPelvis = Pelvis;
+			}
+			const float Travel = FVector::Dist2D(Player->GetActorLocation(), Start);
+			AddInfo(FString::Printf(TEXT("RootMotionTest %s %s: pelvis at most %.1f cm from the capsule, travelled %.0f of %.0f cm, biggest step at the end %.1f cm a frame"),
+				Side, Move.Key, Apart, Travel, Wanted.Size2D(), Snap));
+			TestTrue(*FString::Printf(TEXT("%s %s: pelvis stays within 20 cm of the capsule (%.1f)"), Side, Move.Key, Apart), Length > 0.f && Apart <= 20.f);
+			TestTrue(*FString::Printf(TEXT("%s %s: the capsule makes the clip's travel (%.0f of %.0f cm)"), Side, Move.Key, Travel, Wanted.Size2D()), FMath::Abs(Travel - Wanted.Size2D()) < 25.f);
+			TestTrue(*FString::Printf(TEXT("%s %s: no snap at the end (%.1f cm in a frame)"), Side, Move.Key, Snap), Snap <= 6.f);
 		}
 	}
 	return true;

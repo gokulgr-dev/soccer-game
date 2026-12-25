@@ -184,9 +184,12 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugControls(const FString& Option = TEXT(""));
 
-	/** QA: runs then sprints the player and logs planted-foot speed against ground speed (1.0 = no foot sliding). */
+	/**
+	 * QA: runs, sprints, turns and stops a Cat, then a Duck, and logs planted-foot speed against ground speed (1.0 = no foot sliding).
+	 * "SoccerAnimProbe shots" also films it from the side: Saved/Screenshots/.../PROBE_<team>_<gait>_<nn>.png, 10 a second.
+	 */
 	UFUNCTION(Exec)
-	void SoccerAnimProbe();
+	void SoccerAnimProbe(const FString& Option = TEXT(""));
 
 	/** QA: parks the camera at a world position and rotation (stops following) and saves Saved/Screenshots/.../CAMAT.png 2 s later. */
 	UFUNCTION(Exec)
@@ -348,7 +351,11 @@ private:
 
 	// SoccerAnimProbe
 	void TickAnimProbe(float DeltaTime);
+	void ResetProbePhase();
+	TWeakObjectPtr<ASoccerCharacter> ProbePawn;
 	bool bProbe = false;
+	bool bProbeShots = false;
+	int32 ProbeShot = 0;
 	int32 ProbePhase = 0;
 	int32 ProbeSamples = 0;
 	float ProbeTime = 0.f;

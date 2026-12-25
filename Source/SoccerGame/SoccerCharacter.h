@@ -227,6 +227,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float TackleLungeSpeed = 1100.f;
 
+	/** How far (cm) the slide tackle carries the player. The same for both teams, whatever their clips travel. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float SlideDistance = 260.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float TackleCooldown = 1.f;
 
@@ -338,9 +342,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	USkeletalMeshComponent* GetBodyMesh() const;
 
-	/** Plays a montage on the body mesh from StartPosition (s); the other parts follow through Leader Pose. Returns the full length at rate 1, 0 on failure. */
+	/**
+	 * Plays a montage on the body mesh from StartPosition (s); the other parts follow through Leader Pose. Returns the full length at rate 1, 0 on failure.
+	 * The clip's root motion moves the capsule, with collision, times TravelScale. 0 = the clip plays in place and the player keeps running under it.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
-	float PlaySoccerMontage(UAnimMontage* Montage, float PlayRate = 1.f, FName Section = NAME_None, float StartPosition = 0.f);
+	float PlaySoccerMontage(UAnimMontage* Montage, float PlayRate = 1.f, FName Section = NAME_None, float StartPosition = 0.f, float TravelScale = 1.f);
+
+	/** How far a montage's root motion carries this character from StartPosition (s) on, in its own frame (X forward, Y right), cm. Zero for a clip that plays in place. */
+	FVector GetMontageTravel(const UAnimMontage* Montage, float StartPosition = 0.f) const;
 
 	/**
 	 * Debug only, so locomotion can be checked before SEN-106 input exists. SoccerDebugRun: runs in a circle,
@@ -350,6 +360,7 @@ public:
 	bool IsDebugRunning() const { return bDebugRun; }
 
 	virtual void OnConstruction(const FTransform& Transform) override;
+	virtual void PostInitializeComponents() override;
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void PossessedBy(AController* NewController) override;

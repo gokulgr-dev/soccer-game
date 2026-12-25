@@ -735,37 +735,109 @@ void ASoccerPlayerController::TickDebugLook(float DeltaTime)
 	}
 }
 
-void ASoccerPlayerController::SoccerAnimProbe()
+void ASoccerPlayerController::SoccerAnimProbe(const FString& Option)
 {
 	bProbe = true;
-	ProbeTime = 0.f;
+	bProbeShots = Option.Equals(TEXT("shots"), ESearchCase::IgnoreCase);
 	ProbePhase = 0;
+	ProbePawn = nullptr;
+	ResetProbePhase();
+	SetDebugAIEnabled(false);
+	UE_LOG(LogSoccerInput, Display, TEXT("SoccerAnimProbe on: for a Cat, then a Duck: 3 s run toward +X, 3 s sprint toward -X, a turn and a stop, then a slide, a dive and a flying kick"));
+}
+
+void ASoccerPlayerController::ResetProbePhase()
+{
+	ProbeTime = 0.f;
 	ProbeGround = 0.f;
 	ProbeSamples = 0;
+	ProbeShot = 0;
 	ProbeTravelMin = FLT_MAX;
 	ProbeTravelMax = -FLT_MAX;
 	ProbeFootPrev.Reset();
 	ProbeBackSpeeds.Reset();
-	SetDebugAIEnabled(false);
-	UE_LOG(LogSoccerInput, Display, TEXT("SoccerAnimProbe on: 3 s run toward +X, then 3 s sprint toward -X"));
 }
 
 void ASoccerPlayerController::TickAnimProbe(float DeltaTime)
 {
-	ASoccerCharacter* Me = GetSoccerPawn();
-	USkeletalMeshComponent* Mesh = Me ? Me->GetBodyMesh() : nullptr;
-	if (!Me || !Mesh || DeltaTime <= 0.f)
-	{
-		bProbe = false;
-		return;
-	}
-	if (!IsPlayAllowed())
+	if (!IsPlayAllowed() || DeltaTime <= 0.f)
 	{
 		return; // kickoff freeze
 	}
+	constexpr int32 PerSide = 6;
+	const int32 Gait = ProbePhase % PerSide; // 0 run, 1 sprint, 2 turn and stop, 3 slide, 4 dive, 5 flying kick
+	if (Gait == 0 && ProbeTime == 0.f)
+	{
+		// An outfield player of each team in turn; its AI is parked, so only this moves it.
+		ProbePawn = nullptr;
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It && ProbePhase < 2 * PerSide; ++It)
+		{
+			if (!It->bIsReferee && It->FormationRole != EFormationRole::Keeper && It->Team == (ProbePhase < PerSide ? ETeam::Cat : ETeam::Duck))
+			{
+				ProbePawn = *It;
+				break;
+			}
+		}
+	}
+	ASoccerCharacter* Me = ProbePawn.Get();
+	USkeletalMeshComponent* Mesh = Me ? Me->GetBodyMesh() : nullptr;
+	if (!Me || !Mesh)
+	{
+		bProbe = false;
+		bCameraParked = false;
+		SetDebugAIEnabled(true);
+		UE_LOG(LogSoccerInput, Display, TEXT("SoccerAnimProbe done"));
+		return;
+	}
+	const TCHAR* Side = Me->Team == ETeam::Cat ? TEXT("Cat") : TEXT("Duck");
+	const TCHAR* Names[PerSide] = { TEXT("run"), TEXT("sprint"), TEXT("turn"), TEXT("slide"), TEXT("dive"), TEXT("kick") };
+	const TCHAR* GaitName = Names[Gait];
+	const float LastTime = ProbeTime;
 	ProbeTime += DeltaTime;
-	Me->SetSprinting(ProbePhase == 1);
-	Me->AddMovementInput(FVector(ProbePhase == 1 ? -1.f : 1.f, 0.f, 0.f), 1.f); // the pitch is only 62 m long, so sprint back
+	Me->SetSprinting(Gait == 1);
+	constexpr float RunUp = 0.8f;
+	if (Gait < 2 || ProbeTime < RunUp)
+	{
+		Me->AddMovementInput(Gait == 0 || Gait == 4 ? FVector::ForwardVector : Gait == 1 ? FVector::BackwardVector : FVector::RightVector, 1.f); // the pitch is only 62 m long, so sprint back
+	}
+	// Side view, level with the body. Always on: a body off screen stops updating its bones, and a frozen pose would pass the checks.
+	bCameraParked = true;
+	ParkedCamera = FTransform(FRotator(-4.f, 90.f, 0.f), Me->GetActorLocation() + FVector(0.f, -420.f, 10.f));
+	if (bProbeShots && ProbeTime >= 0.1f * ProbeShot)
+	{
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("PROBE_%s_%s_%02d"), Side, GaitName, ProbeShot), false, false);
+		++ProbeShot;
+	}
+	if (Gait >= 3 && ProbeTime >= RunUp)
+	{
+		// The clip's root motion must carry the capsule: the hips stay over it, right through the clip's end.
+		if (LastTime < RunUp)
+		{
+			ProbeBackSpeeds.Reset();
+			Me->PlaySoccerMontage(Gait == 3 ? Me->SlideTackleMontage : Gait == 4 ? Me->DiveLeftMontage : Me->FlyingKickMontage, Gait == 4 ? 1.8f : 1.5f);
+		}
+		const FVector Pelvis = Mesh->GetBoneLocation(TEXT("pelvis"));
+		ProbeBackSpeeds.Add(FVector::Dist2D(Pelvis, Me->GetActorLocation()));
+		ProbeTravelMin = FMath::Min(ProbeTravelMin, Pelvis.Z);
+		ProbeTravelMax = FMath::Max(ProbeTravelMax, Pelvis.Z);
+	}
+	if (Gait >= 2)
+	{
+		if (ProbeTime >= (Gait == 2 ? 2.2f : 3.2f) && Gait > 2)
+		{
+			int32 Worst = 0;
+			const float Apart = ProbeBackSpeeds.Num() ? FMath::Max(ProbeBackSpeeds, &Worst) : 0.f;
+			const float Rise = ProbeTravelMax - ProbeTravelMin;
+			UE_LOG(LogSoccerInput, Display, TEXT("SoccerAnimProbe %s %s: %s. Hips at most %.1f cm from the capsule (want 20 or less), at sample %d of %d; hips moved %.0f cm up and down (want > 10, 0 = the clip did not play)"),
+				Side, GaitName, Apart <= 20.f && Rise > 10.f ? TEXT("OK") : TEXT("FAIL"), Apart, Worst, ProbeBackSpeeds.Num(), Rise);
+		}
+		if (ProbeTime >= (Gait == 2 ? 2.2f : 3.2f))
+		{
+			++ProbePhase;
+			ResetProbePhase();
+		}
+		return;
+	}
 	if (ProbeTime < 1.2f)
 	{
 		return; // acceleration
@@ -790,7 +862,7 @@ void ASoccerPlayerController::TickAnimProbe(float DeltaTime)
 	ProbeGround += Me->GetVelocity().Size2D();
 	++ProbeSamples;
 
-	if (ProbeTime >= (ProbePhase == 0 ? 3.f : 6.f))
+	if (ProbeTime >= 3.f)
 	{
 		ProbeBackSpeeds.Sort();
 		const float Ground = ProbeGround / FMath::Max(ProbeSamples, 1);
@@ -799,21 +871,10 @@ void ASoccerPlayerController::TickAnimProbe(float DeltaTime)
 		const float Ratio = Stance / FMath::Max(Ground, 1.f);
 		const float Travel = ProbeTravelMax - ProbeTravelMin;
 		const bool bOk = Travel > 1.f && Ratio >= 0.8f && Ratio <= 1.25f;
-		UE_LOG(LogSoccerInput, Display, TEXT("SoccerAnimProbe %s: %s. Ground %.0f cm/s, planted foot %.0f cm/s, ratio %.2f (want 0.8 to 1.25; below = sliding), foot travel %.1f cm (want > 1, 0 = frozen pose)"),
-			ProbePhase == 0 ? TEXT("run") : TEXT("sprint"), bOk ? TEXT("OK") : TEXT("FAIL"), Ground, Stance, Ratio, Travel);
-		ProbeGround = 0.f;
-		ProbeSamples = 0;
-		ProbeTravelMin = FLT_MAX;
-		ProbeTravelMax = -FLT_MAX;
-		ProbeBackSpeeds.Reset();
-		ProbeFootPrev.Reset();
-		if (++ProbePhase > 1)
-		{
-			bProbe = false;
-			Me->SetSprinting(false);
-			SetDebugAIEnabled(true);
-			UE_LOG(LogSoccerInput, Display, TEXT("SoccerAnimProbe done"));
-		}
+		UE_LOG(LogSoccerInput, Display, TEXT("SoccerAnimProbe %s %s: %s. Ground %.0f cm/s, planted foot %.0f cm/s, ratio %.2f (want 0.8 to 1.25; below = sliding), foot travel %.1f cm (want > 1, 0 = frozen pose)"),
+			Side, GaitName, bOk ? TEXT("OK") : TEXT("FAIL"), Ground, Stance, Ratio, Travel);
+		++ProbePhase;
+		ResetProbePhase();
 	}
 }
 

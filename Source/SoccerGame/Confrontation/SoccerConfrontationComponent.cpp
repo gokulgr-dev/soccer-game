@@ -154,14 +154,14 @@ void USoccerConfrontationComponent::StartReaction(EConfrontationChoice Choice)
 	O->GetCharacterMovement()->StopMovementImmediately();
 	if (Choice == EConfrontationChoice::Argue)
 	{
-		const float OffenderLength = O->PlaySoccerMontage(O->ArgueMontage);
-		const float RefereeLength = R ? R->PlaySoccerMontage(R->ArgueMontage) : 0.f;
+		const float OffenderLength = O->PlaySoccerMontage(O->ArgueMontage, 1.f, NAME_None, 0.f, 0.f); // both in place: they already stand face to face
+		const float RefereeLength = R ? R->PlaySoccerMontage(R->ArgueMontage, 1.f, NAME_None, 0.f, 0.f) : 0.f;
 		UE_LOG(LogSoccerConfront, Display, TEXT("Confrontation: argue montages %s %.2fs, referee %s %.2fs"), *GetNameSafe(O->ArgueMontage), OffenderLength,
 			R ? *GetNameSafe(R->ArgueMontage) : TEXT("none"), RefereeLength);
 	}
 	else
 	{
-		const float ShoveLength = O->PlaySoccerMontage(O->ShoveMontage);
+		const float ShoveLength = O->PlaySoccerMontage(O->ShoveMontage, 1.f, NAME_None, 0.f, 0.f);
 		UE_LOG(LogSoccerConfront, Display, TEXT("Confrontation: shove montage %s %.2fs, lands after %.2fs"), *GetNameSafe(O->ShoveMontage), ShoveLength, ShoveImpactDelay);
 	}
 	UE_LOG(LogSoccerConfront, Display, TEXT("Confrontation: %s"), Choice == EConfrontationChoice::Argue ? TEXT("argue") : TEXT("shove the referee"));
@@ -288,7 +288,10 @@ void USoccerConfrontationComponent::TickComponent(float DeltaTime, ELevelTick Ti
 				const FVector Away = (R->GetActorLocation() - O->GetActorLocation()).GetSafeNormal2D();
 				const float ShovedLength = R->PlaySoccerMontage(R->ShovedBackMontage);
 				UE_LOG(LogSoccerConfront, Display, TEXT("Confrontation: referee shoved back, montage %s %.2fs"), *GetNameSafe(R->ShovedBackMontage), ShovedLength);
-				R->LaunchCharacter(Away * ShoveKnockback, true, false);
+				if (R->GetMontageTravel(R->ShovedBackMontage).Size2D() < 30.f) // else the clip's own stumble moves it
+				{
+					R->LaunchCharacter(Away * ShoveKnockback, true, false);
+				}
 				if (ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>())
 				{
 					GS->BroadcastMatchEvent(EMatchEvent::BigHit, R->GetActorLocation()); // the crowd boos

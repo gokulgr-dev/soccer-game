@@ -78,6 +78,19 @@ void ASoccerCharacter::OnConstruction(const FTransform& Transform)
 	}
 }
 
+void ASoccerCharacter::PostInitializeComponents()
+{
+	// CharacterMovement, root motion and Motion Warping all read ACharacter::Mesh, which is private and is the empty CharacterMesh0.
+	// Point it at the animated Body, so a montage's root motion moves the capsule (with collision) and the two never part.
+	if (USkeletalMeshComponent* Body = GetBodyMesh(); Body != GetMesh())
+	{
+		static const FObjectProperty* MeshProperty = FindFProperty<FObjectProperty>(ACharacter::StaticClass(), TEXT("Mesh"));
+		check(MeshProperty);
+		MeshProperty->SetObjectPropertyValue_InContainer(this, Body);
+	}
+	Super::PostInitializeComponents();
+}
+
 USkeletalMeshComponent* ASoccerCharacter::GetBodyMesh() const
 {
 	TArray<USkeletalMeshComponent*> Parts;
@@ -270,11 +283,9 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 	AddMovementInput(FVector(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f), Scale);
 }
 
-float ASoccerCharacter::PlaySoccerMontage(UAnimMontage* Montage, float PlayRate, FName Section, float StartPosition)
+float ASoccerCharacter::PlaySoccerMontage(UAnimMontage* Montage, float PlayRate, FName Section, float StartPosition, float TravelScale)
 {
 	// shortcut: no queueing or priority; a new montage interrupts the current one. Upgrade when combat (SEN-112) needs layering.
-	// shortcut: montage root motion is extracted on Body but CharacterMovement reads CharacterMesh0, so it never moves the
-	// capsule (moves play in place). Fix for SEN-112: move the MetaHuman parts under CharacterMesh0 and animate that.
 	USkeletalMeshComponent* Body = GetBodyMesh();
 	UAnimInstance* Anim = Body ? Body->GetAnimInstance() : nullptr;
 	if (!Montage || !Anim)
@@ -286,7 +297,25 @@ float ASoccerCharacter::PlaySoccerMontage(UAnimMontage* Montage, float PlayRate,
 	{
 		Anim->Montage_JumpToSection(Section, Montage);
 	}
+	if (Length > 0.f)
+	{
+		SetAnimRootMotionTranslationScale(TravelScale > 0.f ? TravelScale : 1.f);
+		if (FAnimMontageInstance* Instance = TravelScale > 0.f ? nullptr : Anim->GetActiveInstanceForMontage(Montage))
+		{
+			Instance->PushDisableRootMotion();
+		}
+	}
 	return Length;
+}
+
+FVector ASoccerCharacter::GetMontageTravel(const UAnimMontage* Montage, float StartPosition) const
+{
+	if (!Montage || !Montage->HasRootMotion())
+	{
+		return FVector::ZeroVector;
+	}
+	const FTransform Travel = Montage->ExtractRootMotionFromTrackRange(StartPosition, Montage->GetPlayLength(), FAnimExtractContext());
+	return GetActorTransform().InverseTransformVectorNoScale(GetBodyMesh()->ConvertLocalRootMotionToWorld(Travel).GetTranslation());
 }
 
 ASoccerBall* ASoccerCharacter::GetBall() const
@@ -361,7 +390,7 @@ float ASoccerCharacter::QueueKick(TFunction<FVector()> Velocity, UAnimMontage* M
 	{
 		ComputeKickTiming(ContactTime, ContactDelay, MaxKickPlayRate, Rate, Start);
 	}
-	const float Length = PlaySoccerMontage(Montage, Rate, NAME_None, Start);
+	const float Length = PlaySoccerMontage(Montage, Rate, NAME_None, Start, 0.f); // the player keeps running (and turns to the target) under the swing
 	if (Length <= 0.f)
 	{
 		// No montage to wait for: the ball goes now.
@@ -387,6 +416,10 @@ float ASoccerCharacter::QueueKick(TFunction<FVector()> Velocity, UAnimMontage* M
 
 void ASoccerCharacter::AddMovementInput(FVector WorldDirection, float ScaleValue, bool bForce)
 {
+	if (IsDowned())
+	{
+		return; // on the ground: only the fall and get-up clips move the body
+	}
 	if (bKickPending)
 	{
 		ScaleValue = WorldDirection.Size2D() * FMath::Abs(ScaleValue);
@@ -536,8 +569,7 @@ bool ASoccerCharacter::Tackle(bool bAggressive)
 	ActiveKnockSpeed = bAggressive ? AggressiveKnockSpeed : TackleKnockSpeed;
 	ActiveReachBonus = bAggressive ? AggressiveReachBonus : 0.f;
 	bActiveAggressive = bAggressive;
-	// shortcut: lunge from code because montage root motion doesn't move the capsule yet (see PlaySoccerMontage).
-	LaunchCharacter(GetActorForwardVector() * (bAggressive ? AggressiveLungeSpeed : TackleLungeSpeed), true, false);
+	// The clip's root motion carries the body along the grass; the lunge from code is only for a Blueprint with no clip.
 	// Aggressive = the flying kick (falls back to the slide stand-in if the Blueprint has no kick montage); plain = the barge.
 	float Length = 0.f;
 	if (bAggressive && FlyingKickMontage)
@@ -548,11 +580,15 @@ bool ASoccerCharacter::Tackle(bool bAggressive)
 	{
 		// Squeeze the slide clip into about a second so the lunge, the window and the clip line up.
 		const float Rate = FMath::Max(1.f, SlideTackleMontage->GetPlayLength());
-		Length = PlaySoccerMontage(SlideTackleMontage, Rate) / Rate;
+		Length = PlaySoccerMontage(SlideTackleMontage, Rate, NAME_None, 0.f, SlideDistance / FMath::Max(GetMontageTravel(SlideTackleMontage).Size2D(), 1.f)) / Rate;
 	}
 	else
 	{
 		Length = PlaySoccerMontage(BargeMontage, bAggressive ? 0.8f : 1.f);
+	}
+	if (Length <= 0.f)
+	{
+		LaunchCharacter(GetActorForwardVector() * (bAggressive ? AggressiveLungeSpeed : TackleLungeSpeed), true, false);
 	}
 	UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s %s, montage %.2fs"), *GetName(), bAggressive ? TEXT("slides") : TEXT("lunges"), Length);
 	return true;

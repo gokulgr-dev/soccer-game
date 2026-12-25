@@ -473,7 +473,7 @@ void ASoccerAIController::ActTackle(ASoccerCharacter& Me)
 	}
 	FVector ToFoe = Carrier->GetActorLocation() - Me.GetActorLocation();
 	ToFoe.Z = 0.f;
-	if (ToFoe.Size() < TackleRange * 1.3f && !ToFoe.IsNearlyZero())
+	if (ToFoe.Size() < TackleRange * 1.3f && !ToFoe.IsNearlyZero() && !Me.IsPlayingRootMotion()) // a slide under way keeps its line
 	{
 		// Turn to face the man being closed down, so the lunge goes at him and not wherever the last step pointed.
 		Me.GetCharacterMovement()->bOrientRotationToMovement = false;
@@ -529,17 +529,22 @@ void ASoccerAIController::ActKeeper(ASoccerCharacter& Me)
 	const float Gap = TargetY - Me.GetActorLocation().Y;
 	if (bDiveLocked)
 	{
-		// Mid-dive: the clip plays in place, so don't walk off while the keeper is on the ground.
+		// Mid-dive: the clip's root motion carries the keeper, so don't walk off while it is on the ground.
 	}
 	else if (bShot && FMath::Abs(Gap) > 120.f && Now >= DiveReadyTime)
 	{
-		// shortcut: the clip plays in place (montage root motion doesn't move the capsule, SEN-112), so the sideways move is still a launch.
 		const FVector DiveDir(0.f, FMath::Sign(Gap), 0.f);
 		// The keeper turns to face its movement, so "left/right of the body" is only defined once it faces the pitch. Face it, and stay that way until the clip ends.
 		Me.SetActorRotation(FRotator(0.f, AttackSign(Me) > 0.f ? 0.f : 180.f, 0.f));
 		const bool bRight = DiveDir.Y * AttackSign(Me) > 0.f; // facing +X, right is +Y; facing -X, right is -Y
-		Me.LaunchCharacter(DiveDir * DiveSpeed, true, false);
-		const float Length = Me.PlaySoccerMontage(bRight ? Me.DiveRightMontage : Me.DiveLeftMontage, DiveMontageRate) / DiveMontageRate; // Montage_Play returns the unscaled length
+		// The clip's own travel carries the keeper, stretched or shortened to land where the ball crosses. A clip with no travel is launched.
+		UAnimMontage* Dive = bRight ? Me.DiveRightMontage : Me.DiveLeftMontage;
+		const float Reach = FMath::Abs(Me.GetMontageTravel(Dive).Y);
+		if (Reach < 30.f)
+		{
+			Me.LaunchCharacter(DiveDir * DiveSpeed, true, false);
+		}
+		const float Length = Me.PlaySoccerMontage(Dive, DiveMontageRate, NAME_None, 0.f, FMath::Clamp(FMath::Abs(Gap) / FMath::Max(Reach, 1.f), 0.7f, MaxDiveStretch)) / DiveMontageRate; // Montage_Play returns the unscaled length
 		DiveReadyTime = Now + FMath::Max(Length, 1.5f); // no montage set: the old 1.5 s cooldown
 		if (Length > 0.f)
 		{
