@@ -273,6 +273,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	bool Pass(FVector AimDir);
 
+	/** Who the last kick was meant for; null after a shot or a pass into space. Lets the receiver come to meet it, and the player's control follow it. */
+	TWeakObjectPtr<ASoccerCharacter> PassTarget;
+
 	/** Shoots at the goal this team attacks, at the corner nearest AimDir. Charge 0..1 sets speed and height. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	bool Shoot(float Charge, FVector AimDir);

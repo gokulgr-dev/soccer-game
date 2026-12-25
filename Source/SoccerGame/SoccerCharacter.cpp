@@ -476,6 +476,7 @@ bool ASoccerCharacter::Pass(FVector AimDir)
 	const FVector PressFrom = Ball->GetActorLocation();
 	const int32 Pick = ChoosePassTarget(PressFrom, AimDir, MateLocations, PassAssistMinDot);
 	const TWeakObjectPtr<ASoccerCharacter> Mate = Mates.IsValidIndex(Pick) ? Mates[Pick] : nullptr;
+	PassTarget = Mate;
 	const float Length = QueueKick([this, Mate, AimDir]()
 	{
 		const FVector From = GetBall()->GetActorLocation();
@@ -508,6 +509,7 @@ bool ASoccerCharacter::Shoot(float Charge, FVector AimDir)
 	{
 		AimDir = GetActorForwardVector();
 	}
+	PassTarget = nullptr;
 	const float Length = QueueKick([this, GoalLocation = Goal->GetActorLocation(), AimDir, Charge]()
 	{
 		const FVector Velocity = ComputeShotVelocity(GetBall()->GetActorLocation(), GoalLocation, AimDir, Charge,

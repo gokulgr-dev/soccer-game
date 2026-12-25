@@ -356,10 +356,12 @@ void ASoccerGameMode::StartKickoff(ETeam KickingTeam)
 	if (ASoccerBall* Ball = GetBall())
 	{
 		const FVector Attack(GS->GetAttackSign(KickingTeam), 0.f, 0.f);
+		PlaceKickoffPair(KickingTeam, Attack);
 		if (!GiveBall(KickingTeam, SoccerPitch::CentreSpot, Attack))
 		{
 			Ball->SetActorLocation(SoccerPitch::CentreSpot, false, nullptr, ETeleportType::TeleportPhysics); // ResetPositions already put it there
 		}
+		KickoffTaker = Ball->Dribbler.Get();
 	}
 	GS->BroadcastMatchEvent(EMatchEvent::Kickoff, SoccerPitch::CentreSpot);
 	PendingKickoffTeam = KickingTeam;
@@ -371,6 +373,7 @@ void ASoccerGameMode::BeginPlaying()
 	if (ASoccerGameState* GS = GetSoccerState())
 	{
 		SetCharactersFrozen(false);
+		LastKickoffTime = GetWorld()->GetTimeSeconds();
 		GS->BroadcastMatchEvent(EMatchEvent::Whistle, SoccerPitch::CentreSpot);
 		GS->SetMatchPhase(EMatchPhase::Playing);
 	}
@@ -517,9 +520,38 @@ void ASoccerGameMode::ResetPositions()
 		{
 			Anim->Montage_Stop(0.1f); // the scorer's celebration
 		}
-		const float Yaw = GS->GetAttackSign(It->Team) > 0.f ? 0.f : 180.f;
+		const float Yaw = (SoccerPitch::CentreSpot - It->HomeLocation).Rotation().Yaw;
 		It->SetActorLocationAndRotation(It->HomeLocation, FRotator(0.f, Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
 		It->GetCharacterMovement()->StopMovementImmediately();
+	}
+}
+
+void ASoccerGameMode::PlaceKickoffPair(ETeam KickingTeam, const FVector& Attack)
+{
+	TArray<ASoccerCharacter*> Men;
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		if (!It->bIsReferee && It->Team == KickingTeam && It->FormationRole != EFormationRole::Keeper)
+		{
+			Men.Add(*It);
+		}
+	}
+	Men.StableSort([](const ASoccerCharacter& A, const ASoccerCharacter& B) { return A.HomeLocation.SizeSquared2D() < B.HomeLocation.SizeSquared2D(); });
+	ASoccerPlayerController* Player = Cast<ASoccerPlayerController>(GetWorld()->GetFirstPlayerController());
+	ASoccerCharacter* Mine = Player ? Cast<ASoccerCharacter>(Player->GetPawn()) : nullptr;
+	if (Men.Num() > 1 && Men[1] == Mine)
+	{
+		Men.Swap(0, 1); // the player already has a forward: he keeps him
+	}
+	for (int32 i = 0; i < FMath::Min(Men.Num(), 2); ++i)
+	{
+		// The taker stands on the ball (GiveBall sets his feet), his partner a short pass to the side and a step back, on the partner's own side.
+		const FVector Spot = i == 0 ? -Attack * 60.f : -Attack * 160.f + FVector(0.f, Men[1]->HomeLocation.Y >= 0.f ? 520.f : -520.f, 0.f);
+		Men[i]->SetActorLocationAndRotation(FVector(Spot.X, Spot.Y, Men[i]->HomeLocation.Z), FRotator(0.f, (-Spot).Rotation().Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+	}
+	if (Men.Num() && Mine && Mine->Team == KickingTeam)
+	{
+		Player->SwitchTo(Men[0]); // a no-op when he already is the taker
 	}
 }
 
@@ -863,7 +895,7 @@ void ASoccerGameMode::ReportAIMatch()
 			Spots.Add(It->GetActorLocation());
 		}
 	}
-	// A clump = someone with two or more others inside 1.5 m. Two samples in a row (10 s) is "stuck".
+	// A clump = someone with two or more others inside 1.5 m. Two samples in a row (10 s) is "stuck". Not while play is stopped: everyone is frozen then.
 	bool bClumped = false;
 	for (const FVector& A : Spots)
 	{
@@ -874,7 +906,8 @@ void ASoccerGameMode::ReportAIMatch()
 		}
 		bClumped |= Near >= 3; // includes itself
 	}
-	ClumpedSamples = bClumped ? ClumpedSamples + 1 : 0;
+	const ASoccerGameState* GS = GetSoccerState();
+	ClumpedSamples = bClumped && GS && GS->MatchPhase == EMatchPhase::Playing ? ClumpedSamples + 1 : 0;
 	// Shape: team-mate pairs (keepers excluded) closer than 4 m. A held formation keeps this near zero.
 	int32 Pairs = 0, Near = 0;
 	TArray<const ASoccerCharacter*> Field;
@@ -899,7 +932,6 @@ void ASoccerGameMode::ReportAIMatch()
 	UE_LOG(LogTemp, Display, TEXT("AIMatch shape: %d of %d team-mate pairs within 4 m"), Near, Pairs);
 	const TActorIterator<ASoccerBall> Ball(GetWorld());
 	const float BallX = Ball ? Ball->GetActorLocation().X : 0.f;
-	const ASoccerGameState* GS = GetSoccerState();
 	UE_LOG(LogTemp, Display, TEXT("AIMatch t=%.0fs score %d-%d firstGoal=%.1fs ballX=%.0f carrier=%s clumped=%d%s"),
 		GetWorld()->GetTimeSeconds() - AIMatchStart, GS ? GS->CatsScore : 0, GS ? GS->DucksScore : 0, FirstGoalTime, BallX, Ball && Ball->Dribbler ? *Ball->Dribbler->GetName() : TEXT("-"),
 		ClumpedSamples, ClumpedSamples >= 2 ? TEXT(" STUCK CLUMP") : TEXT(""));
