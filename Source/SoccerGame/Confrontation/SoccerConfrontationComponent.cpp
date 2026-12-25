@@ -176,6 +176,7 @@ void USoccerConfrontationComponent::StartWalkOff()
 		O->RunSpeed = WalkOffSpeed; // it is destroyed at the tunnel, so the change never has to be undone
 		O->SetSprinting(false);
 		O->GetCharacterMovement()->SetDefaultMovementMode();
+		O->GetCharacterMovement()->bOrientRotationToMovement = true; // off since he turned to face the referee for the card
 		if (UAnimInstance* Anim = (!O->IsDowned() && O->GetBodyMesh()) ? O->GetBodyMesh()->GetAnimInstance() : nullptr) // leave a get-up playing
 		{
 			Anim->Montage_Stop(0.2f);
