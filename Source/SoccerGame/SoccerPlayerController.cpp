@@ -1121,7 +1121,12 @@ void ASoccerPlayerController::EndCinematic()
 bool ASoccerPlayerController::TrySkipGoal()
 {
 	ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
-	return GM && GM->SkipGoalMoment();
+	if (!GM || !GM->IsCelebrating())
+	{
+		return false;
+	}
+	GM->SkipGoalMoment();
+	return true; // too early to skip: still not a pass, a tackle or a change of player
 }
 
 TArray<FVector> ASoccerPlayerController::GetOthers(const ASoccerCharacter* Subject) const

@@ -50,6 +50,22 @@ bool FSoccerNetTest::RunTest(const FString& Parameters)
 		TestTrue(*(FString::Printf(TEXT("the net gives, but not like a rubber band (%.0f cm)"), HardPush) + At), HardPush > 50.f && HardPush < 120.f);
 		TestTrue(*(TEXT("the ball is caught: on the grass, in the goal") + At), Hard.X > -ASoccerGoal::NetDepth && Hard.X < 0.f && Hard.Z < 40.f && ASoccerGoal::IsInGoal(Hard));
 
+		// Hard and slanting into the corners: along the bulging back net into the side net, not round the end of it.
+		int32 Escaped = 0;
+		for (float Y = -300.f; Y <= 300.f; Y += 50.f)
+		{
+			for (const float Across : { -2600.f, -1500.f, -700.f, 700.f, 1500.f, 2600.f })
+			{
+				for (const float Up : { 0.f, 300.f, 600.f })
+				{
+					FVector Slant(-26.f, Y, 80.f);
+					Shoot(Slant, FVector(-2200.f, Across, Up), 0, Fps, 2.f);
+					Escaped += !ASoccerGoal::IsInGoal(Slant);
+				}
+			}
+		}
+		TestEqual(*(TEXT("slanting shots that got out of the net") + At), Escaped, 0);
+
 		FVector Roof(60.f, -100.f, 150.f);
 		TestTrue(*(TEXT("a rising shot lifts the roof") + At), Shoot(Roof, FVector(-1500.f, 0.f, 900.f), 1, Fps, 2.f) > 5.f);
 		TestTrue(*(TEXT("and stays under it") + At), Roof.Z < SoccerPitch::GoalHeight && Roof.X > -ASoccerGoal::NetDepth && Roof.X < 0.f);

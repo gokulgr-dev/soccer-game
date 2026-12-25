@@ -20,11 +20,12 @@ namespace
 		{ 0, -ASoccerGoal::NetDepth, -1.f }, { 2, SoccerPitch::GoalHeight, 1.f },
 		{ 1, SoccerPitch::GoalHalfWidth, 1.f }, { 1, -SoccerPitch::GoalHalfWidth, -1.f } };
 
-	bool IsOnPanel(int32 Axis, const FVector& P)
+	/** Slack: how far (cm) the panel reaches past its edges. */
+	bool IsOnPanel(int32 Axis, const FVector& P, float Slack)
 	{
-		return (Axis == 0 || (P.X <= 0.f && P.X >= -ASoccerGoal::NetDepth))
-			&& (Axis == 1 || FMath::Abs(P.Y) <= SoccerPitch::GoalHalfWidth)
-			&& (Axis == 2 || P.Z <= SoccerPitch::GoalHeight);
+		return (Axis == 0 || (P.X <= 0.f && P.X >= -ASoccerGoal::NetDepth - Slack))
+			&& (Axis == 1 || FMath::Abs(P.Y) <= SoccerPitch::GoalHalfWidth + Slack)
+			&& (Axis == 2 || P.Z <= SoccerPitch::GoalHeight + Slack);
 	}
 }
 
@@ -137,7 +138,8 @@ bool ASoccerGoal::StepNet(int32 Panel, FSoccerNetContact& Contact, const FVector
 			return false;
 		}
 		const float Alpha = Before >= 0.f ? 0.f : Before / (Before - Now); // the moment it met the net within this frame
-		if (!IsOnPanel(P.Axis, FMath::Lerp(Previous, Ball, Alpha)))
+		// A ball in the goal pushes one panel out and slides along it into the next: that corner is deeper than the net at rest.
+		if (!IsOnPanel(P.Axis, FMath::Lerp(Previous, Ball, Alpha), IsInGoal(Previous) ? 150.f : 0.f))
 		{
 			return false;
 		}

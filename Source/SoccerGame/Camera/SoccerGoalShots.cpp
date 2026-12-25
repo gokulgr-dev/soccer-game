@@ -6,7 +6,7 @@
 
 namespace
 {
-	constexpr float Head = 65.f, Waist = 5.f; // above the middle of a player (the capsule is 180 cm)
+	constexpr float HeadUp = 65.f, WaistUp = 5.f; // above the middle of a player (the capsule is 180 cm)
 	const FBox GoalBox(FVector(SoccerPitch::HalfLength - 5.f, -SoccerPitch::GoalHalfWidth - 20.f, -10.f),
 		FVector(SoccerPitch::HalfLength + ASoccerGoal::NetDepth + 40.f, SoccerPitch::GoalHalfWidth + 20.f, SoccerPitch::GoalHeight + 20.f));
 }
@@ -62,7 +62,7 @@ bool SoccerGoalShots::IsBlockedByPlayer(const FVector& Camera, const FVector& Ta
 
 bool SoccerGoalShots::SeesPlayer(const FVector& Camera, const FVector& Subject, TConstArrayView<FVector> Others)
 {
-	for (const float Z : { Head, Waist })
+	for (const float Z : { HeadUp, WaistUp })
 	{
 		const FVector Target = Subject + FVector(0.f, 0.f, Z);
 		if (CrossesGoal(Camera, Target) || IsBlockedByPlayer(Camera, Target, Others))
