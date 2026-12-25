@@ -1,0 +1,158 @@
+#include "AI/SoccerFormation.h"
+#include "Referee/SoccerReferee.h"
+#include "Rules/SoccerSetPieceComponent.h"
+#include "SoccerBall.h"
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace
+{
+	/** Spots all over the pitch: straight on, wide, by a corner, on the penalty spot, in the own half. */
+	const FVector Spots[] = { FVector(1500.f, 0.f, 25.f), FVector(1300.f, 900.f, 25.f), FVector(2000.f, -1200.f, 25.f), FVector(3000.f, 1850.f, 25.f),
+		FVector(3000.f, -1850.f, 25.f), FVector(2400.f, 100.f, 25.f), FVector(2950.f, 0.f, 25.f), FVector(-1800.f, 700.f, 25.f), FVector(0.f, 0.f, 25.f) };
+	const FVector EastGoal(SoccerPitch::HalfLength, 0.f, 0.f);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerSetPieceWallTest, "SoccerGame.SetPiece.Wall", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerSetPieceWallTest::RunTest(const FString& Parameters)
+{
+	using SP = USoccerSetPieceComponent;
+	TestEqual(TEXT("Close to goal: three men"), SP::WallSize(1200.f, 2600.f), 3);
+	TestEqual(TEXT("Further out: two"), SP::WallSize(2200.f, 2600.f), 2);
+	TestEqual(TEXT("Out of range: one man in front of the ball"), SP::WallSize(3500.f, 2600.f), 1);
+
+	constexpr float Distance = 400.f;
+	for (const FVector& Spot : Spots)
+	{
+		const TArray<FVector> Wall = SP::ComputeWall(Spot, EastGoal, 3, Distance);
+		const FString At = FString::Printf(TEXT(" (ball at %.0f, %.0f)"), Spot.X, Spot.Y);
+		TestEqual(TEXT("Three men asked, three places") + At, Wall.Num(), 3);
+		const bool bRoom = FVector::Dist2D(Spot, EastGoal) > Distance + 100.f; // on the goal line itself the wall has nowhere to go
+		for (int32 i = 0; i < Wall.Num(); ++i)
+		{
+			TestTrue(TEXT("Inside the pitch") + At, FMath::Abs(Wall[i].X) < SoccerPitch::HalfLength && FMath::Abs(Wall[i].Y) < SoccerPitch::HalfWidth);
+			if (bRoom)
+			{
+				TestTrue(TEXT("At least the wall distance from the ball") + At, FVector::Dist2D(Wall[i], Spot) >= Distance - 60.f);
+				TestTrue(TEXT("Nearer the goal than the ball is") + At, FVector::Dist2D(Wall[i], EastGoal) < FVector::Dist2D(Spot, EastGoal));
+			}
+			for (int32 j = i + 1; j < Wall.Num(); ++j)
+			{
+				TestTrue(TEXT("Side by side, not on top of each other") + At, FVector::Dist2D(Wall[i], Wall[j]) > 90.f);
+			}
+		}
+	}
+
+	// 15 m out, a little to the +Y side: the near post is covered and the far corner is open.
+	const FVector Spot(1600.f, 300.f, 25.f);
+	const TArray<FVector> Wall = SP::ComputeWall(Spot, EastGoal, 3, Distance);
+	auto Blocked = [&Wall, &Spot](float GoalY)
+	{
+		for (const FVector& Man : Wall)
+		{
+			if (SP::HitsMan(Spot, FVector(SoccerPitch::HalfLength, GoalY, 25.f), Man)) { return true; }
+		}
+		return false;
+	};
+	TestTrue(TEXT("The first man stands on the line to the goal"), FMath::PointDistToSegment(Wall[0], FVector(Spot.X, Spot.Y, 0.f), EastGoal) < 25.f);
+	TestEqual(TEXT("...at the wall distance"), float(FVector::Dist2D(Wall[0], Spot)), FMath::Sqrt(400.f * 400.f + 20.f * 20.f), 1.f);
+	TestTrue(TEXT("A low shot at the near corner hits the wall"), Blocked(300.f));
+	TestFalse(TEXT("A shot at the far corner passes it"), Blocked(-300.f));
+	TestTrue(TEXT("The keeper covers the far side"), SP::ComputeKeeperSpot(Spot, EastGoal).Y < 0.f);
+	TestTrue(TEXT("...in front of his line"), SP::ComputeKeeperSpot(Spot, EastGoal).X < SoccerPitch::HalfLength);
+	TestFalse(TEXT("A ball over their heads is not blocked"), SP::HitsMan(FVector(0.f, 0.f, 250.f), FVector(400.f, 0.f, 260.f), FVector(200.f, 0.f, 92.f)));
+	TestTrue(TEXT("A fast ball does not skip through between two frames"), SP::HitsMan(FVector(0.f, 0.f, 50.f), FVector(400.f, 0.f, 50.f), FVector(200.f, 30.f, 92.f)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerSetPieceTakerTest, "SoccerGame.SetPiece.Taker", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerSetPieceTakerTest::RunTest(const FString& Parameters)
+{
+	using SP = USoccerSetPieceComponent;
+	const FVector Spot(500.f, 0.f, 25.f);
+	const SP::FTakerOption Keeper{ FVector(450.f, 0.f, 92.f), true, false }, Near{ FVector(700.f, 0.f, 92.f), false, false }, Far{ FVector(-900.f, 0.f, 92.f), false, false },
+		Down{ FVector(500.f, 20.f, 92.f), false, true };
+	TestEqual(TEXT("The nearest outfielder, not the nearer keeper"), SP::ChooseTaker(Spot, { Keeper, Far, Near }), 2);
+	TestEqual(TEXT("Not the victim who is still on the ground"), SP::ChooseTaker(Spot, { Down, Far }), 1);
+	TestEqual(TEXT("...unless he is the only outfielder"), SP::ChooseTaker(Spot, { Keeper, Down }), 1);
+	TestEqual(TEXT("A keeper alone takes it"), SP::ChooseTaker(Spot, { Keeper }), 0);
+	TestEqual(TEXT("Nobody left"), SP::ChooseTaker(Spot, {}), int32(INDEX_NONE));
+
+	// Who may touch the dead ball. Class defaults stand in for two different players.
+	const ASoccerCharacter* Taker = GetDefault<ASoccerCharacter>();
+	const ASoccerCharacter* Other = GetDefault<ASoccerReferee>();
+	TestTrue(TEXT("The taker may play the dead ball"), ASoccerBall::MayPlayDead(Taker, Taker));
+	TestFalse(TEXT("Nobody else may"), ASoccerBall::MayPlayDead(Other, Taker));
+	TestFalse(TEXT("Before there is a taker nobody may"), ASoccerBall::MayPlayDead(Taker, nullptr));
+	TestFalse(TEXT("Nobody is not a player"), ASoccerBall::MayPlayDead(nullptr, nullptr));
+
+	for (const FVector& Ball : Spots)
+	{
+		const FVector Mark = SP::ComputeMark(Ball, FVector(1.f, 0.f, 0.f), 260.f, 25.f);
+		TestTrue(TEXT("The run-up starts behind the ball"), Mark.X < Ball.X);
+		TestTrue(TEXT("...and not in the stands"), FMath::Abs(Mark.Y) < SoccerPitch::HalfWidth + 200.f);
+	}
+	const FVector OwnGoalLine = SP::ComputeMark(FVector(-2990.f, 0.f, 0.f), FVector(1.f, 0.f, 0.f), 260.f, 25.f);
+	TestTrue(TEXT("A free kick on the own goal line has a short run-up, not one from inside the net"), OwnGoalLine.X >= -SoccerPitch::HalfLength);
+
+	TestTrue(TEXT("Far away and little time: he sprints"), SP::ApproachSpeed(1800.f, 2.f, 600.f) >= 600.f);
+	TestTrue(TEXT("Near and time enough: he walks"), SP::ApproachSpeed(300.f, 3.f, 600.f) <= 200.f);
+	TestTrue(TEXT("He eases into his place"), SP::ApproachSpeed(10.f, 3.f, 600.f) < 110.f);
+
+	const FVector Clear = SP::SteerAround(FVector::ZeroVector, FVector(1000.f, 0.f, 0.f), { FVector(100.f, 5.f, 0.f) });
+	TestTrue(TEXT("Someone in the way: he goes round him"), FMath::Abs(Clear.Y) > 0.3f && Clear.X > 0.f);
+	TestTrue(TEXT("Nobody in the way: straight on"), SP::SteerAround(FVector::ZeroVector, FVector(1000.f, 0.f, 0.f), { FVector(-100.f, 0.f, 0.f) }).Equals(FVector(1.f, 0.f, 0.f), 0.01f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerRefereeMovementTest, "SoccerGame.SetPiece.Referee", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerRefereeMovementTest::RunTest(const FString& Parameters)
+{
+	const FVector Gaits(160.f, 340.f, 600.f);
+	constexpr float Dt = 1.f / 30.f, Up = 450.f, Down = 550.f;
+	for (const float Start : { 250.f, 800.f, 3000.f })
+	{
+		float Left = Start, Speed = 0.f, Top = 0.f, Biggest = 0.f, Seconds = 0.f;
+		while (Left > 35.f && Seconds < 30.f)
+		{
+			const float Next = ASoccerReferee::StepSpeed(Speed, Left, Dt, Gaits, Up, Down);
+			Biggest = FMath::Max(Biggest, FMath::Abs(Next - Speed));
+			Speed = Next;
+			Top = FMath::Max(Top, Speed);
+			Left -= Speed * Dt;
+			Seconds += Dt;
+		}
+		TestTrue(TEXT("He gets there"), Left <= 35.f);
+		TestTrue(TEXT("His speed never jumps"), Biggest <= Down * Dt + 0.1f);
+		TestTrue(TEXT("He has slowed down on arrival"), Speed <= 230.f);
+		TestTrue(TEXT("A small move is a walk"), Start > 400.f || Top <= Gaits.X + 1.f);
+		TestTrue(TEXT("A middling one is a jog"), Start != 800.f || (Top > Gaits.X && Top <= Gaits.Y + 1.f));
+		TestTrue(TEXT("A long one is a sprint"), Start < 2000.f || Top > 550.f);
+	}
+	TestTrue(TEXT("Told to stop, he slows down instead of freezing"), ASoccerReferee::StepSpeed(600.f, 0.f, Dt, Gaits, Up, Down) > 500.f);
+
+	for (const FVector& Spot : Spots)
+	{
+		const FVector Stand = ASoccerReferee::ComputeFreeKickStand(Spot, EastGoal);
+		TestTrue(TEXT("The referee stands on the pitch"), FMath::Abs(Stand.X) < SoccerPitch::HalfLength && FMath::Abs(Stand.Y) < SoccerPitch::HalfWidth);
+		TestTrue(TEXT("...clear of the ball"), FVector::Dist2D(Stand, Spot) > 300.f);
+		TestTrue(TEXT("...and off the line of the kick"), FMath::PointDistToSegment(FVector(Stand.X, Stand.Y, 0.f), FVector(Spot.X, Spot.Y, 0.f), EastGoal) > 150.f);
+		for (const FVector& Man : USoccerSetPieceComponent::ComputeWall(Spot, EastGoal, 3, 400.f))
+		{
+			TestTrue(TEXT("...and not in the wall"), FVector::Dist2D(Man, Stand) > 150.f);
+		}
+	}
+
+	const FVector A(0.f, 0.f, 0.f), B(1000.f, 0.f, 0.f);
+	TestTrue(TEXT("In a passing lane he steps off it"), FMath::IsNearlyEqual(FMath::Abs(ASoccerReferee::StepOffLine(FVector(500.f, 40.f, 92.f), A, B, 200.f).Y), 200.0, 0.5));
+	TestTrue(TEXT("...to the side he is already on"), ASoccerReferee::StepOffLine(FVector(500.f, 40.f, 92.f), A, B, 200.f).Y > 0.f);
+	TestTrue(TEXT("...and also when exactly on it"), FMath::IsNearlyEqual(FMath::Abs(ASoccerReferee::StepOffLine(FVector(500.f, 0.f, 92.f), A, B, 200.f).Y), 200.0, 0.5));
+	TestTrue(TEXT("Clear of it he stays"), ASoccerReferee::StepOffLine(FVector(500.f, 300.f, 92.f), A, B, 200.f).Equals(FVector(500.f, 300.f, 92.f)));
+	return true;
+}
+
+#endif

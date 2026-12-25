@@ -4,6 +4,8 @@
 #include "SoccerCharacter.h"
 #include "SoccerGameState.h"
 #include "SoccerGoal.h"
+#include "SoccerGameMode.h"
+#include "Rules/SoccerSetPieceComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
@@ -104,6 +106,12 @@ void ASoccerAIController::Tick(float DeltaSeconds)
 		ResetSteering();
 	}
 	LastLocation = Me->GetActorLocation();
+	// Free kick: USoccerSetPieceComponent walks everyone to his place and keeps him there until the kick.
+	if (const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); Mode && Mode->SetPiece->IsDriving())
+	{
+		ResetSteering();
+		return;
+	}
 	if (Me->IsDowned()) // a downed player lies still until the get-up (SEN-112)
 	{
 		return;

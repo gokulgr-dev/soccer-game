@@ -10,6 +10,8 @@
 #include "SoccerGameMode.h"
 #include "SoccerGameState.h"
 #include "SoccerPlayerController.h"
+#include "Rules/SoccerSetPieceComponent.h"
+#include "EngineUtils.h"
 #include "UObject/ConstructorHelpers.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerReferee, Log, All);
@@ -19,7 +21,8 @@ ASoccerReferee::ASoccerReferee()
 	bIsReferee = true;
 	AutoPossessAI = EAutoPossessAI::Disabled; // driven from Tick, never by an AI controller
 	GetCharacterMovement()->bRunPhysicsWithNoController = true; // otherwise AddMovementInput does nothing without a controller
-	RunSpeed = 450.f;
+	RunSpeed = GaitSpeeds.Z; // his top speed: MoveTo asks for a share of it
+	GetCharacterMovement()->bOrientRotationToMovement = false; // MoveTo turns him: he backs off and side-steps with his eyes on the ball
 	AIForcedLOD = 1; // the card cut gets close; the referee is the one character that must not drop to the far LOD
 	bHideGroomOnAI = false;
 
@@ -63,10 +66,132 @@ FVector ASoccerReferee::ComputeCardSpot(const FVector& OffenderLocation, float D
 	return OffenderLocation + Left * Distance;
 }
 
-void ASoccerReferee::MoveToward(const FVector& Target, bool bRun)
+FVector ASoccerReferee::ComputeFreeKickStand(const FVector& Spot, const FVector& Goal)
 {
-	SetSprinting(bRun);
-	AddMovementInput((Target - GetActorLocation()).GetSafeNormal2D(), 1.f);
+	const FVector Dir = ((Goal - Spot) * FVector(1.f, 1.f, 0.f)).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+	FVector Side(-Dir.Y, Dir.X, 0.f);
+	if (Side.Y * Spot.Y > 0.f)
+	{
+		Side = -Side; // towards the middle of the pitch, away from the wall
+	}
+	FVector Stand = Spot + Dir * 300.f + Side * 520.f;
+	Stand.X = FMath::Clamp(Stand.X, -(SoccerPitch::HalfLength - 150.f), SoccerPitch::HalfLength - 150.f);
+	Stand.Y = FMath::Clamp(Stand.Y, -(SoccerPitch::HalfWidth - 150.f), SoccerPitch::HalfWidth - 150.f);
+	return Stand;
+}
+
+float ASoccerReferee::StepSpeed(float Speed, float Distance, float DeltaSeconds, const FVector& Gaits, float SpeedUp, float SlowDown)
+{
+	float Want = Distance <= 0.f ? 0.f : (Distance < 400.f ? Gaits.X : (Distance < 1200.f ? Gaits.Y : Gaits.Z));
+	Want = FMath::Min(Want, FMath::Sqrt(2.f * SlowDown * FMath::Max(Distance, 0.f)));
+	return FMath::FInterpConstantTo(Speed, Want, DeltaSeconds, Want > Speed ? SpeedUp : SlowDown);
+}
+
+FVector ASoccerReferee::StepOffLine(const FVector& Spot, const FVector& A, const FVector& B, float Clearance)
+{
+	const FVector Flat(1.f, 1.f, 0.f);
+	const FVector Closest = FMath::ClosestPointOnSegment(Spot * Flat, A * Flat, B * Flat);
+	FVector Away = Spot * Flat - Closest;
+	const float Dist = Away.Size();
+	if (Dist >= Clearance)
+	{
+		return Spot;
+	}
+	if (Dist < 1.f) // right on it: step to the side
+	{
+		const FVector Along = ((B - A) * Flat).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+		Away = FVector(-Along.Y, Along.X, 0.f);
+	}
+	const FVector Out = Closest + Away.GetSafeNormal() * Clearance;
+	return FVector(Out.X, Out.Y, Spot.Z);
+}
+
+FVector ASoccerReferee::FollowSpot(const ASoccerBall& Ball, const FVector2f& Band) const
+{
+	const FVector BallAt = Ball.GetActorLocation();
+	FVector Spot;
+	ComputeFollowTarget(GetActorLocation(), BallAt, Band, Spot); // always the middle of the band: he adjusts with small steps instead of waiting to be left behind
+	if (!Ball.Dribbler)
+	{
+		Spot = StepOffLine(Spot, BallAt, BallAt + Ball.GetVelocity() * 1.2f, 300.f);
+	}
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		if (It->bIsReferee)
+		{
+			continue;
+		}
+		if (Ball.Dribbler && *It != Ball.Dribbler && It->Team == Ball.Dribbler->Team)
+		{
+			Spot = StepOffLine(Spot, BallAt, It->GetActorLocation(), 200.f);
+		}
+		Spot = StepOffLine(Spot, It->GetActorLocation(), It->GetActorLocation() + It->GetVelocity() * 0.7f, 250.f); // where he is running, too
+	}
+	Spot.X = FMath::Clamp(Spot.X, -(SoccerPitch::HalfLength - 150.f), SoccerPitch::HalfLength - 150.f);
+	Spot.Y = FMath::Clamp(Spot.Y, -(SoccerPitch::HalfWidth - 150.f), SoccerPitch::HalfWidth - 150.f);
+	return Spot;
+}
+
+void ASoccerReferee::StandAt(const FVector& Spot, const FVector& Look)
+{
+	bHasStand = true;
+	StandSpot = Spot;
+	StandLook = Look;
+}
+
+void ASoccerReferee::PlaceAtStand()
+{
+	if (!bHasStand || State != EState::Following)
+	{
+		return;
+	}
+	if (FVector::Dist2D(GetActorLocation(), StandSpot) > 40.f)
+	{
+		StopAnimMontage();
+		SetActorLocation(FVector(StandSpot.X, StandSpot.Y, GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+		GetCharacterMovement()->StopMovementImmediately();
+		Speed = 0.f;
+		bMoving = bFacingRun = false;
+	}
+	SetActorRotation(FRotator(0.f, (StandLook - GetActorLocation()).Rotation().Yaw, 0.f));
+}
+
+void ASoccerReferee::MoveTo(const FVector& Target, const FVector& Look, float StartDistance, float DeltaSeconds)
+{
+	const FVector To = (Target - GetActorLocation()) * FVector(1.f, 1.f, 0.f);
+	const float Dist = To.Size();
+	bMoving = Dist > (bMoving ? 35.f : StartDistance);
+	bFacingRun = bMoving && Dist > (bFacingRun ? 450.f : 900.f);
+
+	if (bMoving)
+	{
+		TArray<FVector> Players;
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+		{
+			if (*It != this && *It != Offender.Get())
+			{
+				Players.Add(It->GetActorLocation());
+			}
+		}
+		const FVector Wanted = USoccerSetPieceComponent::SteerAround(GetActorLocation(), Target, Players);
+		SteerDir = SteerDir.IsNearlyZero() ? Wanted : FMath::Lerp(SteerDir, Wanted, 1.f - FMath::Exp(-5.f * DeltaSeconds)).GetSafeNormal2D(UE_SMALL_NUMBER, Wanted);
+	}
+	// A new target behind him: slow to a walk through the turn instead of skidding round at full speed.
+	const bool bTurning = Speed > GaitSpeeds.X && FVector::DotProduct(GetVelocity().GetSafeNormal2D(), To.GetSafeNormal()) < 0.2f;
+	Speed = StepSpeed(Speed, !bMoving ? 0.f : (bTurning ? FMath::Min(Dist, 300.f) : Dist), DeltaSeconds, GaitSpeeds, SpeedUp, SlowDown);
+	if (Speed > 1.f)
+	{
+		AddMovementInput(SteerDir, Speed / FMath::Max(GetCharacterMovement()->MaxWalkSpeed, 1.f));
+	}
+	else
+	{
+		SteerDir = FVector::ZeroVector;
+	}
+	const FVector Facing = bFacingRun ? SteerDir : (Look - GetActorLocation()) * FVector(1.f, 1.f, 0.f);
+	if (!Facing.IsNearlyZero(0.1f))
+	{
+		SetActorRotation(FMath::RInterpConstantTo(GetActorRotation(), FRotator(0.f, Facing.Rotation().Yaw, 0.f), DeltaSeconds, TurnSpeed));
+	}
 }
 
 void ASoccerReferee::StartCardSequence(ASoccerCharacter* InOffender, ECardType Card, FSimpleDelegate OnFinished)
@@ -88,13 +213,6 @@ void ASoccerReferee::StartCardSequence(ASoccerCharacter* InOffender, ECardType C
 
 void ASoccerReferee::ArriveAndShow()
 {
-	SetSprinting(false);
-	GetCharacterMovement()->StopMovementImmediately();
-	if (const ASoccerCharacter* O = Offender.Get())
-	{
-		const FVector To = O->GetActorLocation() - GetActorLocation();
-		SetActorRotation(FRotator(0.f, To.Rotation().Yaw, 0.f));
-	}
 	State = EState::Showing;
 	const float Now = GetWorld()->GetTimeSeconds();
 	const float Length = PlaySoccerMontage(CardMontage);
@@ -165,15 +283,19 @@ void ASoccerReferee::Tick(float DeltaSeconds)
 		const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
 		const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
 		const ASoccerBall* Ball = GetBall();
-		FVector Target;
-		if (Ball && Mode && Mode->Fouls && GS && GS->MatchPhase == EMatchPhase::Playing
-			&& ComputeFollowTarget(GetActorLocation(), Ball->GetActorLocation(), Mode->Fouls->GetRules().RefereeDistance, Target))
+		if (bHasStand)
 		{
-			MoveToward(Target, FVector::Dist2D(GetActorLocation(), Target) > 600.f);
+			MoveTo(StandSpot, StandLook, 60.f, DeltaSeconds);
+		}
+		else if (Ball && Mode && Mode->Fouls && GS && GS->MatchPhase == EMatchPhase::Playing)
+		{
+			MoveTo(FollowSpot(*Ball, Mode->Fouls->GetRules().RefereeDistance), Ball->GetActorLocation(), 250.f, DeltaSeconds);
 		}
 		else
 		{
-			SetSprinting(false);
+			// Slows down and watches: the player he has just carded while they argue, otherwise the ball.
+			const AActor* Watch = GS && GS->MatchPhase == EMatchPhase::Stoppage && Offender.IsValid() ? static_cast<const AActor*>(Offender.Get()) : Ball;
+			MoveTo(GetActorLocation(), Watch ? Watch->GetActorLocation() : GetActorLocation(), 250.f, DeltaSeconds);
 		}
 		break;
 	}
@@ -185,26 +307,25 @@ void ASoccerReferee::Tick(float DeltaSeconds)
 			Finish();
 			break;
 		}
-		FVector Target = ComputeCardSpot(O->GetActorLocation(), ApproachDistance);
-		Target.Z = GetActorLocation().Z;
-		const float ToTarget = FVector::Dist2D(GetActorLocation(), Target);
-		if (ToTarget < 80.f)
+		const FVector Target = ComputeCardSpot(O->GetActorLocation(), ApproachDistance);
+		MoveTo(Target, O->GetActorLocation(), 60.f, DeltaSeconds);
+		const bool bFacing = FVector::DotProduct(GetActorForwardVector(), (O->GetActorLocation() - GetActorLocation()).GetSafeNormal2D()) > 0.95f;
+		if (!bMoving && Speed < 20.f && bFacing)
 		{
 			ArriveAndShow();
 		}
 		else if (Now - RunInStart > RunInTimeout)
 		{
-			UE_LOG(LogSoccerReferee, Warning, TEXT("Referee: run-in timed out, teleporting to the offender"));
-			SetActorLocation(Target, false, nullptr, ETeleportType::TeleportPhysics);
+			UE_LOG(LogSoccerReferee, Warning, TEXT("Referee: run-in timed out %.0f cm short, showing the card from there"), FVector::Dist2D(GetActorLocation(), Target));
 			ArriveAndShow();
-		}
-		else
-		{
-			MoveToward(Target, ToTarget > 500.f);
 		}
 		break;
 	}
 	case EState::Showing:
+		if (const ASoccerCharacter* O = Offender.Get())
+		{
+			MoveTo(GetActorLocation(), O->GetActorLocation(), 60.f, DeltaSeconds); // stands, and keeps facing the offender
+		}
 		if (!bRaised && Now >= RaiseDeadline)
 		{
 			OnCardRaised();

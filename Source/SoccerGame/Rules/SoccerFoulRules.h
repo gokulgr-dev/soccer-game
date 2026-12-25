@@ -69,11 +69,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Referee")
 	FVector2f RefereeDistance = FVector2f(1500.f, 2000.f);
 
-	/** Play stays stopped this long after a foul with no card (s). */
+	/** After a foul with no card the camera cuts to the free kick no sooner than this (s), even if everyone is in place. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow", meta = (ClampMin = "0"))
 	float NoCardPauseSeconds = 1.5f;
 
-	/** Opponents are moved this far (cm) from the free-kick spot before play restarts. */
+	/** The wall, and every other opponent, stands at least this far (cm) from the free-kick spot until the kick. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow", meta = (ClampMin = "0"))
 	float FreeKickWallDistance = 400.f;
 
@@ -85,8 +85,8 @@ public:
 	bool bAIPlainContactIsFoul = false;
 
 	/**
-	 * After a free kick, a plain tackle that hits the player without the ball is not called for this long (s), so the taker can get
-	 * the ball away. Without it, opponents standing 4 m off lunge at once and the match loops foul, free kick, foul.
+	 * After a free kick, a plain tackle that hits the player without the ball is not called for this long (s), so play can
+	 * open up again. Without it, opponents standing 4 m off lunge at once and the match loops foul, free kick, foul.
 	 * Aggressive tackles and stomps are always called.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow", meta = (ClampMin = "0"))

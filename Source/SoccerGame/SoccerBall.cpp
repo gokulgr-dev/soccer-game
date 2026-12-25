@@ -38,13 +38,22 @@ ASoccerBall::ASoccerBall()
 
 void ASoccerBall::AttachToDribbler(ASoccerCharacter* Character)
 {
+	bDead = false;
 	Dribbler = Character;
 	LastToucher = Character;
 }
 
 void ASoccerBall::Release()
 {
+	bDead = false;
 	Dribbler = nullptr;
+}
+
+void ASoccerBall::SetDead(ASoccerCharacter* Taker)
+{
+	Release();
+	bDead = true;
+	DeadBallTaker = Taker;
 }
 
 void ASoccerBall::Kick(FVector Velocity, ASoccerCharacter* Kicker)
@@ -58,6 +67,10 @@ void ASoccerBall::Kick(FVector Velocity, ASoccerCharacter* Kicker)
 
 bool ASoccerBall::IsLockedOut(const ASoccerCharacter* Player) const
 {
+	if (bDead)
+	{
+		return !MayPlayDead(Player, DeadBallTaker.Get());
+	}
 	return Player == IgnoredKicker.Get() && GetWorld()->GetTimeSeconds() < IgnoreKickerUntil;
 }
 
@@ -92,6 +105,11 @@ void ASoccerBall::Tick(float DeltaSeconds)
 		Velocity.Z = Mesh->GetPhysicsLinearVelocity().Z; // gravity and bounces stay physical
 		Mesh->SetPhysicsLinearVelocity(Velocity);
 		return;
+	}
+
+	if (bDead)
+	{
+		return; // it lies still until the free kick is struck; not even the taker dribbles it
 	}
 
 	// Free ball: the nearest running player within reach takes it, unless it's travelling too fast to control.

@@ -5,6 +5,7 @@
 #include "SoccerGameState.h"
 #include "SoccerGameMode.h"
 #include "AI/SoccerFormation.h"
+#include "Rules/SoccerSetPieceComponent.h"
 #include "CanvasItem.h"
 #include "CanvasTypes.h"
 #include "Engine/Canvas.h"
@@ -418,6 +419,34 @@ void ASoccerHUD::DrawFoul(float Now)
 	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
 	if (GS->MatchPhase != EMatchPhase::Stoppage)
 	{
+		return;
+	}
+	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	if (GM && GM->SetPiece && GM->SetPiece->IsTaking())
+	{
+		const ASoccerCharacter* Taker = GM->SetPiece->GetTaker();
+		const FLinearColor Col = Taker ? TeamColor(Taker->Team) : White;
+		Slab(800.f, 150.f, 320.f, 46.f, 12.f, Ink, Ink);
+		Slab(800.f, 192.f, 320.f, 4.f, 1.f, Col, Col);
+		Label(TEXT("FREE KICK"), 966.f, 158.f, 28.f, White, 1, false);
+		const ASoccerPlayerController* PC = Cast<ASoccerPlayerController>(GetOwningPlayerController());
+		if (PC && GM->SetPiece->IsHumanAiming())
+		{
+			const float Y = Canvas->ClipY / S - 190.f;
+			auto Keys = [PC](const UInputAction* Action)
+			{
+				return FString::Printf(TEXT("%s / %s"), *ASoccerPlayerController::GetPromptLabel(PC->MappingContext, Action, false).ToString().ToUpper(),
+					*ASoccerPlayerController::GetPromptLabel(PC->MappingContext, Action, true).ToString());
+			};
+			const TPair<FString, const TCHAR*> Prompts[] = { { TEXT("A D / STICK"), TEXT("Aim") }, { Keys(PC->ShootAction), TEXT("Hold to shoot") }, { Keys(PC->PassAction), TEXT("Pass") } };
+			for (int32 i = 0; i < UE_ARRAY_COUNT(Prompts); ++i)
+			{
+				const float X = 960.f + (i - 1) * 270.f;
+				Slab(X - 125.f, Y - 12.f, 250.f, 66.f, 10.f, Ink, Ink);
+				Label(Prompts[i].Key, X, Y - 6.f, 26.f, Col, 1, false);
+				Label(Prompts[i].Value, X, Y + 24.f, 22.f, White, 1, false);
+			}
+		}
 		return;
 	}
 	const float In = EaseOut((Now - PhaseSince) / 0.25f);
