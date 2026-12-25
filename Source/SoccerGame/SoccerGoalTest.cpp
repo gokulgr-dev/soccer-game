@@ -33,9 +33,10 @@ bool FSoccerNetTest::RunTest(const FString& Parameters)
 			Velocity.Z -= 980.f / Fps;
 			Position += Velocity / Fps;
 			if (Position.Z < ASoccerGoal::BallRadius) { Position.Z = ASoccerGoal::BallRadius; Velocity.Z = FMath::Max(Velocity.Z, 0.f); }
+			const bool bInGoal = ASoccerGoal::IsHeldInGoal(Contacts, Last);
 			for (int32 P = 0; P < ASoccerGoal::NumPanels; ++P)
 			{
-				ASoccerGoal::StepNet(P, Contacts[P], Last, Position, Velocity, GetDefault<ASoccerGoal>()->NetStiffness, 1.f / Fps);
+				ASoccerGoal::StepNet(P, Contacts[P], bInGoal, Last, Position, Velocity, GetDefault<ASoccerGoal>()->NetStiffness, 1.f / Fps);
 			}
 			Deepest = FMath::Max(Deepest, Contacts[Panel].Depth);
 		}
@@ -60,7 +61,11 @@ bool FSoccerNetTest::RunTest(const FString& Parameters)
 				{
 					FVector Slant(-26.f, Y, 80.f);
 					Shoot(Slant, FVector(-2200.f, Across, Up), 0, Fps, 2.f);
-					Escaped += !ASoccerGoal::IsInGoal(Slant);
+					if (!ASoccerGoal::IsInGoal(Slant))
+					{
+						++Escaped;
+						AddInfo(FString::Printf(TEXT("out%s: from y %.0f, across %.0f, up %.0f: ends at %s"), *At, Y, Across, Up, *Slant.ToCompactString()));
+					}
 				}
 			}
 		}

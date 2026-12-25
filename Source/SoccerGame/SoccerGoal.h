@@ -80,6 +80,9 @@ public:
 	/** True once the whole ball is over the line, between the posts and under the bar. Local = goal-local ball centre. */
 	static bool IsInGoal(const FVector& Local);
 
+	/** True for a ball in the goal, also while it pushes the net out past the posts or the bar. For StepNet. */
+	static bool IsHeldInGoal(TConstArrayView<FSoccerNetContact> Contacts, const FVector& Local);
+
 	/** Outward direction of a net panel (goal-local). */
 	static FVector PanelOut(int32 Panel);
 
@@ -87,7 +90,7 @@ public:
 	 * Ball against one net panel for one frame. Previous is the goal-local centre last frame; Ball and Velocity are where physics put it
 	 * (it knows nothing of the net) and are corrected. Works from either side. Pure, for the test. Returns true while they touch.
 	 */
-	static bool StepNet(int32 Panel, FSoccerNetContact& Contact, const FVector& Previous, FVector& Ball, FVector& Velocity, float Stiffness, float DeltaSeconds);
+	static bool StepNet(int32 Panel, FSoccerNetContact& Contact, bool bInGoal, const FVector& Previous, FVector& Ball, FVector& Velocity, float Stiffness, float DeltaSeconds);
 
 	/** World <-> goal-local (see the class comment). */
 	FTransform GetGoalTransform() const;

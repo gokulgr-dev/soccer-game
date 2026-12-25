@@ -122,7 +122,12 @@ bool ASoccerGoal::IsInGoal(const FVector& Local)
 	return Local.X < -BallRadius && Local.X > -NetDepth - 150.f && FMath::Abs(Local.Y) < SoccerPitch::GoalHalfWidth && Local.Z < SoccerPitch::GoalHeight;
 }
 
-bool ASoccerGoal::StepNet(int32 Panel, FSoccerNetContact& Contact, const FVector& Previous, FVector& Ball, FVector& Velocity, float Stiffness, float DeltaSeconds)
+bool ASoccerGoal::IsHeldInGoal(TConstArrayView<FSoccerNetContact> InContacts, const FVector& Local)
+{
+	return IsInGoal(Local) || InContacts.ContainsByPredicate([](const FSoccerNetContact& Contact) { return Contact.Side > 0; });
+}
+
+bool ASoccerGoal::StepNet(int32 Panel, FSoccerNetContact& Contact, bool bInGoal, const FVector& Previous, FVector& Ball, FVector& Velocity, float Stiffness, float DeltaSeconds)
 {
 	const FPanel& P = Panels[Panel];
 	auto Beyond = [&P](const FVector& At) { return P.Out * (At[P.Axis] - P.Plane); }; // cm outside the panel, negative inside
@@ -139,7 +144,7 @@ bool ASoccerGoal::StepNet(int32 Panel, FSoccerNetContact& Contact, const FVector
 		}
 		const float Alpha = Before >= 0.f ? 0.f : Before / (Before - Now); // the moment it met the net within this frame
 		// A ball in the goal pushes one panel out and slides along it into the next: that corner is deeper than the net at rest.
-		if (!IsOnPanel(P.Axis, FMath::Lerp(Previous, Ball, Alpha), IsInGoal(Previous) ? 150.f : 0.f))
+		if (!IsOnPanel(P.Axis, FMath::Lerp(Previous, Ball, Alpha), bInGoal ? 150.f : 0.f))
 		{
 			return false;
 		}
@@ -190,13 +195,14 @@ void ASoccerGoal::Tick(float DeltaSeconds)
 		FVector Corrected = Now;
 		FVector Velocity = Goal.InverseTransformVectorNoScale(Ball->Mesh->GetPhysicsLinearVelocity());
 		float Deepest = 0.f;
+		const bool bInGoal = IsHeldInGoal(Contacts, LastBall);
 		bool bTouched = false;
 		for (int32 i = 0; i < NumPanels; ++i)
 		{
 			const bool bWasTouching = Contacts[i].Side != 0;
 			const float Impact = FMath::Abs(Velocity[Panels[i].Axis]);
 			const FVector Before = Corrected;
-			const bool bTouching = StepNet(i, Contacts[i], LastBall, Corrected, Velocity, NetStiffness, DeltaSeconds);
+			const bool bTouching = StepNet(i, Contacts[i], bInGoal, LastBall, Corrected, Velocity, NetStiffness, DeltaSeconds);
 			bTouched |= bTouching || bWasTouching || Before != Corrected;
 			if (!bTouching)
 			{
