@@ -1,6 +1,7 @@
 #include "Rules/SoccerSetPieceComponent.h"
 #include "AI/SoccerFormation.h"
 #include "Animation/AnimInstance.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Combat/SoccerCombatComponent.h"
 #include "Components/DecalComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -257,6 +258,7 @@ void USoccerSetPieceComponent::Begin(const FFoulCall& Call, ASoccerReferee* InRe
 	Stage = EStage::Setup;
 	StageTime = 0.f;
 	bReady = bWhistled = false;
+	DipTime = -1.f;
 	Taker.Reset();
 	Wall.Reset();
 	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
@@ -518,9 +520,22 @@ void USoccerSetPieceComponent::TickSetup(float DeltaTime)
 		bSet &= !Place.bKey || Place.bThere || !Place.Who.IsValid();
 	}
 	const float Pause = Mode && Mode->Fouls ? Mode->Fouls->GetRules().NoCardPauseSeconds : 0.f;
-	if (StageTime >= SetupSeconds || (bSet && StageTime >= Pause))
+	const ASoccerPlayerController* PC = GetHuman();
+	if (DipTime >= 0.f)
 	{
-		CutToKick();
+		DipTime += DeltaTime;
+		if (DipTime > DipSeconds)
+		{
+			CutToKick();
+		}
+	}
+	else if (StageTime >= SetupSeconds || (bSet && StageTime >= Pause))
+	{
+		DipTime = 0.f;
+		if (PC && PC->PlayerCameraManager)
+		{
+			PC->PlayerCameraManager->StartCameraFade(0.f, 1.f, DipSeconds, FLinearColor::Black, false, true);
+		}
 	}
 }
 
@@ -583,6 +598,7 @@ void USoccerSetPieceComponent::CutToKick()
 	DecideAt = WhistleDelay + (bHuman ? HumanSeconds : FMath::FRandRange(AIDecisionSeconds.X, AIDecisionSeconds.Y));
 	if (PC)
 	{
+		PC->PlayerCameraManager->SetManualCameraFade(1.f, FLinearColor::Black, false); // this frame is black; TickAiming opens it again
 		PC->CutToFreeKick(bHuman ? Kicker : nullptr);
 	}
 	UE_LOG(LogSoccerSetPiece, Display, TEXT("Free kick: %s on the ball at (%.0f, %.0f), %.0f cm from goal, wall of %d, %d placed on the cut, %s"), *Kicker->GetName(),
@@ -631,8 +647,19 @@ void USoccerSetPieceComponent::ChooseKick(bool bSetAim)
 	}
 }
 
+void USoccerSetPieceComponent::OpenDip()
+{
+	const ASoccerPlayerController* PC = GetHuman();
+	if (DipTime >= 0.f && PC && PC->PlayerCameraManager)
+	{
+		PC->PlayerCameraManager->StartCameraFade(1.f, 0.f, DipSeconds, FLinearColor::Black, false, false);
+	}
+	DipTime = -1.f;
+}
+
 void USoccerSetPieceComponent::TickAiming(float DeltaTime)
 {
+	OpenDip();
 	ASoccerCharacter* Kicker = Taker.Get();
 	if (!Kicker)
 	{
@@ -734,6 +761,7 @@ void USoccerSetPieceComponent::TickRunUp(float DeltaTime)
 
 void USoccerSetPieceComponent::OnKicked()
 {
+	OpenDip(); // nobody to take it: the cut never came
 	ReleasePlayers();
 	UpdateMarker(false);
 	const ASoccerBall* Ball = Taker.IsValid() ? Taker->GetBall() : nullptr;
@@ -818,6 +846,7 @@ void USoccerSetPieceComponent::Stop()
 		ReportProbe(TEXT("stopped early"));
 #endif
 	}
+	OpenDip(); // never leave the screen black
 	UpdateMarker(false);
 	Done.Unbind();
 	Stage = EStage::Idle;
@@ -840,12 +869,12 @@ void USoccerSetPieceComponent::UpdateMarker(bool bShow)
 	{
 		for (int32 i = 0; i < MarkerDots; ++i)
 		{
-			const float Size = i == MarkerDots - 1 ? 70.f : 20.f;
+			const float Size = i == MarkerDots - 1 ? 75.f : 30.f + 4.f * i; // further away they are drawn smaller: make up for it
 			Marker.Add(UGameplayStatics::SpawnDecalAtLocation(this, MarkerMaterial, FVector(40.f, Size, Size), Foul.Spot));
 		}
 	}
 	const ASoccerPlayerController* PC = bShow ? GetHuman() : nullptr;
-	const int32 Shown = PC ? 4 + FMath::RoundToInt(PC->GetShootCharge() * (MarkerDots - 5)) : 0;
+	const int32 Shown = PC ? 5 + FMath::RoundToInt(PC->GetShootCharge() * (MarkerDots - 6)) : 0;
 	for (int32 i = 0; i < Marker.Num(); ++i)
 	{
 		if (!Marker[i])
@@ -853,7 +882,7 @@ void USoccerSetPieceComponent::UpdateMarker(bool bShow)
 			continue;
 		}
 		bool bOn = i < Shown;
-		FVector At = Foul.Spot + AimDir * (110.f + 75.f * i);
+		FVector At = Foul.Spot + AimDir * (120.f + 110.f * i);
 		if (i == MarkerDots - 1)
 		{
 			// The ring: the team-mate a pass would go to.
@@ -894,8 +923,9 @@ void USoccerSetPieceComponent::Probe(UWorld* World, ELevelTick TickType, float D
 		return Local.X > 0.f && FMath::Abs(Local.Y) < Local.X * Tan + 60.f && FMath::Abs(Local.Z) < Local.X * Tan * 0.6f + 100.f;
 	};
 	// Only a real cut hides a move: the flag alone does not count if the picture stayed the same (a parked QA camera).
-	const bool bCut = PC->PlayerCameraManager->bGameCameraCutThisFrame
-		&& (FVector::Dist(Camera, ProbeCamera) > 200.f || FMath::Abs(FMath::FindDeltaAngleDegrees(View.Yaw, ProbeView.Yaw)) > 20.f);
+	const bool bBlack = PC->PlayerCameraManager->bEnableFading && PC->PlayerCameraManager->FadeAmount > 0.99f;
+	const bool bCut = bBlack || (PC->PlayerCameraManager->bGameCameraCutThisFrame
+		&& (FVector::Dist(Camera, ProbeCamera) > 200.f || FMath::Abs(FMath::FindDeltaAngleDegrees(View.Yaw, ProbeView.Yaw)) > 20.f));
 	auto Check = [&](AActor* Actor)
 	{
 		const FVector Now = Actor->GetActorLocation();
@@ -931,7 +961,7 @@ void USoccerSetPieceComponent::ReportProbe(const TCHAR* How)
 	if (bProbing)
 	{
 		bProbing = false;
-		UE_LOG(LogSoccerSetPiece, Display, TEXT("FreeKickProbe RESULT (%s): %d jumps over 100 cm on screen, %d off screen, %d hidden by the camera cut, %.1f s from whistle to kick, card %d"),
+		UE_LOG(LogSoccerSetPiece, Display, TEXT("FreeKickProbe RESULT (%s): %d jumps over 100 cm on screen, %d off screen, %d hidden while the screen was black or cut, %.1f s from whistle to kick, card %d"),
 			How, ProbeJumps, ProbeUnseen, ProbePlaced, GetWorld()->GetTimeSeconds() - ProbeStart, static_cast<int32>(Foul.Card));
 	}
 }

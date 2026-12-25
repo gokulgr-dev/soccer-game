@@ -1,6 +1,8 @@
 #include "Referee/SoccerReferee.h"
 #include "AI/SoccerFormation.h"
 #include "Animation/AnimMontage.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -15,6 +17,10 @@
 #include "UObject/ConstructorHelpers.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerReferee, Log, All);
+
+#if !UE_BUILD_SHIPPING
+static TAutoConsoleVariable<int32> CVarRefereeCam(TEXT("Soccer.RefereeCam"), 0, TEXT("QA: 1 = the camera stays beside the referee and his speed is logged ten times a second."));
+#endif
 
 ASoccerReferee::ASoccerReferee()
 {
@@ -87,6 +93,17 @@ float ASoccerReferee::StepSpeed(float Speed, float Distance, float DeltaSeconds,
 	return FMath::FInterpConstantTo(Speed, Want, DeltaSeconds, Want > Speed ? SpeedUp : SlowDown);
 }
 
+FVector ASoccerReferee::StepSteer(const FVector& Current, const FVector& Wanted, float Speed, float Distance, float DeltaSeconds)
+{
+	if (Current.IsNearlyZero())
+	{
+		return Wanted;
+	}
+	// The closer the target for his speed, the tighter the turn: with a fixed rate he would circle a spot he cannot turn in to.
+	const float Rate = 5.f + 4.f * Speed / FMath::Max(Distance, 10.f);
+	return FMath::Lerp(Current, Wanted, 1.f - FMath::Exp(-Rate * DeltaSeconds)).GetSafeNormal2D(UE_SMALL_NUMBER, Wanted);
+}
+
 FVector ASoccerReferee::StepOffLine(const FVector& Spot, const FVector& A, const FVector& B, float Clearance)
 {
 	const FVector Flat(1.f, 1.f, 0.f);
@@ -132,6 +149,35 @@ FVector ASoccerReferee::FollowSpot(const ASoccerBall& Ball, const FVector2f& Ban
 	return Spot;
 }
 
+#if !UE_BUILD_SHIPPING
+void ASoccerReferee::TickDebugCamera()
+{
+	APlayerController* PC = CVarRefereeCam.GetValueOnGameThread() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	if (!PC)
+	{
+		return;
+	}
+	if (!DebugCamera)
+	{
+		DebugCamera = GetWorld()->SpawnActor<ACameraActor>();
+		DebugCamera->GetCameraComponent()->SetFieldOfView(50.f);
+	}
+	const FVector At = GetActorLocation() + FVector(0.f, -620.f, 130.f);
+	DebugCamera->SetActorLocationAndRotation(At, (GetActorLocation() - At).Rotation());
+	if (PC->GetViewTarget() != DebugCamera)
+	{
+		PC->SetViewTarget(DebugCamera);
+	}
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Now >= NextDebugLog)
+	{
+		NextDebugLog = Now + 0.1f;
+		UE_LOG(LogSoccerReferee, Display, TEXT("RefereeCam: %.1f s, %.0f cm/s, asked %.0f, moving %.0f deg off his facing"), Now, GetVelocity().Size2D(), Speed,
+			GetVelocity().Size2D() > 5.f ? FMath::Abs(FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw, GetVelocity().Rotation().Yaw)) : 0.0);
+	}
+}
+#endif
+
 void ASoccerReferee::StandAt(const FVector& Spot, const FVector& Look)
 {
 	bHasStand = true;
@@ -160,6 +206,7 @@ void ASoccerReferee::MoveTo(const FVector& Target, const FVector& Look, float St
 {
 	const FVector To = (Target - GetActorLocation()) * FVector(1.f, 1.f, 0.f);
 	const float Dist = To.Size();
+	Speed = FMath::Min(Speed, GetVelocity().Size2D() + SpeedUp * 0.2f); // blocked by someone: pick up speed again from what he really does
 	bMoving = Dist > (bMoving ? 35.f : StartDistance);
 	bFacingRun = bMoving && Dist > (bFacingRun ? 450.f : 900.f);
 
@@ -168,17 +215,19 @@ void ASoccerReferee::MoveTo(const FVector& Target, const FVector& Look, float St
 		TArray<FVector> Players;
 		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 		{
-			if (*It != this && *It != Offender.Get())
+			if (*It != this)
 			{
 				Players.Add(It->GetActorLocation());
 			}
 		}
 		const FVector Wanted = USoccerSetPieceComponent::SteerAround(GetActorLocation(), Target, Players);
-		SteerDir = SteerDir.IsNearlyZero() ? Wanted : FMath::Lerp(SteerDir, Wanted, 1.f - FMath::Exp(-5.f * DeltaSeconds)).GetSafeNormal2D(UE_SMALL_NUMBER, Wanted);
+		SteerDir = StepSteer(SteerDir, Wanted, Speed, Dist, DeltaSeconds);
 	}
 	// A new target behind him: slow to a walk through the turn instead of skidding round at full speed.
 	const bool bTurning = Speed > GaitSpeeds.X && FVector::DotProduct(GetVelocity().GetSafeNormal2D(), To.GetSafeNormal()) < 0.2f;
-	Speed = StepSpeed(Speed, !bMoving ? 0.f : (bTurning ? FMath::Min(Dist, 300.f) : Dist), DeltaSeconds, GaitSpeeds, SpeedUp, SlowDown);
+	// To a card he hurries: he runs until the last few metres and jogs those.
+	const FVector Gaits = State == EState::RunningIn ? FVector(GaitSpeeds.Y, GaitSpeeds.Z, GaitSpeeds.Z) : GaitSpeeds;
+	Speed = StepSpeed(Speed, !bMoving ? 0.f : (bTurning ? FMath::Min(Dist, 300.f) : Dist), DeltaSeconds, Gaits, SpeedUp, SlowDown);
 	if (Speed > 1.f)
 	{
 		AddMovementInput(SteerDir, Speed / FMath::Max(GetCharacterMovement()->MaxWalkSpeed, 1.f));
@@ -275,6 +324,9 @@ void ASoccerReferee::Finish()
 void ASoccerReferee::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+#if !UE_BUILD_SHIPPING
+	TickDebugCamera();
+#endif
 	const float Now = GetWorld()->GetTimeSeconds();
 	switch (State)
 	{

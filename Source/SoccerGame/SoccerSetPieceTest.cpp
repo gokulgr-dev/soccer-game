@@ -133,6 +133,21 @@ bool FSoccerRefereeMovementTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("A middling one is a jog"), Start != 800.f || (Top > Gaits.X && Top <= Gaits.Y + 1.f));
 		TestTrue(TEXT("A long one is a sprint"), Start < 2000.f || Top > 550.f);
 	}
+	// Running past a spot beside him he turns in to it instead of circling it (seen in game: 3 s round the card spot).
+	for (const FVector& Target : { FVector(120.f, 100.f, 0.f), FVector(-200.f, 60.f, 0.f), FVector(0.f, 300.f, 0.f) })
+	{
+		FVector At = FVector::ZeroVector, Dir(1.f, 0.f, 0.f);
+		float Speed = 340.f, Seconds = 0.f;
+		while (FVector::Dist2D(At, Target) > 35.f && Seconds < 10.f)
+		{
+			const float Dist = FVector::Dist2D(At, Target);
+			Speed = ASoccerReferee::StepSpeed(Speed, Dist, Dt, FVector(340.f, 600.f, 600.f), Up, Down);
+			Dir = ASoccerReferee::StepSteer(Dir, (Target - At).GetSafeNormal2D(), Speed, Dist, Dt);
+			At += Dir * Speed * Dt;
+			Seconds += Dt;
+		}
+		TestTrue(FString::Printf(TEXT("He reaches a spot beside or behind him without circling it (%.1f s)"), Seconds), Seconds < 2.5f);
+	}
 	TestTrue(TEXT("Told to stop, he slows down instead of freezing"), ASoccerReferee::StepSpeed(600.f, 0.f, Dt, Gaits, Up, Down) > 500.f);
 
 	for (const FVector& Spot : Spots)

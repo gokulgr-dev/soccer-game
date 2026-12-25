@@ -64,7 +64,7 @@ public:
 
 	/** A run-in that takes longer than this (s) ends where he is: he shows the card from there, so the match cannot hang on a blocked referee. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee", meta = (ClampMin = "1"))
-	float RunInTimeout = 8.f;
+	float RunInTimeout = 9.f;
 
 	/** Runs to the offender, shows Card, then calls OnFinished. At most one sequence at a time; a second call is ignored. */
 	void StartCardSequence(ASoccerCharacter* Offender, ECardType Card, FSimpleDelegate OnFinished);
@@ -89,6 +89,9 @@ public:
 
 	/** The speed for the next frame: towards the gait that suits Distance, no faster than SpeedUp / SlowDown allow, braking in time to stop there. */
 	static float StepSpeed(float Speed, float Distance, float DeltaSeconds, const FVector& Gaits, float SpeedUp, float SlowDown);
+
+	/** The direction for the next frame, turning smoothly from Current to Wanted, and tightly enough to reach a target Distance away. */
+	static FVector StepSteer(const FVector& Current, const FVector& Wanted, float Speed, float Distance, float DeltaSeconds);
 
 	/** Spot moved sideways until it is Clearance away from the line A-B (a passing lane, or one player when A = B). */
 	static FVector StepOffLine(const FVector& Spot, const FVector& A, const FVector& B, float Clearance);
@@ -131,6 +134,11 @@ private:
 	bool bFacingRun = false;      // a long run: he turns and runs; short of that he keeps facing the ball
 	FVector SteerDir = FVector::ZeroVector;
 	bool bHasStand = false;
+#if !UE_BUILD_SHIPPING
+	void TickDebugCamera();
+	class ACameraActor* DebugCamera = nullptr;
+	float NextDebugLog = 0.f;
+#endif
 	FVector StandSpot = FVector::ZeroVector;
 	FVector StandLook = FVector::ZeroVector;
 

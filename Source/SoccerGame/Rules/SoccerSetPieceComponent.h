@@ -39,6 +39,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Set piece", meta = (ClampMin = "0"))
 	float SetupSeconds = 3.f;
 
+	/** The cut to the kick is a dip to black, this long (s) each way: whoever is late is put on his place while the screen is black.
+	 * A hard cut does not hide that when the camera already stood behind the ball. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Set piece", meta = (ClampMin = "0.05"))
+	float DipSeconds = 0.2f;
+
 	/** From the cut to the referee's whistle (s): time to read the picture. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Set piece", meta = (ClampMin = "0"))
 	float WhistleDelay = 0.5f;
@@ -175,6 +180,7 @@ private:
 	void StartRunUp(bool bShoot, float Charge);
 	void OnKicked();
 	void ReleasePlayers() const;
+	void OpenDip();
 	void UpdateMarker(bool bShow);
 	FVector Plant() const;
 	ASoccerPlayerController* GetHuman() const;
@@ -195,6 +201,7 @@ private:
 	float KickCharge = 0.f;
 	bool bReady = false;
 	bool bWhistled = false;
+	float DipTime = -1.f; // since the dip to black began; negative = no dip
 	bool bKickIsShot = false;
 	FVector LastBall = FVector::ZeroVector; // ball position last frame, for the wall
 

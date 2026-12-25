@@ -94,7 +94,7 @@ public:
 
 	/** A foul stoppage that has not ended after this long (s) is ended anyway, so a stuck referee cannot hang the match. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow", meta = (ClampMin = "1"))
-	float MaxStoppageSeconds = 20.f; // run-in timeout 8 + card montage ~3 + hold 2.5, with room to spare
+	float MaxStoppageSeconds = 20.f; // run-in timeout 9 + card montage ~3 + hold 2.5, with room to spare
 
 	/** Foul and card for a tackle. PriorCard is the offender's card before this tackle. Pure, so the tests can run it without a world. */
 	FFoulVerdict Judge(const FTackleReport& Report, ECardType PriorCard) const;

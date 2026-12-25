@@ -321,6 +321,7 @@ private:
 	USoccerSetPieceComponent* GetSetPiece() const;
 	bool bFreeKickCamera = false;
 	float FreeKickTestTime = 0.f;
+	int32 FreeKickTestCount = 0;
 	float ExtraDistance = 0.f; // on top of BehindDistance; runs out after a free kick
 	FRotator LookView = FRotator::ZeroRotator;
 	FVector LookPivot = FVector::ZeroVector;
