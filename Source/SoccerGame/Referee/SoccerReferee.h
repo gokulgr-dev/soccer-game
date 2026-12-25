@@ -108,6 +108,7 @@ public:
 	 */
 	static bool ComputeFollowTarget(const FVector& Referee, const FVector& Ball, const FVector2f& Band, FVector& OutTarget);
 
+	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
@@ -137,6 +138,7 @@ private:
 #if !UE_BUILD_SHIPPING
 	void TickDebugCamera();
 	class ACameraActor* DebugCamera = nullptr;
+	TWeakObjectPtr<AActor> DebugReturnTo; // what the player saw before
 	float NextDebugLog = 0.f;
 #endif
 	FVector StandSpot = FVector::ZeroVector;

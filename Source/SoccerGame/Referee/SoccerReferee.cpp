@@ -27,7 +27,6 @@ ASoccerReferee::ASoccerReferee()
 	bIsReferee = true;
 	AutoPossessAI = EAutoPossessAI::Disabled; // driven from Tick, never by an AI controller
 	GetCharacterMovement()->bRunPhysicsWithNoController = true; // otherwise AddMovementInput does nothing without a controller
-	RunSpeed = GaitSpeeds.Z; // his top speed: MoveTo asks for a share of it
 	GetCharacterMovement()->bOrientRotationToMovement = false; // MoveTo turns him: he backs off and side-steps with his eyes on the ball
 	AIForcedLOD = 1; // the card cut gets close; the referee is the one character that must not drop to the far LOD
 	bHideGroomOnAI = false;
@@ -46,6 +45,12 @@ ASoccerReferee::ASoccerReferee()
 	}
 	YellowCardMaterial = Yellow.Object;
 	RedCardMaterial = Red.Object;
+}
+
+void ASoccerReferee::BeginPlay()
+{
+	RunSpeed = GaitSpeeds.Z; // his top speed: MoveTo asks for a share of it. Here, not in the constructor: a Blueprint may change the gaits
+	Super::BeginPlay();
 }
 
 bool ASoccerReferee::ComputeFollowTarget(const FVector& Referee, const FVector& Ball, const FVector2f& Band, FVector& OutTarget)
@@ -152,13 +157,20 @@ FVector ASoccerReferee::FollowSpot(const ASoccerBall& Ball, const FVector2f& Ban
 #if !UE_BUILD_SHIPPING
 void ASoccerReferee::TickDebugCamera()
 {
-	APlayerController* PC = CVarRefereeCam.GetValueOnGameThread() ? GetWorld()->GetFirstPlayerController() : nullptr;
-	if (!PC)
+	APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (!PC || !CVarRefereeCam.GetValueOnGameThread())
 	{
+		if (PC && DebugCamera)
+		{
+			PC->SetViewTarget(DebugReturnTo.Get()); // none: the engine picks the pawn
+			DebugCamera->Destroy();
+			DebugCamera = nullptr;
+		}
 		return;
 	}
 	if (!DebugCamera)
 	{
+		DebugReturnTo = PC->GetViewTarget();
 		DebugCamera = GetWorld()->SpawnActor<ACameraActor>();
 		DebugCamera->GetCameraComponent()->SetFieldOfView(50.f);
 	}
@@ -215,7 +227,7 @@ void ASoccerReferee::MoveTo(const FVector& Target, const FVector& Look, float St
 		TArray<FVector> Players;
 		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 		{
-			if (*It != this)
+			if (*It != this && FVector::Dist2D(It->GetActorLocation(), Target) > 90.f) // someone on the spot itself cannot be avoided: walk up to him, not round him
 			{
 				Players.Add(It->GetActorLocation());
 			}
@@ -362,8 +374,11 @@ void ASoccerReferee::Tick(float DeltaSeconds)
 		const FVector Target = ComputeCardSpot(O->GetActorLocation(), ApproachDistance);
 		MoveTo(Target, O->GetActorLocation(), 60.f, DeltaSeconds);
 		const bool bFacing = FVector::DotProduct(GetActorForwardVector(), (O->GetActorLocation() - GetActorLocation()).GetSafeNormal2D()) > 0.95f;
-		if (!bMoving && Speed < 20.f && bFacing)
+		// Two bodies touch at 68 cm: if someone is on the spot, next to him is there.
+		const bool bThere = (!bMoving && Speed < 20.f) || (FVector::Dist2D(GetActorLocation(), Target) < 90.f && GetVelocity().Size2D() < 20.f);
+		if (bThere && bFacing)
 		{
+			Speed = 0.f;
 			ArriveAndShow();
 		}
 		else if (Now - RunInStart > RunInTimeout)
