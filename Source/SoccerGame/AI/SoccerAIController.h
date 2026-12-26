@@ -74,15 +74,11 @@ public:
 
 	/** The carrier shoots from this far (cm) when facing the goal with no opponent in the way of the ball. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
-	float ShootRange = 1200.f;
+	float ShootRange = 2000.f;
 
 	/** The carrier passes when an opponent is this close (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
 	float PressRadius = 250.f;
-
-	/** How hard the AI shoots, 0..1 as a held Shoot button: picked at random per shot, softer than a full charge so the keeper has a chance. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI")
-	FVector2f ShotCharge = FVector2f(0.1f, 0.5f);
 
 	/** An unpressed carrier looks for a pass up the pitch after this long (s) on the ball. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))

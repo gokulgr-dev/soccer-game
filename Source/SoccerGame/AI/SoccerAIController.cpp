@@ -675,7 +675,7 @@ void ASoccerAIController::ActCarry(ASoccerCharacter& Me)
 
 	// A shot needs room to swing: not with an opponent at his feet, unless the goal is right there.
 	if (!bBuildUp && GoalDist <= ShootRange && (FoeDist > 120.f || GoalDist < 600.f) && FVector::DotProduct(Me.GetActorForwardVector(), Dir) > 0.7f
-		&& (GoalDist < 800.f || LaneGap(At, Goal->GetActorLocation(), FoesAt) > 100.f) && Me.Shoot(FMath::FRandRange(ShotCharge.X, ShotCharge.Y), Dir))
+		&& (GoalDist < 800.f || LaneGap(At, Goal->GetActorLocation(), FoesAt) > 100.f) && Me.Shoot(0.8f, Dir))
 	{
 		return;
 	}
