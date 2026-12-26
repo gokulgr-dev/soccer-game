@@ -29,8 +29,8 @@ FORWARD = {
     ("Cat", "Run"): ("AS_Cat_SH14_Cat_r1", (12, 38), 26, 12, dict(bob=1.5, hop=2.5, arms=1.35, lean=-6, look=6)),
     ("Cat", "Sprint"): ("AS_Cat_SH01_Cat_r0", (287, 332), 287, 22, dict(reach=1.1, hop=2., lean=-10, look=4)),
     ("Duck", "Walk"): ("AS_Duck_SH38_Duck", (28, 58), 30, 28, dict(roll=8, sway=6, armout=14, arms=1.3, hop=1., width=3)),
-    ("Duck", "Run"): ("AS_Duck_SH18_Duck", (21, 90), 45, 11.5, dict(roll=6, sway=4, armout=10, hop=1.5, width=2)),
-    ("Duck", "Sprint"): ("AS_Duck_SH18_Duck", (21, 90), 57, 11.3, dict(reach=1.05, lean=5, look=4, roll=4.5, sway=2.5, armout=6, hop=2, width=1)),
+    ("Duck", "Run"): ("AS_Duck_SH18_Duck", (21, 90), 45, 11.5, dict(roll=6, sway=4, armout=-6, arms=.55, elbow=45, hop=1.5, width=2)),
+    ("Duck", "Sprint"): ("AS_Duck_SH18_Duck", (21, 90), 57, 11.3, dict(reach=1.05, lean=5, look=12, roll=4.5, sway=2.5, armout=-4, arms=.65, elbow=40, hop=2, width=1)),
 }
 STAND = (268, 48)  # first frame and length of the ready stance in AS_<Char>_OffensiveIdle
 SIDE = ((-90, "L90", "StrafeL"), (90, "R90", "StrafeR"), (180, "B", "JogBack"), (-135, "BL", "JogBackDiag2"), (135, "BR", "JogBackDiag"))
@@ -159,10 +159,22 @@ def solve_leg(T, Q, q, ix, par, side, ankle, foot_q):
     return reached
 
 
+def face_ahead(shot, lt, lq, keep):
+    """The shots look at the ball or at another player, once every cycle: a loop would shake its head. Keeps only this part of the look aside."""
+    ix, par = shot.ix, shot.par
+    Q, ref_Q = fk(lt, lq, par)[1], fk(shot.ref_t[None], shot.ref_q[None], par)[1][0]
+    neck, head = ix["neck_01"], ix["head"]
+    v = qrot(Q[:, head], qrot(qinv(ref_Q[head]), Y))
+    aside = np.degrees(np.arctan2(-v[:, 0], v[:, 1]))
+    half, full = qaxis(Z, -aside * (1 - keep) / 2), qaxis(Z, -aside * (1 - keep))
+    lq[:, neck] = qmul(qinv(Q[:, par[neck]]), qmul(half, Q[:, neck]))
+    lq[:, head] = qmul(qinv(qmul(half, Q[:, par[head]])), qmul(full, Q[:, head]))
+
+
 def build(shot, start, length, speed, secs, head=0., turn=False, duty=.3, drop=0., reach=1., bob=1., hop=0., roll=0., sway=0.,
-          width=0., lean=0., look=0., arms=1., armout=0.):
+          width=0., lean=0., look=0., arms=1., armout=0., elbow=0., aside=.2):
     """One loop. head: travel direction, deg, + = right. turn: the hips face the travel and the chest stays forward.
-    duty: part of the cycle a foot is down. drop, hop, sway, width: cm. roll, lean, look (head up), armout: deg. reach, bob, arms: times the shot's own."""
+    duty: part of the cycle a foot is down. drop, hop, sway, width: cm. roll, lean, look (head up), armout, elbow (more bend): deg. reach, bob, arms, aside (looking sideways): times the shot's own."""
     k, ix, par, n = shot.k, shot.ix, shot.par, 2 * int(round(secs * FPS / 2))  # even: the engine resamples to 30 fps
     pt, pq, lt, lq = shot.cycle(start, length or shot.last, n)
     mean = pt[:-1].mean(0)  # the capsule moves steadily: keep only part of the shot's own surge and sway
@@ -227,6 +239,15 @@ def build(shot, start, length, speed, secs, head=0., turn=False, duty=.3, drop=0
             axis = d[:, :3] / np.maximum(np.linalg.norm(d[:, :3], axis=1, keepdims=True), 1e-6)
             lq[:, ix[bone]] = qmul(m, np.concatenate([np.sin(angle * arms / 2)[:, None] * axis, np.cos(angle * arms / 2)[:, None]], 1))
 
+    if elbow:  # the retarget to the Duck's longer arm straightens its elbow
+        T = pose()[0]
+        for s in "lr":
+            upper, fore = T[:, ix["lowerarm_" + s]] - T[:, ix["upperarm_" + s]], T[:, ix["hand_" + s]] - T[:, ix["lowerarm_" + s]]
+            hinge = np.cross(upper, fore)
+            turn_bone("lowerarm_" + s, hinge / np.linalg.norm(hinge, axis=1, keepdims=True), elbow)
+    pose()
+    face_ahead(shot, lt, lq, aside)
+
     half, miss, tilt, down = duty * secs / 2, 0., 0., {}
     for s, out in (("l", 1), ("r", -1)):
         fo, ba, th, ca = (ix[b + "_" + s] for b in ("foot", "ball", "thigh", "calf"))
@@ -286,6 +307,7 @@ def stand(shot, start, length):
     pt[:, 2] *= .97  # soft knees, and room for both feet to reach
     lt[:, shot.root], lq[:, shot.root] = 0, shot.lq[0, shot.root]
     lt[:, shot.pel], lq[:, shot.pel] = pt, pq
+    face_ahead(shot, lt, lq, .4)
     ref_T = fk(shot.ref_t[None], shot.ref_q[None], shot.par)[0][0]
     miss = 0.
     for s in "lr":
