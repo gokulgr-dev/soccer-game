@@ -85,7 +85,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerAISprintTest, "SoccerGame.AI.WantsSprint
 
 bool FSoccerAISprintTest::RunTest(const FString& Parameters)
 {
-	auto Wants = &ASoccerAIController::WantsSprint;
+	auto Wants = [](bool bSprinting, bool bAsked, float Distance, float Held, bool bUrgent = false) { return ASoccerAIController::WantsSprint(bSprinting, bAsked, Distance, Held, bUrgent); };
 	TestTrue(TEXT("Far away: sprints"), Wants(false, true, 1500.f, 10.f));
 	TestFalse(TEXT("Not asked to: jogs"), Wants(false, false, 1500.f, 10.f));
 	TestFalse(TEXT("In the gap, jogging: keeps jogging"), Wants(false, true, 400.f, 10.f));
@@ -94,15 +94,19 @@ bool FSoccerAISprintTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Just started: holds the sprint"), Wants(true, false, 100.f, 0.1f));
 	TestFalse(TEXT("Just stopped: holds the jog"), Wants(false, true, 1500.f, 0.1f));
 
+	TestTrue(TEXT("Going for the ball: off at once, over a short distance too"), Wants(false, true, 400.f, 0.1f, true));
+	TestFalse(TEXT("...but not for a step or two"), Wants(false, true, 200.f, 10.f, true));
+
 	// A target wobbling around any distance for 10 s changes the pace once at most, not every frame.
-	for (float Middle = 100.f; Middle <= 900.f; Middle += 50.f)
+	for (float Middle = 100.f; Middle <= 900.f; Middle += 25.f)
 	{
+		const bool bUrgent = FMath::Fmod(Middle, 50.f) > 0.f; // both kinds of run
 		bool bSprint = false;
 		float Held = 10.f;
 		int32 Changes = 0;
 		for (int32 i = 0; i < 600; ++i, Held += 1.f / 60.f)
 		{
-			if (Wants(bSprint, true, Middle + (i % 2 ? 40.f : -40.f), Held) != bSprint)
+			if (Wants(bSprint, true, Middle + (i % 2 ? 40.f : -40.f), Held, bUrgent) != bSprint)
 			{
 				bSprint = !bSprint;
 				Held = 0.f;
@@ -179,6 +183,15 @@ bool FSoccerAIPositionTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("An opponent in the lane: the other one"), AI::ChoosePass(Zero, 1.f, Mates, { FVector(500, 0, 0) }, 300.f), 1);
 	TestEqual(TEXT("Attacking the other way: the man behind is ahead"), AI::ChoosePass(Zero, -1.f, Mates, {}, 300.f), 2);
 	TestEqual(TEXT("All marked: no pass"), AI::ChoosePass(Zero, 1.f, { FVector(1000, 0, 0) }, { FVector(1100, 0, 0) }, 300.f), INDEX_NONE);
+
+	// Marking: two defenders never take the same man while another is free.
+	const FVector Left(-1500, -900, 0), Right(-1500, 900, 0);
+	const TArray<FVector> Two = { FVector(-1000, -100, 0), FVector(1500, 0, 0) };
+	TestEqual(TEXT("The closer defender takes the near man"), AI::ChooseMark(Left, { Right }, Two), 0);
+	TestEqual(TEXT("...and the other one the man left over"), AI::ChooseMark(Right, { Left }, Two), 1);
+	TestEqual(TEXT("On his own he takes the near man"), AI::ChooseMark(Right, {}, Two), 0);
+	TestEqual(TEXT("One man, already marked"), AI::ChooseMark(Right, { Left }, { Two[0] }), INDEX_NONE);
+	TestNotEqual(TEXT("A tie: one each"), AI::ChooseMark(Left, { Right }, { FVector(0, 0, 0), FVector(900, 0, 0) }), AI::ChooseMark(Right, { Left }, { FVector(0, 0, 0), FVector(900, 0, 0) }));
 
 	// Support: away from opponents and team-mates, without dithering.
 	const TArray<FVector> Spots = { FVector(1000, 300, 0), FVector(1000, 1000, 0) };

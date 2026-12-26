@@ -49,8 +49,11 @@ public:
 	/** The last goal scorer, for the camera cut onto the celebration (SEN-115). */
 	TWeakObjectPtr<ASoccerCharacter> LastScorer;
 
-	/** World time of the last kickoff whistle (s). The AI builds up for a while after it, and the player's control stays put. */
+	/** World time of the last kickoff whistle (s). The player's control stays put for a while after it. */
 	float LastKickoffTime = -1000.f;
+
+	/** The team that kicked off is still playing out from it: true until the other side touches the ball. */
+	bool bBuildUp = false;
 
 	/** Whoever takes this kickoff, until his first touch: a pass. */
 	TWeakObjectPtr<ASoccerCharacter> KickoffTaker;

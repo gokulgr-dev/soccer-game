@@ -72,7 +72,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
 	float AggressiveTackleChance = 0.1f;
 
-	/** The carrier shoots from this far (cm) when facing the goal with no opponent in the way. */
+	/** The carrier shoots from this far (cm) when facing the goal with no opponent in the way of the ball. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
 	float ShootRange = 1200.f;
 
@@ -88,7 +88,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
 	float MaxCarrySeconds = 3.5f;
 
-	/** For this long (s) after a kickoff whistle both teams build up: they keep the ball near halfway and don't shoot. */
+	/** After a kickoff the kicking team keeps the ball round halfway, for this long (s) at most: only until the other side has it, a man reaches the final third or just the keeper is left ahead of him. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
 	float BuildUpSeconds = 15.f;
 
@@ -155,10 +155,10 @@ public:
 	static EAIState ChooseState(const FAIContext& Context);
 	/** The closer one chases; an exact tie goes to the lower name, so two team-mates never both chase or both hold back. */
 	static bool WinsChase(float MyDistSq, const FString& MyName, float OtherDistSq, const FString& OtherName);
-	/** SEN-184: sprint with a gap between the on and off distance (cm) and a minimum hold (s), so the speed never flickers. */
 	/** One step of a turn toward an angle Delta (deg) away: eased in and out, at most MaxRate (deg/s). Rate is the turning speed it carries over. Returns the step (deg). */
 	static float EaseTurn(float Delta, float& Rate, float MaxRate, float Ease, float DeltaSeconds);
-	static bool WantsSprint(bool bSprinting, bool bAsked, float Distance, float HeldSeconds);
+	/** SEN-184: sprint with a gap between the on and off distance (cm) and a minimum hold (s), so the speed never flickers. A man going for the ball (bUrgent) sets off at once, over a short distance too. */
+	static bool WantsSprint(bool bSprinting, bool bAsked, float Distance, float HeldSeconds, bool bUrgent = false);
 	/** The line both defenders hold, as progress up the pitch (cm from halfway, own goal line = -HalfLength), for a ball at BallProgress. */
 	static float DefensiveLine(float BallProgress, bool bTeamHasBall);
 	/** Where a man running at Speed (cm/s) first meets something that moves at Velocity and slows by Damping (1/s): the ball, or a carrier with 0. */
@@ -171,6 +171,9 @@ public:
 	static int32 ChoosePass(const FVector& From, float AttackSign, const TArray<FVector>& Mates, const TArray<FVector>& Foes, float MinGain);
 	/** The place with the most room and the clearest lane from the carrier. Current (or INDEX_NONE) gets a head start, so nobody dithers between two. */
 	static int32 ChooseSupportSpot(const FVector& Carrier, const TArray<FVector>& Spots, const TArray<FVector>& Foes, const TArray<FVector>& Mates, int32 Current);
+
+	/** The opponent this defender marks: the one closest to his slot, unless another defender's slot (Others) is closer to that man and he is closest for him too. INDEX_NONE = nobody left. */
+	static int32 ChooseMark(const FVector& Slot, const TArray<FVector>& Others, const TArray<FVector>& Foes);
 
 private:
 	void Decide(ASoccerCharacter& Me);

@@ -374,6 +374,7 @@ void ASoccerGameMode::BeginPlaying()
 	{
 		SetCharactersFrozen(false);
 		LastKickoffTime = GetWorld()->GetTimeSeconds();
+		bBuildUp = true;
 		GS->BroadcastMatchEvent(EMatchEvent::Whistle, SoccerPitch::CentreSpot);
 		GS->SetMatchPhase(EMatchPhase::Playing);
 	}
@@ -646,6 +647,10 @@ void ASoccerGameMode::Tick(float DeltaSeconds)
 		}
 	}
 	ASoccerBall* Ball = GS && GS->MatchPhase == EMatchPhase::Playing ? GetBall() : nullptr;
+	if (Ball && Ball->LastToucher.IsValid() && Ball->LastToucher->Team != PendingKickoffTeam) // StartKickoff set it to the team kicking off
+	{
+		bBuildUp = false;
+	}
 	FVector Spot, Inward;
 	if (!Ball || !ComputeOutOfBounds(Ball->GetActorLocation(), Spot, Inward))
 	{
