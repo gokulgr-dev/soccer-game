@@ -5,6 +5,7 @@
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
 #include "SoccerCharacter.h"
+#include "SoccerGameMode.h"
 
 ASoccerBall::ASoccerBall()
 {
@@ -40,11 +41,25 @@ void ASoccerBall::AttachToDribbler(ASoccerCharacter* Character)
 {
 	Dribbler = Character;
 	LastToucher = Character;
+	PassTarget = nullptr;
+}
+
+ASoccerCharacter* ASoccerBall::GetReceiver() const
+{
+	ASoccerCharacter* To = PassTarget.Get();
+	const FVector Velocity = Mesh->GetPhysicsLinearVelocity();
+	return To && !To->IsDowned() && Velocity.Size2D() > 200.f
+		&& FVector::DotProduct(Velocity.GetSafeNormal2D(), (To->GetActorLocation() - GetActorLocation()).GetSafeNormal2D()) > 0.3f ? To : nullptr;
 }
 
 void ASoccerBall::Release()
 {
 	Dribbler = nullptr;
+	PassTarget = nullptr;
+	if (ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>())
+	{
+		Mode->KickoffTaker = nullptr; // the ball has left him, whoever he was and however it went
+	}
 }
 
 void ASoccerBall::Kick(FVector Velocity, ASoccerCharacter* Kicker)

@@ -472,11 +472,11 @@ int32 ASoccerPlayerController::ChooseSwitch(const FVector& Me, const FVector& St
 	return Pick == INDEX_NONE ? Cheapest(false, false) : Pick;
 }
 
-ASoccerCharacter* ASoccerPlayerController::PickSwitchTarget(const ASoccerCharacter* Current) const
+ASoccerCharacter* ASoccerPlayerController::PickSwitchTarget(const ASoccerCharacter* Current, bool bAuto) const
 {
 	const ASoccerBall* Ball = Current ? Current->GetBall() : nullptr;
 	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
-	if (!Ball || !GS)
+	if (!Ball)
 	{
 		return nullptr;
 	}
@@ -492,18 +492,20 @@ ASoccerCharacter* ASoccerPlayerController::PickSwitchTarget(const ASoccerCharact
 	const bool bWalking = GetWorld()->GetTimeSeconds() < SwitchWalkUntil;
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		if (*It == Current || It->Team != Current->Team || It->bIsReferee || It->IsDowned() || (It->FormationRole == EFormationRole::Keeper && !It->HasBall()))
+		const bool bKeeper = It->FormationRole == EFormationRole::Keeper;
+		if (*It == Current || It->Team != Current->Team || It->bIsReferee || It->IsDowned() || (bKeeper && (bAuto || !It->HasBall() || It->IsKickPending())))
 		{
 			continue;
 		}
 		Mates.Add(*It);
 		Locations.Add(It->GetActorLocation());
-		Visited.Add(bWalking && SwitchWalk.Contains(*It));
+		Visited.Add(bWalking && !bAuto && SwitchWalk.Contains(*It));
 	}
-	const FVector OwnGoal(-GS->GetAttackSign(Current->Team) * SoccerPitch::HalfLength, 0.f, 0.f);
-	const FVector Stick = MoveInput.SizeSquared() < 0.04f ? FVector::ZeroVector : GetAimDirection();
+	const float AttackSign = GS ? GS->GetAttackSign(Current->Team) : (Current->Team == ETeam::Cat ? 1.f : -1.f); // test maps have no soccer game state
+	const FVector OwnGoal(-AttackSign * SoccerPitch::HalfLength, 0.f, 0.f);
+	const FVector Stick = bAuto || MoveInput.SizeSquared() < 0.04f ? FVector::ZeroVector : GetAimDirection();
 	const int32 Pick = ChooseSwitch(Current->GetActorLocation(), Stick, BallLoc, OwnGoal, Ball->Dribbler && Ball->Dribbler->Team == Current->Team,
-		Locations, Visited, Mates.IndexOfByKey(SwitchTarget.Get()));
+		Locations, Visited, bAuto ? INDEX_NONE : Mates.IndexOfByKey(SwitchTarget.Get()));
 	return Mates.IsValidIndex(Pick) ? Mates[Pick] : nullptr;
 }
 
@@ -526,9 +528,13 @@ bool ASoccerPlayerController::WantsAutoSwitch(const FSwitchView& V, float Closer
 	{
 		return false;
 	}
-	if (V.bMateHasBall)
+	if (V.bOurBall)
 	{
-		return true;
+		return V.bMateHasBall && V.bFollowBall; // follow the man who wins it, not every pass between team-mates, nor back to the man you just left
+	}
+	if (V.bGoalSide)
+	{
+		return false;
 	}
 	// Out of the play: a team-mate is much closer, and you are not nearly there or on your way. While the opponents pass it round, control must not hop after every ball.
 	return (V.bJustLost || V.SinceSwitch >= 2.5f * Cooldown) && V.MyDistance > (V.bRunningAtBall ? 1400.f : 800.f) && ShouldAutoSwitch(V.MyDistance, V.MateDistance, Closer);
@@ -553,6 +559,7 @@ bool ASoccerPlayerController::SwitchTo(ASoccerCharacter* Target)
 		Current->SpawnDefaultController();
 	}
 	LastSwitchTime = GetWorld()->GetTimeSeconds();
+	SwitchTarget = IsPlayAllowed() ? PickSwitchTarget(Target, false) : nullptr;
 	UE_LOG(LogSoccerInput, Display, TEXT("Switch: %s -> %s"), *Current->GetName(), *Target->GetName());
 	return true;
 }
@@ -560,8 +567,8 @@ bool ASoccerPlayerController::SwitchTo(ASoccerCharacter* Target)
 bool ASoccerPlayerController::SwitchPlayer()
 {
 	ASoccerCharacter* Current = GetSoccerPawn();
-	ASoccerCharacter* Target = PickSwitchTarget(Current);
-	if (!SwitchTo(Target))
+	ASoccerCharacter* Target = IsPlayAllowed() ? PickSwitchTarget(Current, false) : nullptr;
+	if (!Target)
 	{
 		return false;
 	}
@@ -573,34 +580,50 @@ bool ASoccerPlayerController::SwitchPlayer()
 	SwitchWalk.AddUnique(Current);
 	SwitchWalk.AddUnique(Target);
 	SwitchWalkUntil = Now + SwitchWalkSeconds;
-	SwitchTarget = PickSwitchTarget(Target);
-	return true;
+	bFollowBall = false; // the player chose: leave him there until the ball is lost or his own man has played it
+	return SwitchTo(Target);
 }
 
 void ASoccerPlayerController::TickAutoSwitch()
 {
 	const float Now = GetWorld()->GetTimeSeconds();
-	if (Now < NextAutoCheck)
-	{
-		return;
-	}
-	NextAutoCheck = Now + 0.1f;
 	const ASoccerCharacter* Current = GetSoccerPawn();
-	SwitchTarget = IsPlayAllowed() ? PickSwitchTarget(Current) : nullptr;
+	SwitchTarget = IsPlayAllowed() ? PickSwitchTarget(Current, false) : nullptr;
 	const ASoccerBall* Ball = Current ? Current->GetBall() : nullptr;
-	if (!bAutoSwitch || bDebugControls || bCameraParked || !Ball || !IsPlayAllowed() || Current->bIsReferee || Current->IsDowned())
+	if (!Ball || !IsPlayAllowed())
 	{
 		return;
 	}
 	ASoccerCharacter* Dribbler = Ball->Dribbler;
-	const ASoccerCharacter* Toucher = Ball->LastToucher.Get();
-	ASoccerCharacter* Receiver = !Dribbler && Toucher && Toucher->Team == Current->Team ? Toucher->PassTarget.Get() : nullptr;
+	ASoccerCharacter* Toucher = Ball->LastToucher.Get();
+	// An opponent's touch counts even if he never had it under control; a team-mate has to pick it up.
+	if (ASoccerCharacter* Holder = Dribbler ? Dribbler : (Toucher && Toucher->Team != Current->Team ? Toucher : nullptr))
+	{
+		if (Holder == Current || Holder->Team != Current->Team)
+		{
+			bFollowBall = true;
+		}
+		else if (Holder != LastHolder && LastHolder.IsValid() && LastHolder != Current && LastHolder->Team == Current->Team)
+		{
+			bFollowBall = false; // one team-mate to another
+		}
+		LastHolder = Holder;
+	}
+	if (!bAutoSwitch || bDebugControls || bCameraParked || Current->bIsReferee || Current->IsDowned())
+	{
+		return;
+	}
+	ASoccerCharacter* Receiver = Ball->GetReceiver();
+	Receiver = Receiver && Receiver->Team == Current->Team ? Receiver : nullptr;
 	auto IsOutfieldMate = [Current](const ASoccerCharacter* Who)
 	{
 		return Who && Who != Current && Who->Team == Current->Team && Who->FormationRole != EFormationRole::Keeper && !Who->IsDowned();
 	};
 	const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
 	const FVector ToBall = Ball->GetActorLocation() - Current->GetActorLocation();
+	const bool bKeeper = Current->FormationRole == EFormationRole::Keeper;
+	const ASoccerGoal* Attacked = Current->GetAttackedGoal();
+	const FVector Home = Attacked ? (-Attacked->GetActorLocation() - Ball->GetActorLocation()).GetSafeNormal2D() : FVector::ZeroVector; // from the ball to the own goal, the mirror image
 	if (Dribbler && Dribbler->Team == Current->Team)
 	{
 		LastOurBallTime = Now;
@@ -610,11 +633,14 @@ void ASoccerPlayerController::TickAutoSwitch()
 	View.SinceKickoff = Mode ? Now - Mode->LastKickoffTime : View.SinceKickoff;
 	View.bBusy = Current->HasBall() || Current->IsTackling() || Current->IsKickPending() || Receiver == Current;
 	View.bPassedToMate = Toucher == Current && IsOutfieldMate(Receiver);
+	View.bOurBall = Receiver || (Dribbler && Dribbler->Team == Current->Team);
 	View.bMateHasBall = IsOutfieldMate(Dribbler);
+	View.bFollowBall = bFollowBall;
+	View.bGoalSide = !bKeeper && (FVector::DotProduct(-ToBall, Home) > 0.f || FVector::DotProduct(Current->GetVelocity(), Home) > 200.f);
 	View.bJustLost = LastOurBallTime > LastSwitchTime;
 	View.bRunningAtBall = MoveInput.SizeSquared() >= 0.04f && FVector::DotProduct(GetAimDirection(), ToBall.GetSafeNormal2D()) > 0.5f;
-	View.MyDistance = Current->FormationRole == EFormationRole::Keeper ? 10000.f : ToBall.Size2D(); // a keeper without the ball belongs to the AI
-	ASoccerCharacter* Best = View.bPassedToMate ? Receiver : (View.bMateHasBall ? Dribbler : SwitchTarget.Get());
+	View.MyDistance = bKeeper ? 10000.f : ToBall.Size2D(); // a keeper without the ball belongs to the AI
+	ASoccerCharacter* Best = View.bPassedToMate ? Receiver : (View.bMateHasBall ? Dribbler : PickSwitchTarget(Current, true));
 	View.MateDistance = Best ? FVector::Dist2D(Best->GetActorLocation(), Ball->GetActorLocation()) : View.MyDistance;
 	if (Best && WantsAutoSwitch(View, AutoSwitchCloser, AutoSwitchCooldown, AutoSwitchKickoffHold))
 	{

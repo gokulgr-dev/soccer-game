@@ -273,9 +273,6 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	bool Pass(FVector AimDir);
 
-	/** Who the last kick was meant for; null after a shot or a pass into space. Lets the receiver come to meet it, and the player's control follow it. */
-	TWeakObjectPtr<ASoccerCharacter> PassTarget;
-
 	/** Shoots at the goal this team attacks, at the corner nearest AimDir. Charge 0..1 sets speed and height. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	bool Shoot(float Charge, FVector AimDir);
@@ -398,6 +395,7 @@ private:
 	int32 KickMontageID = INDEX_NONE; // the montage instance swinging for the queued kick
 	float KickContactTime = -1.f; // montage position of its KickContact notify, -1 = none
 	TFunction<FVector()> PendingKickVelocity;
+	TWeakObjectPtr<ASoccerCharacter> KickTarget; // the team-mate the queued kick is meant for; null for a shot or a pass into space
 	FVector KickFacing = FVector::ForwardVector;
 	float KickPressTime = 0.f;
 	mutable TWeakObjectPtr<ASoccerBall> CachedBall;

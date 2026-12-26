@@ -194,9 +194,13 @@ bool FSoccerAutoSwitchTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Steering at it from the other end of the pitch"), Wants([](FView& V) { V.bRunningAtBall = true; V.MyDistance = 2500.f; }));
 	TestFalse(TEXT("The opponents pass it round: no hopping after every ball"), Wants([](FView& V) { V.bJustLost = false; V.SinceSwitch = 3.f; }));
 	TestTrue(TEXT("...but not left behind for good"), Wants([](FView& V) { V.bJustLost = false; V.SinceSwitch = 6.f; }));
-	TestTrue(TEXT("A team-mate wins the ball"), Wants([](FView& V) { V.bMateHasBall = true; V.MyDistance = 500.f; }));
+	TestFalse(TEXT("Your man is goal-side of the ball, or running back"), Wants([](FView& V) { V.bGoalSide = true; }));
+	TestTrue(TEXT("A team-mate wins the ball"), Wants([](FView& V) { V.bOurBall = V.bMateHasBall = true; V.MyDistance = 500.f; }));
+	TestFalse(TEXT("You switched away from him, or he has it from another team-mate"), Wants([](FView& V) { V.bOurBall = V.bMateHasBall = true; V.bFollowBall = false; }));
+	TestFalse(TEXT("...and being far from the ball is no reason either"), Wants([](FView& V) { V.bOurBall = V.bMateHasBall = true; V.bFollowBall = false; V.MyDistance = 3000.f; }));
+	TestFalse(TEXT("A pass between team-mates, or the keeper has it"), Wants([](FView& V) { V.bOurBall = true; }));
 	TestFalse(TEXT("Just after a kickoff control stays put"), Wants([](FView& V) { V.SinceKickoff = 2.f; }));
-	TestFalse(TEXT("...whoever has the ball"), Wants([](FView& V) { V.SinceKickoff = 2.f; V.bMateHasBall = true; }));
+	TestFalse(TEXT("...whoever has the ball"), Wants([](FView& V) { V.SinceKickoff = 2.f; V.bOurBall = V.bMateHasBall = true; }));
 	TestTrue(TEXT("...unless you pass from it"), Wants([](FView& V) { V.SinceKickoff = 2.f; V.bPassedToMate = true; }));
 	return true;
 }

@@ -169,8 +169,14 @@ public:
 	/** Hands control to Target, and his AI to the man you leave. False if he is already yours. */
 	bool SwitchTo(ASoccerCharacter* Target);
 
-	/** The team-mate the switch button would pick right now (refreshed ten times a second), for the HUD marker. Null if none. */
+	/** The team-mate the switch button would pick right now (refreshed every frame), for the HUD marker. Null if none. */
 	ASoccerCharacter* GetSwitchTarget() const { return SwitchTarget.Get(); }
+
+	/**
+	 * The best placed team-mate, or null. Never a downed player or the referee, and a keeper only while he holds the ball.
+	 * bAuto = nobody asked for it: the stick and the last presses don't count, and never the keeper.
+	 */
+	ASoccerCharacter* PickSwitchTarget(const ASoccerCharacter* Current, bool bAuto) const;
 
 	/** What the switch rules know about the moment, so they can be tested without a world. */
 	struct FSwitchView
@@ -179,13 +185,16 @@ public:
 		float SinceKickoff = 100.f;  // s since the kickoff whistle
 		bool bBusy = false;          // your man has the ball, is about to get it, or is in a tackle
 		bool bPassedToMate = false;  // your own pass is on its way to a team-mate
-		bool bMateHasBall = false;
+		bool bOurBall = false;       // a team-mate has it, or a pass between team-mates is under way
+		bool bMateHasBall = false;   // an outfield team-mate has it
+		bool bFollowBall = true;     // ...and he won it: since your last press the opponents have had the ball or your own man has played it
 		bool bJustLost = true;       // your team had the ball since the last switch: this is a turnover, not the opponents passing it round
+		bool bGoalSide = false;      // your man is between the ball and your goal, or running back to be
 		bool bRunningAtBall = false; // the stick points at the ball
 		float MyDistance = 0.f;      // cm to the ball, and the best placed team-mate's
 		float MateDistance = 0.f;
 	};
-	/** Should control move by itself? Only to the receiver of your pass or to a team-mate on the ball, or when your man is clearly out of the play. */
+	/** Should control move by itself? Only to the receiver of your pass or a team-mate who won the ball, or when your man is clearly out of the play. */
 	static bool WantsAutoSwitch(const FSwitchView& View, float Closer, float Cooldown, float KickoffHold);
 
 	/**
@@ -371,8 +380,6 @@ private:
 	float CurrentZoom = 1.f;
 	void CutToScorer();
 	void TickScorerDolly();
-	/** The team-mate the switch button would pick, or null. Never the keeper (unless he has the ball), a downed player or the referee. */
-	ASoccerCharacter* PickSwitchTarget(const ASoccerCharacter* Current) const;
 	void TickAutoSwitch();
 	TWeakObjectPtr<ASoccerCharacter> SwitchTarget;
 	/** The men the last presses went through. */
@@ -380,10 +387,11 @@ private:
 	float SwitchWalkUntil = 0.f;
 	float LastSwitchTime = -100.f;
 	float LastOurBallTime = 0.f;
+	TWeakObjectPtr<ASoccerCharacter> LastHolder; // on the ball now, or the last one who was
+	bool bFollowBall = true;                     // see FSwitchView
 	FTimerHandle DebugSwitchTimer;
 	int32 DebugSwitchPress = 0;
 	void OnRematch();
-	float NextAutoCheck = 0.f;
 	bool bScorerDolly = false;
 	float ScorerDollyStart = 0.f;
 	float ScorerDollyHold = 1.f;

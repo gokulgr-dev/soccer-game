@@ -256,9 +256,9 @@ void ASoccerAIController::Tick(float DeltaSeconds)
 void ASoccerAIController::TurnBody(ASoccerCharacter& Me)
 {
 	UCharacterMovementComponent* Move = Me.GetCharacterMovement();
-	if (Me.IsKickPending() || Me.IsTackling() || Move->MovementMode == MOVE_None)
+	if (Me.IsKickPending() || Me.IsTackling() || Me.IsPlayingRootMotion() || Move->MovementMode == MOVE_None)
 	{
-		TurnSpeed = 0.f; // a kick turns the player into the ball itself
+		TurnSpeed = 0.f; // a kick turns the player into the ball itself, and a slide keeps the way it set off
 		return;
 	}
 	Move->bOrientRotationToMovement = false;
@@ -301,15 +301,9 @@ void ASoccerAIController::Decide(ASoccerCharacter& Me)
 
 	Carrier = Ball.IsValid() ? Ball->Dribbler.Get() : nullptr;
 	Lead = Carrier.IsValid() && Carrier->Team == Me.Team ? Carrier : nullptr;
-	const FVector BallVel = Ball.IsValid() && Ball->Mesh ? Ball->Mesh->GetPhysicsLinearVelocity() : FVector::ZeroVector;
-	if (const ASoccerCharacter* Passer = Ball.IsValid() && !Carrier.IsValid() ? Ball->LastToucher.Get() : nullptr; Passer && Passer->Team == Me.Team)
+	if (ASoccerCharacter* To = Ball.IsValid() ? Ball->GetReceiver() : nullptr; To && To->Team == Me.Team)
 	{
-		// Our pass is on its way: still our ball, so nobody drops his run to chase it but the man it is meant for.
-		const ASoccerCharacter* To = Passer->PassTarget.Get();
-		if (To && !To->IsDowned() && BallVel.Size2D() > 200.f && FVector::DotProduct(BallVel.GetSafeNormal2D(), (To->GetActorLocation() - Ball->GetActorLocation()).GetSafeNormal2D()) > 0.3f)
-		{
-			Lead = Passer->PassTarget;
-		}
+		Lead = To; // our pass is on its way: still our ball, so nobody drops his run to chase it but the man it is meant for
 	}
 
 	FAIContext C;
@@ -639,9 +633,8 @@ void ASoccerAIController::ActCarry(ASoccerCharacter& Me)
 		{
 			Partner = Partner == INDEX_NONE || FVector::DistSquared2D(At, MatesAt[i]) < FVector::DistSquared2D(At, MatesAt[Partner]) ? i : Partner;
 		}
-		if (SinceKickoff < 0.3f || !MatesAt.IsValidIndex(Partner) || Me.Pass(MatesAt[Partner] - At))
+		if (SinceKickoff < 0.3f || Me.IsKickPending() || !MatesAt.IsValidIndex(Partner) || Me.Pass(MatesAt[Partner] - At))
 		{
-			if (SinceKickoff >= 0.3f) { Mode->KickoffTaker = nullptr; }
 			return;
 		}
 	}
