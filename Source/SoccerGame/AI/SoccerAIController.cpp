@@ -116,17 +116,22 @@ static float NearestDist(const FVector& To, const TArray<FVector>& Places)
 	return Best;
 }
 
+bool ASoccerAIController::IsOpen(const FVector& From, const FVector& Mate, const TArray<FVector>& Foes)
+{
+	const float Dist = FVector::Dist2D(From, Mate);
+	return Dist >= 400.f && Dist <= 2600.f && LaneGap(From, Mate, Foes) >= 170.f && NearestDist(Mate, Foes) >= 250.f;
+}
+
 int32 ASoccerAIController::ChoosePass(const FVector& From, float AttackSign, const TArray<FVector>& Mates, const TArray<FVector>& Foes, float MinGain)
 {
 	int32 Best = INDEX_NONE;
 	float BestScore = -TNumericLimits<float>::Max();
 	for (int32 i = 0; i < Mates.Num(); ++i)
 	{
-		const float Dist = FVector::Dist2D(From, Mates[i]);
 		const float Gain = (Mates[i].X - From.X) * AttackSign;
 		const float Gap = LaneGap(From, Mates[i], Foes);
 		const float Room = NearestDist(Mates[i], Foes);
-		if (Dist < 400.f || Dist > 2600.f || Gain < MinGain || Gap < 170.f || Room < 250.f)
+		if (Gain < MinGain || !IsOpen(From, Mates[i], Foes))
 		{
 			continue;
 		}

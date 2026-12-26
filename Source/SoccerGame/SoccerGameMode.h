@@ -192,6 +192,10 @@ protected:
 	FDelegateHandle PerfFrameHandle;
 	TArray<float> PerfFrameMs, PerfGameMs, PerfRenderMs, PerfGpuMs;
 	TMap<TWeakObjectPtr<ASoccerCharacter>, FSoccerJitterProbe> JitterProbes;
+	/** What open play looks like, for SoccerDebugPerf. Seconds; Carrying and OpenPasses are the man on the ball's, the rest all outfield players'. */
+	struct FPlayStats { double Carrying = 0.0, OpenPasses = 0.0, Played = 0.0, Sprinting = 0.0, Running = 0.0, Sideways = 0.0; } PlayStats;
+	void SamplePlay();
+	TWeakObjectPtr<ASoccerCharacter> LoggedToucher;
 	void SamplePerfFrame();
 	void FinishPerf();
 

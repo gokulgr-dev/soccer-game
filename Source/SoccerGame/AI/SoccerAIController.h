@@ -165,7 +165,9 @@ public:
 	static FVector InterceptPoint(const FVector& From, const FVector& Velocity, float Damping, const FVector& Runner, float Speed);
 	/** Distance (cm) of the closest opponent to the straight line From -> To, leaving out the first 2 m, where the man pressing the ball stands. */
 	static float LaneGap(const FVector& From, const FVector& To, const TArray<FVector>& Foes);
-	/** The team-mate worth a pass: free, in reach, with an open lane, at least MinGain (cm) further up the pitch. INDEX_NONE if nobody is. */
+	/** Can a pass from From reach Mate: 4 to 26 m away, no opponent in the lane, room round him. */
+	static bool IsOpen(const FVector& From, const FVector& Mate, const TArray<FVector>& Foes);
+	/** The team-mate worth a pass: open, at least MinGain (cm) further up the pitch. INDEX_NONE if nobody is. */
 	static int32 ChoosePass(const FVector& From, float AttackSign, const TArray<FVector>& Mates, const TArray<FVector>& Foes, float MinGain);
 	/** The place with the most room and the clearest lane from the carrier. Current (or INDEX_NONE) gets a head start, so nobody dithers between two. */
 	static int32 ChooseSupportSpot(const FVector& Carrier, const TArray<FVector>& Spots, const TArray<FVector>& Foes, const TArray<FVector>& Mates, int32 Current);

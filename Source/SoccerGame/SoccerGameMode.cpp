@@ -752,6 +752,7 @@ void ASoccerGameMode::SoccerDebugPerf(const FString& Seconds)
 	FCoreDelegates::OnEndFrame.Remove(PerfFrameHandle); // a second call must not leave the first sampler registered
 	PerfFrameMs.Reset(); PerfGameMs.Reset(); PerfRenderMs.Reset(); PerfGpuMs.Reset();
 	JitterProbes.Reset();
+	PlayStats = FPlayStats();
 	// One GPU pass breakdown into the log, taken before sampling starts so its hitch stays out of the numbers.
 	FTimerHandle ProfileTimer;
 	GetWorldTimerManager().SetTimer(ProfileTimer, FTimerDelegate::CreateWeakLambda(this, [this]() { GEngine->Exec(GetWorld(), TEXT("ProfileGPU")); }), WarmUp - 3.f, false);
@@ -789,6 +790,7 @@ void ASoccerGameMode::SamplePerfFrame()
 
 	const ASoccerGameState* GS = GetSoccerState();
 	const bool bPlaying = GS && GS->MatchPhase == EMatchPhase::Playing;
+	if (bPlaying) { SamplePlay(); }
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
 		if (It->bIsReferee) { continue; }
@@ -807,6 +809,43 @@ void ASoccerGameMode::SamplePerfFrame()
 			UE_LOG(LogTemp, Display, TEXT("AIMatch: %s has stood still for %.0f s at (%.0f, %.0f), state %s%s"), *It->GetName(), FSoccerJitterProbe::MaxStandSeconds,
 				It->GetActorLocation().X, It->GetActorLocation().Y, AI ? *UEnum::GetValueAsString(AI->State) : TEXT("human"), It->IsDowned() ? TEXT(", knocked down") : TEXT(""));
 		}
+	}
+}
+
+void ASoccerGameMode::SamplePlay()
+{
+	const double Dt = GetWorld()->GetDeltaSeconds();
+	const ASoccerBall* Ball = GetBall();
+	if (Ball && Ball->LastToucher.IsValid() && Ball->LastToucher != LoggedToucher)
+	{
+		LoggedToucher = Ball->LastToucher; // after a Shot line this tells a save from a block
+		UE_LOG(LogTemp, Display, TEXT("AIMatch: touch %s%s"), *LoggedToucher->GetName(), LoggedToucher->FormationRole == EFormationRole::Keeper ? TEXT(" (keeper)") : TEXT(""));
+	}
+	const ASoccerCharacter* Carrier = Ball && Ball->Dribbler && Ball->Dribbler->FormationRole != EFormationRole::Keeper ? Ball->Dribbler.Get() : nullptr;
+	TArray<FVector> Mates, Foes;
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		if (It->bIsReferee || It->IsDowned() || It->FormationRole == EFormationRole::Keeper)
+		{
+			continue;
+		}
+		if (Carrier && *It != Carrier)
+		{
+			(It->Team == Carrier->Team ? Mates : Foes).Add(It->GetActorLocation());
+		}
+		const FVector Run = It->GetVelocity();
+		PlayStats.Played += Dt;
+		PlayStats.Sprinting += It->IsSprinting() ? Dt : 0.0;
+		if (Run.Size2D() > 300.f)
+		{
+			PlayStats.Running += Dt;
+			PlayStats.Sideways += FVector::DotProduct(Run.GetSafeNormal2D(), It->GetActorForwardVector()) < UE_INV_SQRT_2 ? Dt : 0.0; // more than 45 degrees off
+		}
+	}
+	PlayStats.Carrying += Carrier ? Dt : 0.0;
+	for (const FVector& Mate : Mates)
+	{
+		PlayStats.OpenPasses += ASoccerAIController::IsOpen(Carrier->GetActorLocation(), Mate, Foes) ? Dt : 0.0;
 	}
 }
 
@@ -855,6 +894,8 @@ void ASoccerGameMode::FinishPerf()
 		Jitter.Seconds, Jitter.HeadingFlips, Jitter.SprintToggles, Jitter.PositionJumps, Jitter.DirectionJerks);
 	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf standing (outfield): %d stands over %.0f s, longest %.1f s, %.0f%% of the time"),
 		Outfield.LongStands, FSoccerJitterProbe::MaxStandSeconds, Outfield.LongestStand, 100.0 * Outfield.StandSeconds / FMath::Max(Outfield.Seconds, 1.0));
+	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf play: %.2f open passes for the man on the ball, sprinting %.0f%% of the time, %.1f%% of the running is sideways"),
+		PlayStats.OpenPasses / FMath::Max(PlayStats.Carrying, 1.0), 100.0 * PlayStats.Sprinting / FMath::Max(PlayStats.Played, 1.0), 100.0 * PlayStats.Sideways / FMath::Max(PlayStats.Running, 1.0));
 	FPlatformMisc::RequestExit(false);
 }
 
@@ -887,6 +928,11 @@ void ASoccerGameMode::OnAITime(float SecondsLeft)
 
 void ASoccerGameMode::ReportAIMatch()
 {
+	const ASoccerGameState* GS = GetSoccerState();
+	if (!GS || GS->MatchPhase != EMatchPhase::Playing)
+	{
+		return; // everyone is frozen: a sample that says nothing, so it neither adds to a clump nor ends one
+	}
 	TArray<FVector> Spots;
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
@@ -895,7 +941,7 @@ void ASoccerGameMode::ReportAIMatch()
 			Spots.Add(It->GetActorLocation());
 		}
 	}
-	// A clump = someone with two or more others inside 1.5 m. Two samples in a row (10 s) is "stuck". Not while play is stopped: everyone is frozen then.
+	// A clump = someone with two or more others inside 1.5 m. Two samples in a row (10 s) is "stuck".
 	bool bClumped = false;
 	for (const FVector& A : Spots)
 	{
@@ -906,8 +952,7 @@ void ASoccerGameMode::ReportAIMatch()
 		}
 		bClumped |= Near >= 3; // includes itself
 	}
-	const ASoccerGameState* GS = GetSoccerState();
-	ClumpedSamples = bClumped && GS && GS->MatchPhase == EMatchPhase::Playing ? ClumpedSamples + 1 : 0;
+	ClumpedSamples = bClumped ? ClumpedSamples + 1 : 0;
 	// Shape: team-mate pairs (keepers excluded) closer than 4 m. A held formation keeps this near zero.
 	int32 Pairs = 0, Near = 0;
 	TArray<const ASoccerCharacter*> Field;
