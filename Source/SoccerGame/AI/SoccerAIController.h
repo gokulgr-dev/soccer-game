@@ -76,9 +76,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
 	float ShootRange = 2000.f;
 
-	/** The carrier passes when an opponent is this close (cm). */
+	/** The carrier passes when an opponent is this close (cm). A pass takes 0.35 s to leave the foot, and a man at full sprint covers 2 m in that time. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
-	float PressRadius = 250.f;
+	float PressRadius = 400.f;
 
 	/** An unpressed carrier looks for a pass up the pitch after this long (s) on the ball. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
@@ -141,7 +141,7 @@ public:
 
 	/** How fast (1/s) an outfield player's turning speeds up and slows down. Lower = calmer: he cannot twitch one way and back. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "1"))
-	float TurnEase = 7.f;
+	float TurnEase = 9.f;
 
 	/** SEN-184: how fast an AI-run player turns (deg/s). A player-run one keeps the Blueprint's faster rate, so the stick stays sharp. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
