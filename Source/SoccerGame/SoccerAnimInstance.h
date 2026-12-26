@@ -34,6 +34,7 @@ struct FSoccerTailAnimInstanceProxy : public FAnimInstanceProxy
 	explicit FSoccerTailAnimInstanceProxy(UAnimInstance* Instance) : FAnimInstanceProxy(Instance) {}
 
 	float Phase = 0.f, Lift = 0.f, Drag = 0.f, Sway = 0.f;
+	FQuat Frame = FQuat::Identity; // the player's axes, seen from the tail part, which rides turned on the hips
 
 	virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;
 	virtual bool Evaluate(FPoseContext& Output) override;
@@ -49,9 +50,9 @@ class SOCCERGAME_API USoccerTailAnimInstance : public UAnimInstance
 	GENERATED_BODY()
 
 public:
-	/** Sway of one joint against the next, deg. */
+	/** Sway, deg per joint: the wave grows from the root to the tip (twelve joints). */
 	UPROPERTY(EditDefaultsOnly, Category = "Soccer", meta = (ClampMin = "0"))
-	float Sway = 5.f;
+	float Sway = 1.5f;
 
 	float Phase = 0.f, Lift = 0.f, Drag = 0.f;
 

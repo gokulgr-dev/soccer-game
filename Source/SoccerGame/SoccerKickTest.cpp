@@ -58,7 +58,7 @@ bool FSoccerKickContactTest::RunTest(const FString& Parameters)
 			World.TickTestWorld(1.f / 60.f);
 			TestTrue(*(Name + TEXT("pass starts")), Kicker->Pass(FVector::ForwardVector));
 			World.TickTestWorld(1.f / 60.f);
-			TestTrue(*(Name + TEXT("slows down for the swing")), Kicker->GetCharacterMovement()->MaxWalkSpeed < Kicker->RunSpeed);
+			TestTrue(*(Name + TEXT("is in the swing")), Kicker->IsKickPending()); // how it slows down: SoccerGame.Anim.KickPace
 
 			const float ContactTime = Contact->GetTriggerTime();
 			float Before = 0.f, After = 0.f;
@@ -87,7 +87,7 @@ bool FSoccerKickContactTest::RunTest(const FString& Parameters)
 				TestFalse(*(Name + TEXT("a second press right after the kick does not swing again")), Kicker->Pass(FVector::ForwardVector));
 			}
 			World.TickTestWorld(1.f / 60.f);
-			TestEqual(*(Name + TEXT("full speed again")), Kicker->GetCharacterMovement()->MaxWalkSpeed, Kicker->RunSpeed);
+			TestFalse(*(Name + TEXT("the swing is over")), Kicker->IsKickPending());
 			if (Case.Key == EKickCase::Interrupted || Case.Key == EKickCase::Cancelled)
 			{
 				TestTrue(*(Name + TEXT("a swing that never reached the ball does not kick it")), Kicker->HasBall());

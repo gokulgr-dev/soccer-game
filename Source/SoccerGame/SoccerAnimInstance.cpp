@@ -17,21 +17,35 @@ FVector2f USoccerAnimInstance::ComputeLean(const FVector2f& LocalAcceleration, f
 	return FVector2f(FMath::Clamp(Part.Y, -1.f, 1.f) * InMaxBank, FMath::Clamp(Part.X, -1.f, 1.f) * InMaxTip);
 }
 
-/** Turns a bone, with everything on it, about axes of the mesh. bAboutRoot also swings its position about the root. */
-static void TurnBone(FPoseContext& Output, FName Name, const FQuat& Turn, bool bAboutRoot)
+/** INDEX_NONE when the bone is stripped at this LOD. */
+static FCompactPoseBoneIndex FindPoseBone(const FPoseContext& Output, FName Name)
 {
 	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
 	const int32 Index = Bones.GetPoseBoneIndexForBoneName(Name);
-	const FCompactPoseBoneIndex Bone = Index == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(Index));
-	if (Bone.GetInt() == INDEX_NONE)
-	{
-		return; // stripped at this LOD
-	}
+	return Index == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(Index));
+}
+
+/** Rotation of a bone's parent in the mesh's space. */
+static FQuat ParentRotation(const FPoseContext& Output, FCompactPoseBoneIndex Bone)
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
 	FQuat Parent = FQuat::Identity;
 	for (FCompactPoseBoneIndex Up = Bones.GetParentBoneIndex(Bone); Up.GetInt() != INDEX_NONE; Up = Bones.GetParentBoneIndex(Up))
 	{
 		Parent = Output.Pose[Up].GetRotation() * Parent;
 	}
+	return Parent;
+}
+
+/** Turns a bone, with everything on it, about axes of the mesh. bAboutRoot also swings its position about the root. */
+static void TurnBone(FPoseContext& Output, FName Name, const FQuat& Turn, bool bAboutRoot)
+{
+	const FCompactPoseBoneIndex Bone = FindPoseBone(Output, Name);
+	if (Bone.GetInt() == INDEX_NONE)
+	{
+		return;
+	}
+	const FQuat Parent = ParentRotation(Output, Bone);
 	const FQuat Local = Parent.Inverse() * Turn * Parent;
 	FTransform& Pose = Output.Pose[Bone];
 	Pose.SetRotation((Local * Pose.GetRotation()).GetNormalized());
@@ -70,14 +84,15 @@ bool FSoccerAnimInstanceProxy::Evaluate(FPoseContext& Output)
 void USoccerTailAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
-	const AActor* Owner = GetOwningActor();
+	const ASoccerCharacter* Owner = Cast<ASoccerCharacter>(GetOwningActor());
 	if (!Owner || DeltaSeconds <= UE_KINDA_SMALL_NUMBER)
 	{
 		return;
 	}
 	const float Run = FMath::Clamp(Owner->GetVelocity().Size2D() / 600.f, 0.f, 1.f);
 	Phase = FMath::Fmod(Phase + DeltaSeconds * FMath::Lerp(2.f, 11.f, Run), UE_TWO_PI);
-	Lift = FMath::FInterpTo(Lift, Run, DeltaSeconds, 5.f);
+	// In a slide or on the ground it trails level too, so it never points into the grass.
+	Lift = FMath::FInterpTo(Lift, Owner->IsDowned() || Owner->IsPlayingRootMotion() ? 1.f : FMath::Min(Run * 1.5f, 1.f), DeltaSeconds, 5.f);
 	const float Yaw = Owner->GetActorRotation().Yaw;
 	Drag = FMath::FInterpTo(Drag, FMath::Clamp(FMath::FindDeltaAngleDegrees(LastYaw, Yaw) / DeltaSeconds / 360.f, -1.f, 1.f), DeltaSeconds, 6.f);
 	LastYaw = Yaw;
@@ -91,6 +106,10 @@ void FSoccerTailAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, floa
 	Lift = Tail->Lift;
 	Drag = Tail->Drag;
 	Sway = Tail->Sway;
+	if (const AActor* Owner = Tail->GetOwningActor())
+	{
+		Frame = Tail->GetSkelMeshComponent()->GetComponentQuat().Inverse() * Owner->GetActorQuat();
+	}
 }
 
 bool FSoccerTailAnimInstanceProxy::Evaluate(FPoseContext& Output)
@@ -98,13 +117,22 @@ bool FSoccerTailAnimInstanceProxy::Evaluate(FPoseContext& Output)
 	Output.ResetToRefPose();
 	static const FName Joints[] = { TEXT("Taol_Joint1"), TEXT("Taol_Joint2"), TEXT("Taol_Joint3"), TEXT("Taol_Joint4"), TEXT("Taol_Joint5"), TEXT("Taol_Joint6"),
 		TEXT("Taol_Joint7"), TEXT("Taol_Joint8"), TEXT("Taol_Joint9"), TEXT("Taol_Joint10"), TEXT("Taol_Joint11"), TEXT("Taol_Joint12") }; // spelled so in the client's rig
-	for (int32 i = 1; i <= UE_ARRAY_COUNT(Joints); ++i)
+	// The tip has no child to aim at and follows its parent.
+	for (int32 i = 1; i < UE_ARRAY_COUNT(Joints); ++i)
 	{
-		// Standing, the tail hangs and its tip curls. Running, the root lifts and the rest straightens into a stream behind the hips.
-		const float Up = Lift * (i <= 3 ? 11.f : i >= 9 ? -4.f : 0.f) + 1.5f * FMath::Sin(Phase * 2.f - i * 0.5f);
-		const float Side = Sway * FMath::Sin(Phase - i * 0.55f) - Drag * 5.f;
-		TurnBone(Output, Joints[i - 1],
-			FQuat(FVector::ZAxisVector, FMath::DegreesToRadians(Side)) * FQuat(FVector::XAxisVector, FMath::DegreesToRadians(-Up)), false);
+		const FCompactPoseBoneIndex Bone = FindPoseBone(Output, Joints[i - 1]), Next = FindPoseBone(Output, Joints[i]);
+		if (Bone.GetInt() == INDEX_NONE || Next.GetInt() == INDEX_NONE)
+		{
+			break;
+		}
+		// Angle up from hanging straight down: standing, the tail hangs and its tip curls; running, it streams level behind the hips.
+		const float Hang = 25.f + 6.f * FMath::Max(0, i - 5);
+		const float Up = FMath::Lerp(Hang, 80.f + 2.f * i, Lift) + 0.8f * i * FMath::Sin(Phase * 2.f - i * 0.5f);
+		const float Side = i * (Sway * FMath::Sin(Phase - i * 0.55f) - 4.f * Drag);
+		const FVector Wanted = Frame.RotateVector(FRotator(0.f, Side, 0.f).RotateVector(
+			FVector(-FMath::Sin(FMath::DegreesToRadians(Up)), 0.f, -FMath::Cos(FMath::DegreesToRadians(Up)))));
+		const FVector Now = (ParentRotation(Output, Bone) * Output.Pose[Bone].GetRotation()).RotateVector(Output.Pose[Next].GetTranslation()).GetSafeNormal();
+		TurnBone(Output, Joints[i - 1], FQuat::FindBetweenNormals(Now, Wanted), false);
 	}
 	return true;
 }

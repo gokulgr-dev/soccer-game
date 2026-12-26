@@ -304,6 +304,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0", ClampMax = "1"))
 	float KickMoveScale = 0.55f;
 
+	/** Seconds to slow into the swing, and to get going again after it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0.01"))
+	float KickMoveEase = 0.25f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "1"))
 	float MaxKickPlayRate = 1.25f;
 
@@ -402,6 +406,7 @@ private:
 	void UpdatePendingKick();
 	void ReleaseKick();
 	bool bKickPending = false;
+	float KickPace = 1.f; // eases between 1 and KickMoveScale
 	bool bKickOverdue = false; // the notify was due by the last tick
 	int32 KickMontageID = INDEX_NONE; // the montage instance swinging for the queued kick
 	float KickContactTime = -1.f; // montage position of its KickContact notify, -1 = none

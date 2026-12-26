@@ -7,6 +7,7 @@
 #include "Engine/StaticMeshActor.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/AutomationTest.h"
+#include "SoccerBall.h"
 #include "SoccerCharacter.h"
 #include "Tests/AutomationCommon.h"
 
@@ -154,6 +155,59 @@ bool FSoccerRootMotionTest::RunTest(const FString& Parameters)
 			TestTrue(*FString::Printf(TEXT("%s %s: no snap at the end (%.1f cm in a frame)"), Side, Move.Key, Snap), Snap <= 6.f);
 		}
 	}
+	return true;
+}
+
+// A kick on the run slows the player down and lets him go again without a jolt.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerKickPaceTest, "SoccerGame.Anim.KickPace",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerKickPaceTest::RunTest(const FString& Parameters)
+{
+	constexpr float Step = 1.f / 60.f;
+	UClass* Class = LoadClass<ASoccerCharacter>(nullptr, TEXT("/Game/Characters/Player/BP_Cat_Player.BP_Cat_Player_C"));
+	FTestWorldWrapper World;
+	if (!TestNotNull(TEXT("Cat"), Class) || !TestTrue(TEXT("world starts"), World.CreateTestWorld(EWorldType::Game) && World.BeginPlayInTestWorld()))
+	{
+		World.ForwardErrorMessages(this);
+		return false;
+	}
+	AStaticMeshActor* Floor = World.GetTestWorld()->SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass(), FTransform(FRotator::ZeroRotator, FVector(0.f, 0.f, -50.f)));
+	Floor->SetMobility(EComponentMobility::Movable);
+	Floor->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+	Floor->SetActorScale3D(FVector(100.f, 100.f, 1.f));
+	ASoccerCharacter* Player = World.GetTestWorld()->SpawnActor<ASoccerCharacter>(Class, FTransform(FVector(0.f, 0.f, 92.f)));
+	ASoccerBall* Ball = World.GetTestWorld()->SpawnActor<ASoccerBall>(ASoccerBall::StaticClass(), FTransform(FVector(80.f, 0.f, 30.f)));
+	if (!TestTrue(TEXT("player and ball"), Player && Ball))
+	{
+		return false;
+	}
+	Player->SpawnDefaultController();
+	Player->SetSprinting(true);
+	auto Tick = [&]()
+	{
+		Player->AddMovementInput(FVector::ForwardVector, 1.f);
+		World.TickTestWorld(Step);
+		return float(Player->GetVelocity().Size2D());
+	};
+	Ball->AttachToDribbler(Player);
+	float Speed = 0.f;
+	for (int32 i = 0; i < 60; ++i) { Speed = Tick(); }
+	const float Before = Speed;
+	TestTrue(TEXT("the pass starts"), Player->Pass(FVector::ForwardVector));
+	float Slowest = Speed, Brake = 0.f, Push = 0.f;
+	for (int32 i = 0; i < 90; ++i)
+	{
+		const float Last = Speed;
+		Speed = Tick();
+		Slowest = FMath::Min(Slowest, Speed);
+		Brake = FMath::Max(Brake, (Last - Speed) / Step);
+		Push = FMath::Max(Push, (Speed - Last) / Step);
+	}
+	AddInfo(FString::Printf(TEXT("KickPaceTest: %.0f cm/s, slowest %.0f in the swing, %.0f after; hardest slow-down %.0f, hardest speed-up %.0f cm/s2"), Before, Slowest, Speed, Brake, Push));
+	TestTrue(TEXT("the player plants for the swing"), Slowest < Before * 0.7f);
+	TestTrue(TEXT("and runs on at full speed"), Speed > Before - 5.f);
+	TestTrue(*FString::Printf(TEXT("no jolt: %.0f and %.0f cm/s2"), Brake, Push), Brake < 1400.f && Push < 1400.f);
 	return true;
 }
 

@@ -743,7 +743,7 @@ void ASoccerPlayerController::SoccerAnimProbe(const FString& Option)
 	ProbePawn = nullptr;
 	ResetProbePhase();
 	SetDebugAIEnabled(false);
-	UE_LOG(LogSoccerInput, Display, TEXT("SoccerAnimProbe on: for a Cat, then a Duck: 3 s run toward +X, 3 s sprint toward -X, a turn and a stop, then a slide, a dive and a flying kick"));
+	UE_LOG(LogSoccerInput, Display, TEXT("SoccerAnimProbe on: for a Cat, then a Duck: 3 s run toward +X, 3 s sprint toward -X, a turn and a stop, then a slide, a dive and a flying kick, then slow steps forward, sideways and back"));
 }
 
 void ASoccerPlayerController::ResetProbePhase()
@@ -764,8 +764,9 @@ void ASoccerPlayerController::TickAnimProbe(float DeltaTime)
 	{
 		return; // kickoff freeze
 	}
-	constexpr int32 PerSide = 6;
-	const int32 Gait = ProbePhase % PerSide; // 0 run, 1 sprint, 2 turn and stop, 3 slide, 4 dive, 5 flying kick
+	constexpr int32 PerSide = 12;
+	const int32 Gait = ProbePhase % PerSide; // 0 run, 1 sprint, 2 turn and stop, 3 slide, 4 dive, 5 flying kick, 6 on: slow steps, always facing +X
+	const bool bMove = Gait >= 3 && Gait <= 5, bStep = Gait >= 6;
 	if (Gait == 0 && ProbeTime == 0.f)
 	{
 		// An outfield player of each team in turn; its AI is parked, so only this moves it.
@@ -790,13 +791,24 @@ void ASoccerPlayerController::TickAnimProbe(float DeltaTime)
 		return;
 	}
 	const TCHAR* Side = Me->Team == ETeam::Cat ? TEXT("Cat") : TEXT("Duck");
-	const TCHAR* Names[PerSide] = { TEXT("run"), TEXT("sprint"), TEXT("turn"), TEXT("slide"), TEXT("dive"), TEXT("kick") };
+	const TCHAR* Names[PerSide] = { TEXT("run"), TEXT("sprint"), TEXT("turn"), TEXT("slide"), TEXT("dive"), TEXT("kick"),
+		TEXT("walk110"), TEXT("walk190"), TEXT("left110"), TEXT("right190"), TEXT("back110"), TEXT("back190") };
 	const TCHAR* GaitName = Names[Gait];
 	const float LastTime = ProbeTime;
 	ProbeTime += DeltaTime;
 	Me->SetSprinting(Gait == 1);
 	constexpr float RunUp = 0.8f;
-	if (Gait < 2 || ProbeTime < RunUp)
+	if (bStep && LastTime == 0.f)
+	{
+		Me->GetCharacterMovement()->bOrientRotationToMovement = false;
+		Me->SetActorRotation(FRotator::ZeroRotator);
+	}
+	if (bStep)
+	{
+		const FVector Ways[] = { FVector::ForwardVector, FVector::ForwardVector, FVector::LeftVector, FVector::RightVector, FVector::BackwardVector, FVector::BackwardVector };
+		Me->AddMovementInput(Ways[Gait - 6], (Gait % 2 ? 190.f : 110.f) / Me->RunSpeed);
+	}
+	else if (Gait < 2 || ProbeTime < RunUp)
 	{
 		Me->AddMovementInput(Gait == 0 || Gait == 4 ? FVector::ForwardVector : Gait == 1 ? FVector::BackwardVector : FVector::RightVector, 1.f); // the pitch is only 62 m long, so sprint back
 	}
@@ -808,7 +820,7 @@ void ASoccerPlayerController::TickAnimProbe(float DeltaTime)
 		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("PROBE_%s_%s_%02d"), Side, GaitName, ProbeShot), false, false);
 		++ProbeShot;
 	}
-	if (Gait >= 3 && ProbeTime >= RunUp)
+	if (bMove && ProbeTime >= RunUp)
 	{
 		// The clip's root motion must carry the capsule: the hips stay over it, right through the clip's end.
 		if (LastTime < RunUp)
@@ -821,7 +833,7 @@ void ASoccerPlayerController::TickAnimProbe(float DeltaTime)
 		ProbeTravelMin = FMath::Min(ProbeTravelMin, Pelvis.Z);
 		ProbeTravelMax = FMath::Max(ProbeTravelMax, Pelvis.Z);
 	}
-	if (Gait >= 2)
+	if (Gait == 2 || bMove)
 	{
 		if (ProbeTime >= (Gait == 2 ? 2.2f : 3.2f) && Gait > 2)
 		{
@@ -873,6 +885,7 @@ void ASoccerPlayerController::TickAnimProbe(float DeltaTime)
 		const bool bOk = Travel > 1.f && Ratio >= 0.8f && Ratio <= 1.25f;
 		UE_LOG(LogSoccerInput, Display, TEXT("SoccerAnimProbe %s %s: %s. Ground %.0f cm/s, planted foot %.0f cm/s, ratio %.2f (want 0.8 to 1.25; below = sliding), foot travel %.1f cm (want > 1, 0 = frozen pose)"),
 			Side, GaitName, bOk ? TEXT("OK") : TEXT("FAIL"), Ground, Stance, Ratio, Travel);
+		Me->GetCharacterMovement()->bOrientRotationToMovement = true;
 		++ProbePhase;
 		ResetProbePhase();
 	}

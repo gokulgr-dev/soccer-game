@@ -166,7 +166,7 @@ void ASoccerCharacter::SetSprinting(bool bSprint)
 
 void ASoccerCharacter::UpdateMaxWalkSpeed()
 {
-	GetCharacterMovement()->MaxWalkSpeed = (IsSprinting() ? SprintSpeed : RunSpeed) * (bKickPending ? KickMoveScale : 1.f);
+	GetCharacterMovement()->MaxWalkSpeed = IsSprinting() ? SprintSpeed : RunSpeed;
 }
 
 void ASoccerCharacter::Tick(float DeltaSeconds)
@@ -191,6 +191,7 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 		bExhausted = false;
 	}
 	UpdateMaxWalkSpeed();
+	KickPace = FMath::FInterpConstantTo(KickPace, bKickPending ? KickMoveScale : 1.f, DeltaSeconds, (1.f - KickMoveScale) / KickMoveEase);
 
 	// Soft separation: two players never stand inside each other (the pinned pair that froze at the ball, clipped meshes).
 	// Not while a tackle is on: the lunge has to reach its man.
@@ -429,7 +430,8 @@ void ASoccerCharacter::AddMovementInput(FVector WorldDirection, float ScaleValue
 		ScaleValue = WorldDirection.Size2D() * FMath::Abs(ScaleValue);
 		WorldDirection = KickFacing;
 	}
-	Super::AddMovementInput(WorldDirection, ScaleValue, bForce);
+	// The drive eases, not the top speed: stepping that braked at 2700 cm/s2 going into every kick, a visible jolt.
+	Super::AddMovementInput(WorldDirection, ScaleValue * KickPace, bForce);
 }
 
 void ASoccerCharacter::OnKickContact(int32 MontageInstanceID)
