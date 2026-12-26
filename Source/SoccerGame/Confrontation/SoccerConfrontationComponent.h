@@ -6,6 +6,7 @@
 
 class ASoccerCharacter;
 class ASoccerReferee;
+class UAnimMontage;
 
 UENUM(BlueprintType)
 enum class EConfrontationChoice : uint8
@@ -82,6 +83,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Celebration", meta = (ClampMin = "0"))
 	float HugDistance = 115.f;
+
+	/** Played by the cats instead of their CelebrationMontage, whose head looks 60 degrees off to one side all through: this one faces the camera. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Celebration")
+	TObjectPtr<UAnimMontage> CatFrontCelebration;
 
 	/** A team is never sent down below this many players (an AI that fouls a lot would otherwise empty a side): the card stands, the player stays. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Confrontation", meta = (ClampMin = "1"))

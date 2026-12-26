@@ -273,9 +273,10 @@ public:
 	 * QA: shoots Count goals in a row (default 20), alternating ends, with other scorers, places and shots each time, from a kickoff each. Saves
 	 * stills of every one (CUT_<goal>_<stage>.png: 0-3 net, 4-6 scorer, 7-8 group, 9 kickoff) and logs whether the scorer was in plain view.
 	 * SoccerDebugCuts 20 noshots only logs; SoccerDebugCuts 2 film saves a still every quarter of a second instead.
+	 * A third argument starts at that goal: SoccerDebugCuts 3 shots 17.
 	 */
 	UFUNCTION(Exec)
-	void SoccerDebugCuts(const FString& Count = TEXT("20"), const FString& Option = TEXT(""));
+	void SoccerDebugCuts(const FString& Count = TEXT("20"), const FString& Option = TEXT(""), const FString& First = TEXT("0"));
 
 	/** QA: holds W and moves the mouse right for 2 s through the real key mappings, then logs whether the run turned with the view. */
 	UFUNCTION(Exec)
@@ -379,6 +380,7 @@ private:
 
 	// SoccerDebugCuts
 	void TickDebugCuts();
+	void LogDebugKickoff() const;
 	void ShootDebugGoal();
 	void CheckScorerView(int32 Stage) const;
 	int32 DebugCutsLeft = 0;

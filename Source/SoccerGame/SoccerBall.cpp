@@ -5,6 +5,7 @@
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
 #include "SoccerCharacter.h"
+#include "SoccerGameMode.h"
 #include "SoccerGameState.h"
 
 ASoccerBall::ASoccerBall()
@@ -59,6 +60,10 @@ void ASoccerBall::Kick(FVector Velocity, ASoccerCharacter* Kicker)
 
 bool ASoccerBall::IsLockedOut(const ASoccerCharacter* Player) const
 {
+	if (const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); GM && GM->IsWaitingForRestart())
+	{
+		return true;
+	}
 	return Player == IgnoredKicker.Get() && GetWorld()->GetTimeSeconds() < IgnoreKickerUntil;
 }
 

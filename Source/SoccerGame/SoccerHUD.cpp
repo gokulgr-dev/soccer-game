@@ -21,8 +21,6 @@ namespace
 	const FLinearColor Muted = FLinearColor(0.62f, 0.68f, 0.78f, 1.f);
 
 	float Frac(float V) { return V - FMath::FloorToFloat(V); }
-	/** Deterministic pseudo-random in 0..1 from an index and a salt, for the confetti. */
-	float Hash(int32 I, float Salt) { return Frac(FMath::Sin(I * 12.9898f + Salt * 78.233f) * 43758.5453f); }
 	float EaseOut(float T) { T = FMath::Clamp(T, 0.f, 1.f); return 1.f - FMath::Pow(1.f - T, 3.f); }
 	FLinearColor WithAlpha(FLinearColor C, float A) { C.A = A; return C; }
 	FLinearColor Scaled(FLinearColor C, float F) { return FLinearColor(C.R * F, C.G * F, C.B * F, C.A); }

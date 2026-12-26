@@ -3,6 +3,7 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Camera/SoccerGoalShots.h"
+#include "Combat/SoccerCombatComponent.h"
 #include "Components/DecalComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "EngineUtils.h"
@@ -12,6 +13,7 @@
 #include "SoccerCharacter.h"
 #include "SoccerGameState.h"
 #include "SoccerPlayerController.h"
+#include "UObject/ConstructorHelpers.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerConfront, Log, All);
 
@@ -30,6 +32,8 @@ namespace
 USoccerConfrontationComponent::USoccerConfrontationComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> CatFront(TEXT("/Game/Gameplay/Goal/AM_Cat_Celebrate_Front.AM_Cat_Celebrate_Front")); // Tools/ue_cat_celebration.py
+	CatFrontCelebration = CatFront.Object;
 }
 
 bool USoccerConfrontationComponent::IsWindowOpen(float ElapsedSeconds, float Window, EConfrontationChoice Chosen)
@@ -368,6 +372,8 @@ void USoccerConfrontationComponent::PlayCelebration(ASoccerCharacter* Who)
 	TArray<UAnimMontage*> Clips;
 	for (UAnimMontage* Clip : Who->CelebrationMontages) { if (Clip) { Clips.AddUnique(Clip); } }
 	if (Clips.IsEmpty() && Who->CelebrationMontage) { Clips.Add(Who->CelebrationMontage); }
+	// shortcut: a swap here because the list is in BP_Cat_Player, which another branch is changing; put the clip in that list and drop this once both are in dev.
+	if (const int32 Sideways = Clips.Find(Who->CelebrationMontage); Who->Team == ETeam::Cat && CatFrontCelebration && Sideways != INDEX_NONE) { Clips[Sideways] = CatFrontCelebration; }
 	int32& Last = LastCelebration[Who->Team == ETeam::Cat ? 0 : 1];
 	int32 Index = PickIndexExcept(Clips.Num(), FMath::FRand(), Last);
 	if (const int32* Own = LastOwn.Find(Who); Own && *Own == Index && Clips.Num() > 2)
@@ -410,7 +416,7 @@ void USoccerConfrontationComponent::StartCelebration(ASoccerCharacter* Scorer)
 		It->CancelKick(); // no kick after the goal
 		It->SelectionRing->SetVisibility(false);
 		It->GetCharacterMovement()->bOrientRotationToMovement = true; // off on an AI that was jockeying
-		if (It->GetCharacterMovement()->MovementMode == MOVE_None)
+		if (It->GetCharacterMovement()->MovementMode == MOVE_None && !It->IsDowned())
 		{
 			It->GetCharacterMovement()->SetDefaultMovementMode();
 		}
@@ -595,6 +601,7 @@ void USoccerConfrontationComponent::EndCelebration()
 			{
 				continue;
 			}
+			It->Combat->StandUp(); // the kickoff follows, behind a cut
 			It->SetSprinting(false);
 			It->Stamina = It->MaxStamina; // everyone has had a breather; a skipped celebration must not differ
 			It->SelectionRing->SetVisibility(It->IsPlayerControlled());

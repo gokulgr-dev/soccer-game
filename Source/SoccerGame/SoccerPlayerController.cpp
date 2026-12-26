@@ -1103,6 +1103,7 @@ void ASoccerPlayerController::PlayCinematic(FVector Position, FVector LookAt, fl
 	}
 	SpawnCutCamera();
 	GoalShot = EGoalShot::None;
+	if (PromptsWidget) { PromptsWidget->SetRenderOpacity(1.f); } // the goal shots hide it
 	CutCamera->GetCameraComponent()->SetFieldOfView(CameraFOV);
 	CutCamera->GetCameraComponent()->PostProcessBlendWeight = 0.f; // the goal shots' focus blur
 	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation());
@@ -1125,7 +1126,7 @@ bool ASoccerPlayerController::TrySkipGoal()
 	{
 		return false;
 	}
-	GM->SkipGoalMoment();
+	UE_LOG(LogSoccerInput, Display, TEXT("Goal moment: %s"), GM->SkipGoalMoment() ? TEXT("skipped") : TEXT("too early to skip"));
 	return true; // too early to skip: still not a pass, a tackle or a change of player
 }
 
@@ -1191,10 +1192,15 @@ void ASoccerPlayerController::TickGoalShots(float DeltaTime)
 		return; // no scorer found: stay on the goal
 	}
 	const USoccerConfrontationComponent& Party = *GM->Confrontation;
-	const EGoalShot Want = SoccerGoalShots::ShotAt(Party.GetCelebrationTime(), NetShotSeconds, ScorerShotSeconds);
+	EGoalShot Want = FMath::Max(SoccerGoalShots::ShotAt(Party.GetCelebrationTime(), NetShotSeconds, ScorerShotSeconds), GoalShot);
 	if (Want == EGoalShot::Net)
 	{
-		return;
+		const FVector Lens = CutCamera->GetActorLocation();
+		if (!SoccerGoalShots::IsBlockedByPlayer(Lens, Lens, GetOthers(nullptr)))
+		{
+			return;
+		}
+		Want = EGoalShot::Scorer; // somebody ran into the net camera: on to the next shot early
 	}
 	bool bCut = Want != GoalShot;
 	GoalShot = Want;
@@ -1228,9 +1234,11 @@ void ASoccerPlayerController::TickGoalShots(float DeltaTime)
 		const FVector Camera = Place();
 		const bool bClear = SoccerGoalShots::IsInsideGround(Camera) && SoccerGoalShots::SeesPlayer(Camera, Subject, Others);
 		const bool bRoomy = !SoccerGoalShots::IsLensCrowded(Camera, Subject, Others);
-		GoalBlockedFor = bClear && bRoomy ? 0.f : GoalBlockedFor + DeltaTime * (bClear ? 0.4f : 1.f);
-		GoalCutAge += DeltaTime;
-		bCut = GoalBlockedFor > 0.15f && GoalCutAge > 1.f; // someone walked into the shot: cut to an angle that is clear
+		const float RealTime = DeltaTime / UGameplayStatics::GetGlobalTimeDilation(this); // the viewer's seconds, also in slow motion
+		GoalBlockedFor = bClear && bRoomy ? 0.f : GoalBlockedFor + RealTime * (bClear ? 0.4f : 1.f);
+		GoalCutAge += RealTime;
+		// Someone walked into the shot: cut to an angle that is clear. Not twice within a second, unless he stands at the lens and fills the picture.
+		bCut = GoalBlockedFor > 0.15f && (GoalCutAge > 1.f || SoccerGoalShots::IsBlockedByPlayer(Camera, Camera, Others));
 	}
 	if (bCut)
 	{
@@ -1261,10 +1269,11 @@ void ASoccerPlayerController::SoccerShot(const FString& Name, float Delay)
 	GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [Name]() { FScreenshotRequest::RequestScreenshot(Name, true, false); }), FMath::Max(Delay, 0.05f), false);
 }
 
-void ASoccerPlayerController::SoccerDebugCuts(const FString& Count, const FString& Option)
+void ASoccerPlayerController::SoccerDebugCuts(const FString& Count, const FString& Option, const FString& First)
 {
 	DebugCutsLeft = FMath::Max(FCString::Atoi(*Count), 1);
-	DebugCut = DebugCutStage = DebugCutTries = 0;
+	DebugCut = FMath::Max(FCString::Atoi(*First), 0);
+	DebugCutStage = DebugCutTries = 0;
 	DebugCutTime = -1.f;
 	DebugCutChecks = DebugCutBad = 0;
 	bDebugCutShots = !Option.Equals(TEXT("noshots"), ESearchCase::IgnoreCase);
@@ -1340,6 +1349,19 @@ void ASoccerPlayerController::CheckScorerView(int32 Stage) const
 		bOk ? TEXT("OK") : TEXT("BAD"), *Scorer->GetName(), bFramed, bClear, Light, Front, Tall, Head.X, Head.Y, bUnderPanel);
 }
 
+void ASoccerPlayerController::LogDebugKickoff() const
+{
+	const TActorIterator<ASoccerBall> Ball(GetWorld());
+	FString Line = FString::Printf(TEXT("ball %s"), Ball ? *Ball->GetActorLocation().ToCompactString() : TEXT("none"));
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		if (It->bIsReferee) { continue; }
+		Line += FString::Printf(TEXT(", %s (%.0f %.0f) yaw %.0f ball %d brain %d stamina %.0f"), *It->GetName(), It->GetActorLocation().X, It->GetActorLocation().Y,
+			FRotator::NormalizeAxis(It->GetActorRotation().Yaw), It->HasBall(), It->GetController() && It->GetController()->IsActorTickEnabled(), It->Stamina);
+	}
+	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts kickoff after goal %02d: control %s, %s"), DebugCut, *GetNameSafe(GetPawn()), *Line);
+}
+
 void ASoccerPlayerController::TickDebugCuts()
 {
 	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
@@ -1373,13 +1395,16 @@ void ASoccerPlayerController::TickDebugCuts()
 	{
 		if (Now - DebugCutTime < 0.3f) { return; }
 		Still(9); // back at the kickoff
+		LogDebugKickoff();
 		DebugCutStage = 0;
 		DebugCutTries = 0;
 		++DebugCut;
 		if (--DebugCutsLeft == 0)
 		{
-			UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts RESULT: %d goals, %d checks of the scorer, %d bad"), DebugCut, DebugCutChecks, DebugCutBad);
+			UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts RESULT: done up to goal %02d, %d checks of the scorer, %d bad"), DebugCut - 1, DebugCutChecks, DebugCutBad);
 			SetDebugAIEnabled(true);
+			bAutoSwitch = GetClass()->GetDefaultObject<ASoccerPlayerController>()->bAutoSwitch;
+			GetWorld()->GetAuthGameMode<ASoccerGameMode>()->KickoffDelaySeconds = GM->GetClass()->GetDefaultObject<ASoccerGameMode>()->KickoffDelaySeconds;
 			return;
 		}
 	}

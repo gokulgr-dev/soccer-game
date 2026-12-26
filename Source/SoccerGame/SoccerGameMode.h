@@ -68,6 +68,9 @@ public:
 	/** True from a goal until the teams line up for the kickoff. */
 	bool IsCelebrating() const;
 
+	/** The ball is out beside a goal and its restart is on the way: nobody may play it until then. */
+	bool IsWaitingForRestart() const { return OutUntil >= 0.f; }
+
 	/** Seconds until the whistle once the teams have lined up, 0 at any other time. For the HUD. */
 	float GetKickoffCountdown() const;
 

@@ -632,10 +632,9 @@ bool ASoccerGameMode::ComputeOutOfBounds(const FVector& Ball, FVector& OutSpot, 
 {
 	constexpr float Inset = 100.f; // restart this far inside the line, so the taker is not on it
 	const bool bPastTouchline = FMath::Abs(Ball.Y) > SoccerPitch::HalfWidth;
-	// A ball over the goal line inside the mouth and under the bar is the goal trigger's call, not out of bounds.
-	// Only as deep as the trigger (50 cm behind the line + its 100 cm depth): a ball that bounced over the net and rests
-	// further back is out, otherwise nobody could ever reach it.
-	const bool bInGoalMouth = FMath::Abs(Ball.Y) <= SoccerPitch::GoalHalfWidth && Ball.Z <= SoccerPitch::GoalHeight + 50.f
+	// A ball over the goal line inside the mouth and under the bar is the goal's call (ASoccerGoal::CountsAsGoal), not out of bounds.
+	// Above the bar it is out, also when it lies on the roof of the net, and so is one that rests behind the net: nobody could ever reach it.
+	const bool bInGoalMouth = FMath::Abs(Ball.Y) <= SoccerPitch::GoalHalfWidth && Ball.Z <= SoccerPitch::GoalHeight
 		&& FMath::Abs(Ball.X) <= SoccerPitch::HalfLength + 150.f;
 	const bool bPastGoalLine = FMath::Abs(Ball.X) > SoccerPitch::HalfLength && !bInGoalMouth;
 	if (!bPastTouchline && !bPastGoalLine)
@@ -691,9 +690,9 @@ void ASoccerGameMode::Tick(float DeltaSeconds)
 	const ETeam Receiver = Last ? OtherTeam(Last->Team) : ETeam::Cat;
 	UE_LOG(LogTemp, Display, TEXT("SoccerGameMode: ball out at (%.0f, %.0f), %s get it"), Ball->GetActorLocation().X, Ball->GetActorLocation().Y,
 		Receiver == ETeam::Cat ? TEXT("Cats") : TEXT("Ducks"));
-	if (FMath::Abs(Ball->GetActorLocation().X) > SoccerPitch::HalfLength && FMath::Abs(Ball->GetActorLocation().Y) < SoccerPitch::GoalHalfWidth + 200.f)
+	if (!Ball->Dribbler && FMath::Abs(Ball->GetActorLocation().X) > SoccerPitch::HalfLength && FMath::Abs(Ball->GetActorLocation().Y) < SoccerPitch::GoalHalfWidth + 200.f)
 	{
-		// Just over or wide of the goal: let it hit the net first. The decision above stands whatever it does there.
+		// A shot just over or wide of the goal: let it hit the net first. The decision above stands whatever it does there.
 		OutUntil = GetWorld()->GetTimeSeconds() + OutAtNetSeconds;
 		OutReceiver = Receiver;
 		OutSpot = Spot;

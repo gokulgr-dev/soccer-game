@@ -52,7 +52,6 @@ ASoccerGoal::ASoccerGoal()
 	Trigger->SetCollisionResponseToAllChannels(ECR_Ignore);
 	Trigger->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Overlap);
 	Trigger->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Overlap);
-	Trigger->OnComponentBeginOverlap.AddDynamic(this, &ASoccerGoal::OnTriggerOverlap);
 
 	NetMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("NetMesh"));
 	NetMesh->SetupAttachment(Trigger);
@@ -119,7 +118,7 @@ FVector ASoccerGoal::PanelOut(int32 Panel)
 
 bool ASoccerGoal::IsInGoal(const FVector& Local)
 {
-	return Local.X < -BallRadius && Local.X > -NetDepth - 150.f && FMath::Abs(Local.Y) < SoccerPitch::GoalHalfWidth && Local.Z < SoccerPitch::GoalHeight;
+	return Local.X < -BallRadius && Local.X > -NetDepth && FMath::Abs(Local.Y) < SoccerPitch::GoalHalfWidth && Local.Z < SoccerPitch::GoalHeight;
 }
 
 bool ASoccerGoal::IsHeldInGoal(TConstArrayView<FSoccerNetContact> InContacts, const FVector& Local)
@@ -127,14 +126,38 @@ bool ASoccerGoal::IsHeldInGoal(TConstArrayView<FSoccerNetContact> InContacts, co
 	return IsInGoal(Local) || InContacts.ContainsByPredicate([](const FSoccerNetContact& Contact) { return Contact.Side > 0; });
 }
 
-bool ASoccerGoal::StepNet(int32 Panel, FSoccerNetContact& Contact, bool bInGoal, const FVector& Previous, FVector& Ball, FVector& Velocity, float Stiffness, float DeltaSeconds)
+bool ASoccerGoal::CountsAsGoal(TConstArrayView<FSoccerNetContact> InContacts, const FVector& Local)
+{
+	return Local.X < -BallRadius && IsHeldInGoal(InContacts, Local) && !InContacts.ContainsByPredicate([](const FSoccerNetContact& Contact) { return Contact.Side < 0; });
+}
+
+bool ASoccerGoal::StepNet(int32 Panel, TArrayView<FSoccerNetContact> InContacts, bool bInGoal, const FVector& Previous, FVector& Ball, FVector& Velocity, float Stiffness, float DeltaSeconds)
 {
 	const FPanel& P = Panels[Panel];
+	FSoccerNetContact& Contact = InContacts[Panel];
 	auto Beyond = [&P](const FVector& At) { return P.Out * (At[P.Axis] - P.Plane); }; // cm outside the panel, negative inside
+	if (Contact.Side < 0 && !IsOnPanel(P.Axis, Ball, 0.f))
+	{
+		Contact = FSoccerNetContact(); // it rolled off the edge, or a restart took it away
+		return false;
+	}
 	float Time = DeltaSeconds;
 	if (Contact.Side == 0)
 	{
+		if (InContacts.ContainsByPredicate([](const FSoccerNetContact& Other) { return Other.Side < 0; }))
+		{
+			return false; // it has pushed a panel in from outside: it is not in the goal, so the other panels cannot catch it there
+		}
 		const int32 Side = Beyond(Previous) <= 0.f ? 1 : -1;
+		if (Side > 0 && !bInGoal)
+		{
+			// It can only meet a panel from inside if it came in through the mouth, not through another panel within this frame.
+			const FVector Entry = Previous.X > 0.f && Ball.X < 0.f ? FMath::Lerp(Previous, Ball, Previous.X / (Previous.X - Ball.X)) : Previous;
+			if (Entry.X < -BallRadius || FMath::Abs(Entry.Y) > SoccerPitch::GoalHalfWidth || Entry.Z > SoccerPitch::GoalHeight)
+			{
+				return false;
+			}
+		}
 		const float Now = Side * Beyond(Ball) + BallRadius;       // > 0: the ball's surface is through the panel
 		const float Before = Side * Beyond(Previous) + BallRadius;
 		const float Speed = Side * P.Out * Velocity[P.Axis];
@@ -202,7 +225,7 @@ void ASoccerGoal::Tick(float DeltaSeconds)
 			const bool bWasTouching = Contacts[i].Side != 0;
 			const float Impact = FMath::Abs(Velocity[Panels[i].Axis]);
 			const FVector Before = Corrected;
-			const bool bTouching = StepNet(i, Contacts[i], bInGoal, LastBall, Corrected, Velocity, NetStiffness, DeltaSeconds);
+			const bool bTouching = StepNet(i, Contacts, bInGoal, LastBall, Corrected, Velocity, NetStiffness, DeltaSeconds);
 			bTouched |= bTouching || bWasTouching || Before != Corrected;
 			if (!bTouching)
 			{
@@ -271,17 +294,8 @@ void ASoccerGoal::UpdateNetMaterial()
 void ASoccerGoal::CheckGoal(const ASoccerBall& InBall)
 {
 	ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
-	if (GM && IsInGoal(GetGoalTransform().InverseTransformPosition(InBall.GetActorLocation())))
+	if (GM && CountsAsGoal(Contacts, GetGoalTransform().InverseTransformPosition(InBall.GetActorLocation())))
 	{
 		GM->OnGoalScored(ScoringTeam, InBall.GetActorLocation()); // ignored unless the ball is in play
-	}
-}
-
-void ASoccerGoal::OnTriggerOverlap(UPrimitiveComponent*, AActor* Other, UPrimitiveComponent*, int32, bool, const FHitResult&)
-{
-	// The box is wider than the mouth by a ball: one that only brushes the outside of the net is not a goal. Tick catches the rest.
-	if (const ASoccerBall* Entering = Cast<ASoccerBall>(Other))
-	{
-		CheckGoal(*Entering);
 	}
 }

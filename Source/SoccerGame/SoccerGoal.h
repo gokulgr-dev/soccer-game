@@ -50,7 +50,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer")
 	ETeam ScoringTeam = ETeam::Cat;
 
-	/** Covers the area behind the goal line. Size it to SM_Goal in L_Match. */
+	/** Where the goal is: covers the area behind the goal line. What counts as a goal is up to CountsAsGoal. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer")
 	TObjectPtr<UBoxComponent> Trigger;
 
@@ -77,11 +77,14 @@ public:
 	static constexpr float BallRadius = 25.f;
 	static constexpr int32 NumPanels = 4; // back, top, two sides
 
-	/** True once the whole ball is over the line, between the posts and under the bar. Local = goal-local ball centre. */
+	/** True once the whole ball is over the line, between the posts, under the bar and in front of the back net at rest. Local = goal-local ball centre. */
 	static bool IsInGoal(const FVector& Local);
 
 	/** True for a ball in the goal, also while it pushes the net out past the posts or the bar. For StepNet. */
 	static bool IsHeldInGoal(TConstArrayView<FSoccerNetContact> Contacts, const FVector& Local);
+
+	/** The rule for a goal: the whole ball is over the line and in the goal, and it is not lying against the net from outside. */
+	static bool CountsAsGoal(TConstArrayView<FSoccerNetContact> Contacts, const FVector& Local);
 
 	/** Outward direction of a net panel (goal-local). */
 	static FVector PanelOut(int32 Panel);
@@ -90,7 +93,7 @@ public:
 	 * Ball against one net panel for one frame. Previous is the goal-local centre last frame; Ball and Velocity are where physics put it
 	 * (it knows nothing of the net) and are corrected. Works from either side. Pure, for the test. Returns true while they touch.
 	 */
-	static bool StepNet(int32 Panel, FSoccerNetContact& Contact, bool bInGoal, const FVector& Previous, FVector& Ball, FVector& Velocity, float Stiffness, float DeltaSeconds);
+	static bool StepNet(int32 Panel, TArrayView<FSoccerNetContact> Contacts, bool bInGoal, const FVector& Previous, FVector& Ball, FVector& Velocity, float Stiffness, float DeltaSeconds);
 
 	/** World <-> goal-local (see the class comment). */
 	FTransform GetGoalTransform() const;
@@ -100,11 +103,6 @@ public:
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
-
-protected:
-	UFUNCTION()
-	void OnTriggerOverlap(UPrimitiveComponent* OverlappedComp, AActor* Other, UPrimitiveComponent* OtherComp,
-		int32 OtherBodyIndex, bool bFromSweep, const FHitResult& Sweep);
 
 private:
 	void CheckGoal(const ASoccerBall& Ball);
