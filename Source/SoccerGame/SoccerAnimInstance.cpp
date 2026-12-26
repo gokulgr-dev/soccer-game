@@ -125,9 +125,9 @@ bool FSoccerTailAnimInstanceProxy::Evaluate(FPoseContext& Output)
 		{
 			break;
 		}
-		// Angle up from hanging straight down: standing, the tail hangs and its tip curls; running, it streams level behind the hips.
+		// Angle up from hanging straight down: standing, the tail hangs and its tip curls; running, it streams behind the hips, dips a little and curls up at the tip.
 		const float Hang = 25.f + 6.f * FMath::Max(0, i - 5);
-		const float Up = FMath::Lerp(Hang, 80.f + 2.f * i, Lift) + 0.8f * i * FMath::Sin(Phase * 2.f - i * 0.5f);
+		const float Up = FMath::Lerp(Hang, 68.f + 5.f * i, Lift) + 1.2f * i * FMath::Sin(Phase * 2.f - i * 0.5f);
 		const float Side = i * (Sway * FMath::Sin(Phase - i * 0.55f) - 4.f * Drag);
 		const FVector Wanted = Frame.RotateVector(FRotator(0.f, Side, 0.f).RotateVector(
 			FVector(-FMath::Sin(FMath::DegreesToRadians(Up)), 0.f, -FMath::Cos(FMath::DegreesToRadians(Up)))));

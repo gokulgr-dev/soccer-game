@@ -211,4 +211,57 @@ bool FSoccerKickPaceTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// Client playblast: the Cat's tail streams out behind the hips in a sprint. It hung straight down in its rest pose.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerTailTest, "SoccerGame.Anim.Tail",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerTailTest::RunTest(const FString& Parameters)
+{
+	UClass* Class = LoadClass<ASoccerCharacter>(nullptr, TEXT("/Game/Characters/Player/BP_Cat_Player.BP_Cat_Player_C"));
+	FTestWorldWrapper World;
+	if (!TestNotNull(TEXT("Cat"), Class) || !TestTrue(TEXT("world starts"), World.CreateTestWorld(EWorldType::Game) && World.BeginPlayInTestWorld()))
+	{
+		World.ForwardErrorMessages(this);
+		return false;
+	}
+	AStaticMeshActor* Floor = World.GetTestWorld()->SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass(), FTransform(FRotator::ZeroRotator, FVector(0.f, 0.f, -50.f)));
+	Floor->SetMobility(EComponentMobility::Movable);
+	Floor->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+	Floor->SetActorScale3D(FVector(100.f, 100.f, 1.f));
+	ASoccerCharacter* Player = World.GetTestWorld()->SpawnActor<ASoccerCharacter>(Class, FTransform(FVector(0.f, 0.f, 92.f)));
+	if (!TestNotNull(TEXT("player"), Player))
+	{
+		return false;
+	}
+	Player->SpawnDefaultController();
+	USkeletalMeshComponent* Tail = nullptr;
+	TInlineComponentArray<USkeletalMeshComponent*> Parts(Player);
+	for (USkeletalMeshComponent* Part : Parts)
+	{
+		Tail = Part->DoesSocketExist(TEXT("Taol_Joint13")) ? Part : Tail;
+	}
+	if (!TestNotNull(TEXT("tail part"), Tail))
+	{
+		return false;
+	}
+	Player->GetBodyMesh()->VisibilityBasedAnimTickOption = Tail->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones; // nothing is drawn in a test
+	// Root of the tail to its tip, in the player's axes.
+	auto Reach = [&](float Drive)
+	{
+		for (int32 i = 0; i < 60; ++i)
+		{
+			Player->AddMovementInput(FVector::ForwardVector, Drive);
+			World.TickTestWorld(1.f / 60.f);
+		}
+		return Player->GetActorTransform().InverseTransformVectorNoScale(Tail->GetSocketLocation(TEXT("Taol_Joint13")) - Tail->GetSocketLocation(TEXT("Taol_Joint1")));
+	};
+	const FVector Standing = Reach(0.f);
+	Player->SetSprinting(true);
+	const FVector Running = Reach(1.f);
+	AddInfo(FString::Printf(TEXT("TailTest: root to tip standing %s, sprinting %s cm, anim %s"), *Standing.ToCompactString(), *Running.ToCompactString(), *GetNameSafe(Tail->GetAnimInstance())));
+	TestTrue(*FString::Printf(TEXT("standing, it hangs (%s)"), *Standing.ToCompactString()), Standing.Z < -20.f);
+	TestTrue(*FString::Printf(TEXT("sprinting, it streams level behind the hips (%s)"), *Running.ToCompactString()), Running.X < -35.f && FMath::Abs(Running.Z) < 0.4f * -Running.X);
+	return true;
+}
+
 #endif
