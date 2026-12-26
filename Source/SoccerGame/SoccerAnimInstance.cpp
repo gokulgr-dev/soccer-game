@@ -11,6 +11,104 @@ void USoccerAnimInstance::MapLocomotionSpeed(float InGroundSpeed, float AnimSpee
 	OutPlayRate = FMath::GetMappedRangeValueClamped(FVector2f(0.f, 50.f), FVector2f(1.f, Scale), OutAnimSpeed);
 }
 
+FVector2f USoccerAnimInstance::ComputeLean(const FVector2f& LocalAcceleration, float FullAcceleration, float InMaxBank, float InMaxTip)
+{
+	const FVector2f Part = LocalAcceleration / FMath::Max(FullAcceleration, 1.f);
+	return FVector2f(FMath::Clamp(Part.Y, -1.f, 1.f) * InMaxBank, FMath::Clamp(Part.X, -1.f, 1.f) * InMaxTip);
+}
+
+/** Turns a bone, with everything on it, about axes of the mesh. bAboutRoot also swings its position about the root. */
+static void TurnBone(FPoseContext& Output, FName Name, const FQuat& Turn, bool bAboutRoot)
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	const int32 Index = Bones.GetPoseBoneIndexForBoneName(Name);
+	const FCompactPoseBoneIndex Bone = Index == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(Index));
+	if (Bone.GetInt() == INDEX_NONE)
+	{
+		return; // stripped at this LOD
+	}
+	FQuat Parent = FQuat::Identity;
+	for (FCompactPoseBoneIndex Up = Bones.GetParentBoneIndex(Bone); Up.GetInt() != INDEX_NONE; Up = Bones.GetParentBoneIndex(Up))
+	{
+		Parent = Output.Pose[Up].GetRotation() * Parent;
+	}
+	const FQuat Local = Parent.Inverse() * Turn * Parent;
+	FTransform& Pose = Output.Pose[Bone];
+	Pose.SetRotation((Local * Pose.GetRotation()).GetNormalized());
+	if (bAboutRoot)
+	{
+		Pose.SetTranslation(Local.RotateVector(Pose.GetTranslation()));
+	}
+}
+
+void FSoccerAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
+{
+	FAnimInstanceProxy::PreUpdate(InAnimInstance, DeltaSeconds);
+	Lean = CastChecked<USoccerAnimInstance>(InAnimInstance)->Lean;
+}
+
+bool FSoccerAnimInstanceProxy::Evaluate(FPoseContext& Output)
+{
+	EvaluateAnimationNode(Output);
+	if (Lean.IsNearlyZero(0.1f))
+	{
+		return true;
+	}
+	// The mesh faces +Y and its right is -X.
+	auto Turn = [&Output](const TCHAR* Bone, const FVector2f& Degrees, bool bAboutGround)
+	{
+		TurnBone(Output, Bone, FQuat(FVector::YAxisVector, FMath::DegreesToRadians(-Degrees.X)) * FQuat(FVector::XAxisVector, FMath::DegreesToRadians(-Degrees.Y)), bAboutGround);
+	};
+	// The whole body banks about the ground, so the feet hardly move. Most of the tip is in the back: tipping the legs would push a foot into the grass.
+	const FVector2f Body(Lean.X * 0.8f, Lean.Y * 0.35f), Back(Lean.X * 0.4f, Lean.Y * 0.65f);
+	Turn(TEXT("pelvis"), Body, true);
+	Turn(TEXT("spine_02"), Back, false);
+	Turn(TEXT("head"), (Body + Back) * -0.6f, false);
+	return true;
+}
+
+void USoccerTailAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
+{
+	Super::NativeUpdateAnimation(DeltaSeconds);
+	const AActor* Owner = GetOwningActor();
+	if (!Owner || DeltaSeconds <= UE_KINDA_SMALL_NUMBER)
+	{
+		return;
+	}
+	const float Run = FMath::Clamp(Owner->GetVelocity().Size2D() / 600.f, 0.f, 1.f);
+	Phase = FMath::Fmod(Phase + DeltaSeconds * FMath::Lerp(2.f, 11.f, Run), UE_TWO_PI);
+	Lift = FMath::FInterpTo(Lift, Run, DeltaSeconds, 5.f);
+	const float Yaw = Owner->GetActorRotation().Yaw;
+	Drag = FMath::FInterpTo(Drag, FMath::Clamp(FMath::FindDeltaAngleDegrees(LastYaw, Yaw) / DeltaSeconds / 360.f, -1.f, 1.f), DeltaSeconds, 6.f);
+	LastYaw = Yaw;
+}
+
+void FSoccerTailAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
+{
+	FAnimInstanceProxy::PreUpdate(InAnimInstance, DeltaSeconds);
+	const USoccerTailAnimInstance* Tail = CastChecked<USoccerTailAnimInstance>(InAnimInstance);
+	Phase = Tail->Phase;
+	Lift = Tail->Lift;
+	Drag = Tail->Drag;
+	Sway = Tail->Sway;
+}
+
+bool FSoccerTailAnimInstanceProxy::Evaluate(FPoseContext& Output)
+{
+	Output.ResetToRefPose();
+	static const FName Joints[] = { TEXT("Taol_Joint1"), TEXT("Taol_Joint2"), TEXT("Taol_Joint3"), TEXT("Taol_Joint4"), TEXT("Taol_Joint5"), TEXT("Taol_Joint6"),
+		TEXT("Taol_Joint7"), TEXT("Taol_Joint8"), TEXT("Taol_Joint9"), TEXT("Taol_Joint10"), TEXT("Taol_Joint11"), TEXT("Taol_Joint12") }; // spelled so in the client's rig
+	for (int32 i = 1; i <= UE_ARRAY_COUNT(Joints); ++i)
+	{
+		// Standing, the tail hangs and its tip curls. Running, the root lifts and the rest straightens into a stream behind the hips.
+		const float Up = Lift * (i <= 3 ? 11.f : i >= 9 ? -4.f : 0.f) + 1.5f * FMath::Sin(Phase * 2.f - i * 0.5f);
+		const float Side = Sway * FMath::Sin(Phase - i * 0.55f) - Drag * 5.f;
+		TurnBone(Output, Joints[i - 1],
+			FQuat(FVector::ZAxisVector, FMath::DegreesToRadians(Side)) * FQuat(FVector::XAxisVector, FMath::DegreesToRadians(-Up)), false);
+	}
+	return true;
+}
+
 void USoccerAnimInstance::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
@@ -18,6 +116,7 @@ void USoccerAnimInstance::NativeInitializeAnimation()
 	if (OwnerCharacter)
 	{
 		LocomotionBlendSpace = OwnerCharacter->LocomotionBlendSpace;
+		StandRate = FMath::FRandRange(0.6f, 0.9f);
 	}
 }
 
@@ -34,4 +133,18 @@ void USoccerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	Direction = UKismetAnimationLibrary::CalculateDirection(Velocity, OwnerCharacter->GetActorRotation());
 	bIsInAir = OwnerCharacter->GetCharacterMovement()->IsFalling();
 	MapLocomotionSpeed(GroundSpeed, OwnerCharacter->AnimSpeedScale, AnimSpeed, LocomotionPlayRate);
+	if (GroundSpeed < 10.f)
+	{
+		LocomotionPlayRate *= StandRate; // ten players standing must not breathe in step
+	}
+
+	if (DeltaSeconds > UE_KINDA_SMALL_NUMBER)
+	{
+		// Only running leans: a full-body clip (slide, dive, fall) carries its own.
+		const FVector Acceleration = OwnerCharacter->GetActorTransform().InverseTransformVectorNoScale(Velocity - LastVelocity) / DeltaSeconds;
+		const bool bRunning = !bIsInAir && !OwnerCharacter->IsPlayingRootMotion() && !OwnerCharacter->IsDowned();
+		const FVector2f Wanted = bRunning ? ComputeLean(FVector2f(Acceleration.X, Acceleration.Y), FullLeanAcceleration, MaxBank, MaxTip) : FVector2f::ZeroVector;
+		Lean = FVector2f(FMath::Vector2DInterpTo(FVector2D(Lean), FVector2D(Wanted), DeltaSeconds, LeanSpeed));
+		LastVelocity = Velocity;
+	}
 }

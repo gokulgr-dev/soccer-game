@@ -29,9 +29,13 @@ ASoccerCharacter::ASoccerCharacter()
 	bUseControllerRotationYaw = false;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	Move->bOrientRotationToMovement = true;
-	Move->RotationRate = FRotator(0.f, 900.f, 0.f);
+	Move->RotationRate = FRotator(0.f, 720.f, 0.f);
 	Move->MaxWalkSpeed = RunSpeed;
-	Move->MaxAcceleration = 2400.f;
+	Move->MaxAcceleration = 2000.f;
+	// A sprint stops in about 0.3 s, not at once: ground friction alone also braked at 16 times the speed, which killed every step dead.
+	Move->bUseSeparateBrakingFriction = true;
+	Move->BrakingFriction = 1.f;
+	Move->BrakingDecelerationWalking = 1500.f;
 
 	Combat = CreateDefaultSubobject<USoccerCombatComponent>(TEXT("Combat"));
 	MotionWarping = CreateDefaultSubobject<UMotionWarpingComponent>(TEXT("MotionWarping"));

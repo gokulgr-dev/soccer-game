@@ -76,6 +76,21 @@ bool FSoccerAnimAudioNotifyTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// Bank into the turn, tip into a start, sit back in a stop, never past the limits.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerLeanTest, "SoccerGame.Anim.Lean",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerLeanTest::RunTest(const FString& Parameters)
+{
+	auto Lean = [](float Forward, float Right) { return USoccerAnimInstance::ComputeLean(FVector2f(Forward, Right), 2000.f, 16.f, 12.f); };
+	TestEqual(TEXT("steady running does not lean"), Lean(0.f, 0.f), FVector2f::ZeroVector);
+	TestEqual(TEXT("half a turn to the right banks right"), Lean(0.f, 1000.f), FVector2f(8.f, 0.f));
+	TestEqual(TEXT("a hard left turn stops at the limit"), Lean(0.f, -9000.f), FVector2f(-16.f, 0.f));
+	TestEqual(TEXT("a start tips forward"), Lean(2000.f, 0.f), FVector2f(0.f, 12.f));
+	TestEqual(TEXT("a stop sits back"), Lean(-9000.f, 0.f), FVector2f(0.f, -12.f));
+	return true;
+}
+
 // Client feedback "slides and dives look wrong": the clip's root motion must carry the capsule, so the body never leaves it and
 // nothing snaps back when the clip ends. 20 cm covers the hips' own sway in the idle and run clips.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerRootMotionTest, "SoccerGame.Anim.RootMotion",
