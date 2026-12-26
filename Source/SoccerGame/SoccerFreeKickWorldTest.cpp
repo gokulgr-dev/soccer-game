@@ -2,6 +2,7 @@
 #include "AI/SoccerFormation.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Combat/SoccerCombatComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Confrontation/SoccerConfrontationComponent.h"
 #include "Engine/StaticMesh.h"
@@ -23,7 +24,7 @@
 
 namespace
 {
-	enum class EFreeKickCase : uint8 { Idle, TakerGone, Restart, SecondFoul, RedNone, RedArgue, RedShove, RedHuman, BodyOnCardSpot, Shoot };
+	enum class EFreeKickCase : uint8 { Idle, AILive, TakerGone, Restart, RestartInDip, SecondFoul, RedNone, RedArgue, RedShove, RedHuman, BodyOnCardSpot, Shoot };
 
 	/** The nearest outfielder of Team to Spot. */
 	ASoccerCharacter* PickOutfielder(UWorld* World, ETeam Team, const FVector& Spot, const ASoccerCharacter* Not = nullptr)
@@ -48,8 +49,8 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 {
 	constexpr float Dt = 1.f / 30.f;
 	const TPair<EFreeKickCase, const TCHAR*> Cases[] = {
-		{ EFreeKickCase::Idle, TEXT("nobody presses anything") }, { EFreeKickCase::TakerGone, TEXT("the taker disappears while aiming") },
-		{ EFreeKickCase::Restart, TEXT("the match restarts during the stoppage") }, { EFreeKickCase::SecondFoul, TEXT("a second foul while the ball is in flight") },
+		{ EFreeKickCase::Idle, TEXT("nobody presses anything") }, { EFreeKickCase::AILive, TEXT("the AI thinks for itself meanwhile") }, { EFreeKickCase::TakerGone, TEXT("the taker disappears while aiming") },
+		{ EFreeKickCase::Restart, TEXT("the match restarts during the stoppage") }, { EFreeKickCase::RestartInDip, TEXT("the match restarts while the screen is black") }, { EFreeKickCase::SecondFoul, TEXT("a second foul while the ball is in flight") },
 		{ EFreeKickCase::RedNone, TEXT("red card, walks off") }, { EFreeKickCase::RedArgue, TEXT("red card, argues") }, { EFreeKickCase::RedShove, TEXT("red card, shoves") },
 		{ EFreeKickCase::RedHuman, TEXT("red card for the human") }, { EFreeKickCase::BodyOnCardSpot, TEXT("someone lies on the referee's card spot") },
 		{ EFreeKickCase::Shoot, TEXT("the human shoots") } };
@@ -86,7 +87,7 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 		PC->Possess(Cat);
 		for (TActorIterator<ASoccerAIController> It(World); It; ++It)
 		{
-			It->SetActorTickEnabled(false); // only the set piece moves players here, so what it leaves behind shows
+			It->SetActorTickEnabled(Case.Key == EFreeKickCase::AILive); // elsewhere only the set piece moves players, so what it leaves behind shows
 		}
 		auto RunUntil = [&Wrapper](float Seconds, TFunctionRef<bool()> Until)
 		{
@@ -97,6 +98,8 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 			}
 			return Until();
 		};
+		const ASoccerBall* Ball = *TActorIterator<ASoccerBall>(World);
+		const APlayerCameraManager* Camera = PC->PlayerCameraManager;
 		auto Playing = [GS]() { return GS->MatchPhase == EMatchPhase::Playing; };
 		if (!TestTrue(Name + TEXT("kickoff"), RunUntil(10.f, Playing)))
 		{
@@ -136,16 +139,45 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 			else if (ASoccerCharacter* Taker = Mode->SetPiece->GetTaker()) { Taker->Destroy(); }
 			Wrapper.TickTestWorld(Dt);
 		}
+		if (Case.Key == EFreeKickCase::RestartInDip)
+		{
+			TestTrue(Name + TEXT("the screen goes black for the cut"), RunUntil(15.f, [Camera]() { return Camera->bEnableFading && Camera->FadeAmount > 0.5f; }));
+			Mode->SoccerDebugMatch(TEXT("60"));
+			Wrapper.TickTestWorld(Dt);
+		}
+		if ((Case.Key == EFreeKickCase::Idle || Case.Key == EFreeKickCase::AILive) && TestTrue(Name + TEXT("a taker waits for the human"), RunUntil(15.f, [Mode]() { return Mode->SetPiece->IsHumanAiming(); })))
+		{
+			TMap<const ASoccerCharacter*, FVector> Stood;
+			for (TActorIterator<ASoccerCharacter> It(World); It; ++It)
+			{
+				if (!It->bIsReferee && *It != Mode->SetPiece->GetTaker()) { Stood.Add(*It, It->GetActorLocation()); }
+			}
+			float Worst = 0.f;
+			RunUntil(20.f, [&]()
+			{
+				if (!Mode->SetPiece->IsHumanAiming()) { return true; }
+				for (const TPair<const ASoccerCharacter*, FVector>& Man : Stood) { Worst = FMath::Max(Worst, float(FVector::Dist2D(Man.Key->GetActorLocation(), Man.Value))); }
+				return false;
+			});
+			TestTrue(FString::Printf(TEXT("%severyone keeps his place until the kick (worst %.0f cm)"), *Name, Worst), Worst < 60.f);
+			const ASoccerCharacter* Kicker = Mode->SetPiece->GetTaker();
+			RunUntil(5.f, Playing);
+			TestTrue(FString::Printf(TEXT("%sthe kick is taken for him (ball at %.0f cm/s)"), *Name, Ball->GetVelocity().Size()), Kicker && Ball->LastToucher.Get() == Kicker && Ball->GetVelocity().Size() > 300.f);
+		}
 		if (Case.Key == EFreeKickCase::Shoot && TestTrue(Name + TEXT("the human aims"), RunUntil(15.f, [Mode]() { return Mode->SetPiece->IsHumanAiming(); })))
 		{
-			Mode->SetPiece->TurnAim(45.f); // from the far corner to well wide of the near one: a shot still goes for the nearest corner, and so must the marker
+			Mode->SetPiece->TurnAim(80.f); // from the far corner to well wide of the near one: a shot still goes for the nearest corner, and so must the marker
 			const FVector Along = Mode->SetPiece->GetMarkerDirection(0.f), Marked = Mode->SetPiece->GetMarkerDirection(0.7f);
 			TestTrue(Name + TEXT("the kick is accepted"), Mode->SetPiece->RequestKick(true, 0.7f));
 			RunUntil(5.f, Playing);
-			const FVector Went = TActorIterator<ASoccerBall>(World)->GetVelocity().GetSafeNormal2D();
+			const FVector Went = Ball->GetVelocity().GetSafeNormal2D();
 			const float Off = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Marked, Went), -1.0, 1.0)));
 			TestTrue(FString::Printf(TEXT("%sthe ball goes where the marker pointed (%.1f degrees off)"), *Name, Off), Off < 2.f);
 			TestTrue(Name + TEXT("which is not where the aim pointed here"), FVector::DotProduct(Along, Marked) < 0.99f);
+			const ASoccerCharacter* Kicker = Mode->SetPiece->GetTaker();
+			const float Turned = Kicker ? FMath::Abs(FMath::FindDeltaAngleDegrees(Kicker->GetActorRotation().Yaw, Went.Rotation().Yaw)) : 180.f;
+			const FVector ToBall = Kicker ? (USoccerFoulRules::ComputeFreeKickSpot(Spot) - Kicker->GetActorLocation()).GetSafeNormal2D() : FVector::ZeroVector;
+			TestTrue(FString::Printf(TEXT("%she strikes it the way he faces (%.0f degrees off), from behind the ball"), *Name, Turned), Turned < 15.f && FVector::DotProduct(ToBall, Went) > 0.5f);
 		}
 		if (Case.Key == EFreeKickCase::BodyOnCardSpot)
 		{
@@ -155,9 +187,12 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 		}
 		if (bRed)
 		{
-			// Walking off: he looks where he goes. The first second is for the turn.
-			float Walked = 0.f, Worst = 0.f;
+			// Walking off: he looks where he goes and his feet carry him. The first second is for the turn.
+			float Walked = 0.f, Worst = 0.f, Ground = 0.f;
+			TArray<float> Slides; // speed of his lower foot over the grass: a planted one stands still
+			TMap<FName, FVector> Feet;
 			TWeakObjectPtr<ASoccerCharacter> Off = Offender;
+			Offender->GetBodyMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones; // nobody watches a test world
 			RunUntil(60.f, [&]()
 			{
 				if (!Off.IsValid()) { return true; }
@@ -167,12 +202,21 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 					if (Walked > 1.f)
 					{
 						Worst = FMath::Max(Worst, float(FMath::Abs(FMath::FindDeltaAngleDegrees(Off->GetActorRotation().Yaw, Off->GetVelocity().Rotation().Yaw))));
+						Ground = Off->GetVelocity().Size2D();
+						const FVector Left = Off->GetBodyMesh()->GetBoneLocation(TEXT("ball_l")), Right = Off->GetBodyMesh()->GetBoneLocation(TEXT("ball_r"));
+						const FName Lower = Left.Z < Right.Z ? TEXT("ball_l") : TEXT("ball_r");
+						if (const FVector* Last = Feet.Find(Lower)) { Slides.Add(FVector::Dist2D(*Last, Left.Z < Right.Z ? Left : Right) / Dt); }
+						Feet.Add(TEXT("ball_l"), Left);
+						Feet.Add(TEXT("ball_r"), Right);
 					}
 				}
 				return false;
 			});
 			TestFalse(Name + TEXT("he is sent off"), Off.IsValid());
 			TestTrue(FString::Printf(TEXT("%she walks off (%.1f s) facing where he goes (worst %.0f degrees off)"), *Name, Walked, Worst), Walked > 2.f && Worst < 30.f);
+			Slides.Sort();
+			const float Slide = Slides.Num() ? Slides[Slides.Num() / 2] : Ground;
+			TestTrue(FString::Printf(TEXT("%she steps instead of gliding (the lower foot slides at %.0f of %.0f cm/s)"), *Name, Slide, Ground), Slide < 0.4f * Ground);
 		}
 		TestTrue(Name + TEXT("play is on again"), RunUntil(40.f, Playing));
 		if (Case.Key == EFreeKickCase::SecondFoul)
@@ -188,15 +232,16 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 
 		TestTrue(Name + TEXT("phase Playing"), Playing());
 		TestFalse(Name + TEXT("the set piece steers nobody"), Mode->SetPiece->IsDriving());
-		TestFalse(Name + TEXT("the ball is live"), TActorIterator<ASoccerBall>(World)->IsDead());
+		TestFalse(Name + TEXT("the ball is live"), Ball->IsDead());
 		for (TActorIterator<ASoccerCharacter> It(World); It; ++It)
 		{
 			if (!It->bIsReferee)
 			{
-				TestTrue(Name + It->GetName() + TEXT(" turns with his run again"), It->GetCharacterMovement()->bOrientRotationToMovement);
+				TestTrue(Name + It->GetName() + TEXT(" turns with his run again"), It->GetCharacterMovement()->bOrientRotationToMovement || Case.Key == EFreeKickCase::AILive); // a thinking AI may already be side-stepping
+				TestFalse(Name + It->GetName() + TEXT(" is on his feet"), It->IsDowned());
+				TestTrue(Name + It->GetName() + TEXT(" can move"), It->GetCharacterMovement()->MovementMode == MOVE_Walking);
 			}
 		}
-		const APlayerCameraManager* Camera = PC->PlayerCameraManager;
 		TestFalse(Name + TEXT("the screen is not left black"), Camera && Camera->bEnableFading && Camera->FadeAmount > 0.01f);
 	}
 	return true;

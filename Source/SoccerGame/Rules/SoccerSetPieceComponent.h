@@ -52,6 +52,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Set piece", meta = (ClampMin = "1"))
 	float HumanSeconds = 9.f;
 
+	/** How fast the aim turns to the goal while Shoot is held (degrees/s), and the longest a shot waits for the taker to come round (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Set piece", meta = (ClampMin = "1"))
+	float ShotTurnSpeed = 150.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Set piece", meta = (ClampMin = "0"))
+	float ShotWaitSeconds = 1.2f;
+
 	/** An AI taker starts his run-up this long (s) after the whistle. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Set piece")
 	FVector2f AIDecisionSeconds = FVector2f(0.6f, 1.4f);
@@ -103,10 +110,10 @@ public:
 	/** The human is the taker, the whistle has gone and he has not kicked yet. */
 	bool IsHumanAiming() const;
 
-	/** Turns the human's aim. False if he is not aiming: the caller then treats the input as usual. */
+	/** Turns the human's aim, until he lets go of Shoot. False if he is not aiming: the caller then treats the input as usual. */
 	bool TurnAim(float Degrees);
 
-	/** The human's kick: a shot with Charge 0..1, or a pass. False if he is not aiming. */
+	/** The human's kick: a shot with Charge 0..1, or a pass. A shot first waits until the taker has come round to face it. False if he is not aiming. */
 	bool RequestKick(bool bShoot, float Charge);
 
 	/** The free-kick camera, while there is one: the point it orbits, on the ground, and where it looks. */
@@ -149,6 +156,18 @@ public:
 		TArray<FVector> Taken, TArray<FVector>& OutAttack, TArray<FVector>& OutDefence, int32& OutWall);
 	static constexpr float PlaceGap = 150.f; // cm
 
+	/** Want, or the nearest place to it on the pitch that is PlaceGap from everyone in Taken and at least FromBall from the ball. */
+	static FVector FindFree(const FVector& Want, const FVector& Spot, float FromBall, const TArray<FVector>& Taken);
+
+	/** The taking side's keeper stays at Home, or steps aside if somebody in Taken (the taker's run-up) needs that place. */
+	static FVector ComputeOwnKeeperSpot(const FVector& Home, const TArray<FVector>& Taken);
+
+	/** Furthest a free kick is aimed from the direction of the goal (degrees): a square or slightly backward pass, never a kick at the own goal. */
+	static constexpr float MaxAimOff = 100.f;
+
+	/** The aim at the team-mate with the most room, counting a metre up the pitch as much as a metre of space; at the goal when there is nobody to aim at. */
+	static FVector ComputePassAim(const FVector& Spot, const FVector& Goal, const TArray<FVector>& Mates, const TArray<FVector>& Foes);
+
 	/** The side of the goal (Y sign) nearer the ball: the wall's side. */
 	static float NearSide(const FVector& Spot) { return Spot.Y >= 0.f ? 1.f : -1.f; }
 
@@ -190,6 +209,10 @@ private:
 	/** Aim and kick for an AI taker, or a human who let his time run out. */
 	void ChooseKick(bool bSetAim);
 	void StartRunUp(bool bShoot, float Charge);
+	/** True if the aim passes the goal outside the corners a shot goes for; between them the player picks his corner himself. */
+	bool IsAimOffGoal() const;
+	/** Turns the aim towards the corner a shot goes for, so body, camera and ball agree. True when it points there. */
+	bool TurnAimToShot(float DeltaTime);
 	void OnKicked();
 	void ReleasePlayers() const;
 	void OpenDip();
@@ -215,6 +238,7 @@ private:
 	bool bWhistled = false;
 	float DipTime = -1.f; // since the dip to black began; negative = no dip
 	bool bKickIsShot = false;
+	float ShotWaits = -1.f;                // seconds since the human let go of Shoot and the taker still has to come round; -1 = no shot asked for
 	FVector LastBall = FVector::ZeroVector; // ball position last frame, for the wall
 
 	UPROPERTY()

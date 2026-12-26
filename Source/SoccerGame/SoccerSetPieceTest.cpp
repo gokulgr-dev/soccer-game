@@ -83,7 +83,8 @@ bool FSoccerSetPiecePlacesTest::RunTest(const FString& Parameters)
 					const FVector Spot = USoccerFoulRules::ComputeFreeKickSpot(FVector(X, Y, 90.f)), Goal(Sign * SoccerPitch::HalfLength, 0.f, 0.f);
 					const FVector Aim = (Goal - Spot).GetSafeNormal2D();
 					const FVector Mark = SP::ComputeMark(Spot - Aim * 75.f, Aim, 260.f, 25.f), Keeper = SP::ComputeKeeperSpot(Spot, Goal);
-					const TArray<FVector> Taken = { Keeper, ASoccerReferee::ComputeFreeKickStand(Spot, Goal), Mark, FVector(-Goal.X * 0.95f, 0.f, 0.f) };
+					TArray<FVector> Taken = { Keeper, ASoccerReferee::ComputeFreeKickStand(Spot, Goal), Mark };
+					Taken.Add(SP::ComputeOwnKeeperSpot(FVector(-Goal.X * 0.95f, 0.f, 0.f), Taken));
 					TArray<FVector> Attack, Defence;
 					int32 Wall = 0;
 					SP::ComputePlaces(Spot, Goal, Men.X, Men.Y, 2600.f, Distance, Taken, Attack, Defence, Wall);
@@ -108,6 +109,16 @@ bool FSoccerSetPiecePlacesTest::RunTest(const FString& Parameters)
 							if (FVector::Dist2D(All[i], All[j]) < Gap) { Bad += FString::Printf(TEXT("places %d and %d are %.0f cm apart; "), i, j, FVector::Dist2D(All[i], All[j])); }
 						}
 					}
+					for (int32 i = 0; i < Taken.Num(); ++i)
+					{
+						for (int32 j = i + 1; j < Taken.Num(); ++j)
+						{
+							// The taker starts closer to the referee or a keeper than a man in open play would, but never on top of him.
+							if (FVector::Dist2D(Taken[i], Taken[j]) < 90.f) { Bad += FString::Printf(TEXT("taken places %d and %d are %.0f cm apart; "), i, j, FVector::Dist2D(Taken[i], Taken[j])); }
+						}
+					}
+					const float Off = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(SP::ComputePassAim(Spot, Goal, Attack, Defence), Aim), -1.0, 1.0)));
+					if (Off > SP::MaxAimOff + 0.1f) { Bad += FString::Printf(TEXT("the aim offered is %.0f degrees off the goal; "), Off); }
 					if (!Bad.IsEmpty())
 					{
 						AddError(FString::Printf(TEXT("Ball at (%.0f, %.0f), goal %+.0f, %d v %d, wall of %d: %s"), Spot.X, Spot.Y, Goal.X, Men.X, Men.Y, Wall, *Bad));

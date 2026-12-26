@@ -99,6 +99,9 @@ public:
 	/** The taunt key: near a touchline, while Playing, off cooldown. Plays the taunt and fires OnMatchEvent(Taunt). */
 	bool TryTaunt(ASoccerCharacter* Player);
 
+	/** Head down: the sad walk on the upper body only, until another montage stops it. Its own steps cover 50 cm/s, so on the whole body he would glide; the legs run on with his speed. */
+	static void PlayHeadDown(ASoccerCharacter& Who);
+
 	/** A goal: the scorer plays a random celebration and the nearest teammate runs in. EndCelebration stops it. */
 	void StartCelebration(ASoccerCharacter* Scorer);
 	void EndCelebration();

@@ -73,7 +73,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow", meta = (ClampMin = "0"))
 	float NoCardPauseSeconds = 1.5f;
 
-	/** The wall, and every other opponent, stands at least this far (cm) from the free-kick spot until the kick. */
+	/** The wall, and every other opponent, stands this far (cm) from the free-kick spot until the kick; beside a line, where the wall shifts inside, up to 60 cm less. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow", meta = (ClampMin = "0"))
 	float FreeKickWallDistance = 400.f;
 
