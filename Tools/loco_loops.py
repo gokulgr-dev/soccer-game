@@ -145,9 +145,9 @@ def solve_leg(T, Q, q, ix, par, side, ankle, foot_q):
     u, dist = d / dist[:, None], np.minimum(dist, (l1 + l2) * .9985)
     flat = lambda v: v - u * (v * u).sum(1, keepdims=True)
     pole, ahead = flat(knee - hip), flat(np.broadcast_to(Y, u.shape))
-    bend = np.linalg.norm(pole, axis=1, keepdims=True)
-    mix = np.clip(1 - bend / (.12 * l1[:, None]), 0, 1)  # a straight leg shows no knee direction: bend it forward
-    pole = pole / np.maximum(bend, 1e-6) * (1 - mix) + ahead / np.linalg.norm(ahead, axis=1, keepdims=True) * mix
+    ahead = ahead / np.linalg.norm(ahead, axis=1, keepdims=True)
+    # The knee always bends forward: once the foot has moved, the shot's own knee can lie behind the new hip-to-ankle line.
+    pole = pole + ahead * np.maximum(.2 * l1 - (pole * ahead).sum(1), 0)[:, None]
     pole /= np.linalg.norm(pole, axis=1, keepdims=True)
     c = np.clip((l1 ** 2 + dist ** 2 - l2 ** 2) / (2 * l1 * dist), -1, 1)
     new_knee, reached = hip + u * (l1 * c)[:, None] + pole * (l1 * np.sqrt(1 - c ** 2))[:, None], hip + u * dist[:, None]
