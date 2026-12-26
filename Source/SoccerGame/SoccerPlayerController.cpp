@@ -792,7 +792,7 @@ void ASoccerPlayerController::TickAnimProbe(float DeltaTime)
 	}
 	const TCHAR* Side = Me->Team == ETeam::Cat ? TEXT("Cat") : TEXT("Duck");
 	const TCHAR* Names[PerSide] = { TEXT("run"), TEXT("sprint"), TEXT("turn"), TEXT("slide"), TEXT("dive"), TEXT("kick"),
-		TEXT("walk110"), TEXT("walk190"), TEXT("left110"), TEXT("right190"), TEXT("back110"), TEXT("back190") };
+		TEXT("walk110"), TEXT("walk190"), TEXT("left190"), TEXT("right110"), TEXT("back110"), TEXT("back190") };
 	const TCHAR* GaitName = Names[Gait];
 	const float LastTime = ProbeTime;
 	ProbeTime += DeltaTime;
@@ -806,7 +806,8 @@ void ASoccerPlayerController::TickAnimProbe(float DeltaTime)
 	if (bStep)
 	{
 		const FVector Ways[] = { FVector::ForwardVector, FVector::ForwardVector, FVector::LeftVector, FVector::RightVector, FVector::BackwardVector, FVector::BackwardVector };
-		Me->AddMovementInput(Ways[Gait - 6], (Gait % 2 ? 190.f : 110.f) / Me->RunSpeed);
+		const float Speeds[] = { 110.f, 190.f, 190.f, 110.f, 110.f, 190.f }; // left goes first and furthest: the slide and kick end near the right wall
+		Me->AddMovementInput(Ways[Gait - 6], Speeds[Gait - 6] / Me->RunSpeed);
 	}
 	else if (Gait < 2 || ProbeTime < RunUp)
 	{
