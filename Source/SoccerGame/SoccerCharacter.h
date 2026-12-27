@@ -3,9 +3,11 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "SoccerTypes.h"
+#include "SoccerSkill.h"
 #include "SoccerCharacter.generated.h"
 
 class UAnimMontage;
+class UAnimSequenceBase;
 class UBlendSpace;
 class UDecalComponent;
 class ASoccerBall;
@@ -106,6 +108,60 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
 	TObjectPtr<UAnimMontage> DiveRightMontage;
+
+	// The keeper's other clips (Tools/ue_keeper_setup.py). Each has a KickContact notify where the hands meet the ball, or let go of it.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Keeper")
+	TObjectPtr<UAnimMontage> CatchMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Keeper")
+	TObjectPtr<UAnimMontage> ScoopMontage;
+
+	/** Pass() throws with this while the ball is in his hands. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Keeper")
+	TObjectPtr<UAnimMontage> ThrowMontage;
+
+	/** The crouch he waits for a shot in, looped. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Keeper")
+	TObjectPtr<UAnimSequenceBase> KeeperReadyAnim;
+
+	/** Seconds from the decision to the ball leaving the hand. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Keeper", meta = (ClampMin = "0.05"))
+	float ThrowContactDelay = 0.7f;
+
+	/** A skill move with the ball at his feet. Side = +1 to leave to his right. False if he has no ball, or is busy. */
+	bool TrySkill(ESoccerSkill NewSkill, float Side);
+	/** The move he is in, how far through it (0..1) and where he faced when it began. None when he is not in one. */
+	ESoccerSkill GetSkill(float& OutT, FRotator& OutFrame) const;
+	float GetSkillSide() const { return SkillSide; }
+	/** He fell for a skill move: for a moment he goes the wrong way and cannot tackle. */
+	void WrongFoot(const FVector& Way, float Seconds);
+	/** The wrong way he is going; zero when nobody has fooled him. */
+	FVector GetWrongWay() const;
+
+	/** Just after a skill move he is this much faster, for this long (s): the reward for beating a man. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Skills", meta = (ClampMin = "1"))
+	float SkillBurst = 1.2f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Skills", meta = (ClampMin = "0"))
+	float SkillBurstSeconds = 0.7f;
+
+	/** Stretches the arms towards Point (world), Weight 0..1, and lifts the whole body by Lift (cm). For this frame only: call it every frame, and the arms go back by themselves. */
+	void ReachFor(const FVector& Point, float Weight, float Lift = 0.f);
+	/**
+	 * Holds the arms out over whatever clip runs: each hand this far (cm; X forward, Y right, Z up) from its own shoulder; further than the arm is long = straight that way.
+	 * Hop lifts the body (cm). Like ReachFor: call it every frame, and the arms go back by themselves.
+	 */
+	void PoseArms(const FVector& Left, const FVector& Right, float Hop = 0.f);
+	bool GetArms(FVector& OutLeft, FVector& OutRight, float& OutHop) const;
+
+	/** What ReachFor asked for in this frame or the last; Weight 0 when nothing did. */
+	float GetReach(FVector& OutPoint, float& OutLift) const;
+	/** Where a ball in his hands is: against the chest, or in the throwing hand once he throws. */
+	FVector GetHoldPoint() const;
+	/** The middle of a ball held against the chest, from the hips and both shoulders. Any space; Size = its units per cm. Pure, shared with the arm pose. */
+	static FVector ComputeHoldPoint(const FVector& Hips, const FVector& LeftShoulder, const FVector& RightShoulder, float Size);
+	/** Time (s) of a montage's KickContact notify, or -1. */
+	static float GetContactTime(const UAnimMontage* Montage);
 
 	// SEN-112 combat. shortcut: Mixamo stand-ins (FlyingKick, FallBack, FallenIdle, GetUp, Shot/Pass kicks) until the SEN-111 Maya clips land.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
@@ -388,6 +444,20 @@ public:
 
 private:
 	void UpdateMaxWalkSpeed();
+
+	void TickSkill();
+	ESoccerSkill Skill = ESoccerSkill::None;
+	float SkillStart = 0.f, SkillReady = 0.f, SkillSide = -1.f, BurstUntil = 0.f, WrongUntil = 0.f;
+	bool bSkillFooled = false;
+	FRotator SkillFrame = FRotator::ZeroRotator;
+	FVector WrongWay = FVector::ZeroVector;
+
+	FVector ReachPoint = FVector::ZeroVector;
+	float ReachWeight = 0.f, ReachLift = 0.f;
+	uint64 ReachFrame = 0;
+	FVector ArmLeft = FVector::ZeroVector, ArmRight = FVector::ZeroVector;
+	float ArmHop = 0.f;
+	uint64 ArmFrame = 0;
 
 	bool bWantsSprint = false;
 	bool bExhausted = false;

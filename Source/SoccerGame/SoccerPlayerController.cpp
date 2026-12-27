@@ -1,4 +1,5 @@
 #include "SoccerPlayerController.h"
+#include "Referee/SoccerReferee.h"
 #include "Blueprint/UserWidget.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -383,15 +384,28 @@ void ASoccerPlayerController::OnShootReleased(const FInputActionValue&)
 	C->Shoot(Charge, GetAimDirection());
 }
 
+bool ASoccerPlayerController::TrySkill(bool bSecondButton)
+{
+	ASoccerCharacter* Me = Cast<ASoccerCharacter>(GetPawn());
+	if (!Me || !IsPlayAllowed() || !Me->HasBall())
+	{
+		return false; // without the ball the button tackles
+	}
+	float Side = 1.f;
+	const ESoccerSkill Skill = SoccerSkill::Choose(Me->GetLastMovementInputVector(), Me->GetActorForwardVector(), bSecondButton, Me->GetSkillSide(), Side);
+	Me->TrySkill(Skill, Side);
+	return true; // still in the last one: not a tackle on himself
+}
+
 void ASoccerPlayerController::OnTackle(const FInputActionValue&)
 {
-	if (TrySkipGoal()) { return; }
+	if (TrySkipGoal() || TrySkill(false)) { return; }
 	PressBuffered(EBufferedAction::Tackle);
 }
 
 void ASoccerPlayerController::OnAggressiveTackle(const FInputActionValue&)
 {
-	if (TrySkipGoal() || TryConfront(EConfrontationChoice::Shove)) { return; } // after a red card F is "shove the ref"
+	if (TrySkipGoal() || TryConfront(EConfrontationChoice::Shove) || TrySkill(true)) { return; } // after a red card F is "shove the ref"
 	PressBuffered(EBufferedAction::Aggressive);
 }
 
@@ -899,6 +913,7 @@ void ASoccerPlayerController::PlayerTick(float DeltaTime)
 	Super::PlayerTick(DeltaTime);
 	TickAutoSwitch();
 	TickGoalShots(DeltaTime);
+	TickCardShots();
 	TickDebugCuts();
 	TickFreeKick(DeltaTime);
 	UpdateCamera(DeltaTime, false);
@@ -1406,7 +1421,7 @@ void ASoccerPlayerController::OnCutEvent(EMatchEvent Event, FVector Location)
 	{
 		EndGoalShots(); // the teams have just been put in place, this same frame
 	}
-	else if (FVector Position, LookAt; ComputeCut(Event, Location, Position, LookAt))
+	else if (FVector Position, LookAt; !CardReferee.IsValid() && ComputeCut(Event, Location, Position, LookAt)) // without a referee the card has this one shot
 	{
 		PlayCinematic(Position, LookAt, CutHoldSeconds);
 	}
@@ -1438,6 +1453,87 @@ void ASoccerPlayerController::PlayCinematic(FVector Position, FVector LookAt, fl
 	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation());
 	SetViewTargetWithBlend(CutCamera, CutBlendSeconds);
 	GetWorldTimerManager().SetTimer(CutTimer, this, &ASoccerPlayerController::EndCinematic, FMath::Max(Hold, 0.1f), false);
+}
+
+void ASoccerPlayerController::ComputeCardShot(const FVector& Referee, const FVector& Offender, bool bReverse, float Side, float Push, FVector& OutPosition, FVector& OutLookAt)
+{
+	const FVector Along = ((Offender - Referee) * FVector(1.f, 1.f, 0.f)).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+	const FVector Across = FVector(-Along.Y, Along.X, 0.f) * Side;
+	const float Ground = Referee.Z - 92.f; // capsule centre to grass
+	if (bReverse)
+	{
+		// Past the referee's side to the offender's face.
+		OutPosition = Referee + Across * 105.f - Along * (30.f - 45.f * Push);
+		OutPosition.Z = Ground + 150.f;
+		OutLookAt = FVector(Offender.X, Offender.Y, Ground + 140.f);
+		return;
+	}
+	// Low, behind the offender's shoulder, looking up: the arm and the card go up against the sky.
+	OutPosition = Offender + Along * (165.f - 35.f * Push) + Across * 120.f;
+	OutPosition.Z = Ground + 105.f;
+	OutLookAt = FVector(Referee.X, Referee.Y, Ground + 190.f) + Across * 25.f;
+}
+
+void ASoccerPlayerController::StartCardShots(ASoccerReferee* Referee, ASoccerCharacter* Offender)
+{
+	if (!FollowCamera || bCameraParked || !Referee || !Offender)
+	{
+		return;
+	}
+	SpawnCutCamera();
+	CardReferee = Referee;
+	CardOffender = Offender;
+	GetWorldTimerManager().ClearTimer(CutTimer);
+	GoalShot = EGoalShot::None;
+	bCardReverse = false;
+	CardShotStart = -1.f;
+	TickCardShots();
+}
+
+void ASoccerPlayerController::TickCardShots()
+{
+	if (!CardReferee.IsValid())
+	{
+		return;
+	}
+	const ASoccerReferee* Referee = CardReferee.Get();
+	const ASoccerCharacter* Offender = CardOffender.Get();
+	if (!Offender || !Referee->IsCarding() || !CutCamera)
+	{
+		CardReferee = nullptr;
+		EndCinematic();
+		return;
+	}
+	const float Now = GetWorld()->GetTimeSeconds();
+	const bool bReverse = Referee->GetCardUpSeconds() > 1.1f;
+	const FVector R = Referee->GetActorLocation(), O = Offender->GetActorLocation();
+	FVector Position, LookAt;
+	if (const bool bCut = CardShotStart < 0.f || bReverse != bCardReverse; bCut)
+	{
+		if (CardShotStart < 0.f)
+		{
+			// The lit side of them, unless somebody stands in that shot. Both shots stay on it, so left stays left.
+			const FVector Along = (O - R).GetSafeNormal2D(), Sun = SoccerGoalShots::FindSun(GetWorld());
+			CardShotSide = FVector::DotProduct(FVector(-Along.Y, Along.X, 0.f), Sun) >= 0.f ? 1.f : -1.f;
+			TArray<FVector> Others;
+			for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It) { if (*It != Referee && *It != Offender) { Others.Add(It->GetActorLocation()); } }
+			ComputeCardShot(R, O, false, CardShotSide, 0.f, Position, LookAt);
+			if (SoccerGoalShots::IsBlockedByPlayer(Position, R, Others)) { CardShotSide = -CardShotSide; }
+		}
+		bCardReverse = bReverse;
+		CardShotStart = Now;
+		UCameraComponent* Lens = CutCamera->GetCameraComponent();
+		Lens->SetFieldOfView(bReverse ? 42.f : 60.f);
+		Lens->PostProcessSettings = FPostProcessSettings();
+		Lens->PostProcessBlendWeight = 1.f;
+		Lens->PostProcessSettings.bOverride_DepthOfFieldFstop = Lens->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = true;
+		Lens->PostProcessSettings.DepthOfFieldFstop = bReverse ? 2.f : 4.f;
+		SetViewTarget(CutCamera);
+		PlayerCameraManager->SetGameCameraCutThisFrame();
+	}
+	ComputeCardShot(R, O, bReverse, CardShotSide, FMath::SmoothStep(0.f, 3.f, Now - CardShotStart), Position, LookAt);
+	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation());
+	CutCamera->GetCameraComponent()->PostProcessSettings.DepthOfFieldFocalDistance = FVector::Dist2D(Position, bReverse ? O : R);
 }
 
 void ASoccerPlayerController::EndCinematic()

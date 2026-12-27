@@ -1,4 +1,5 @@
 #include "SoccerGameMode.h"
+#include "SoccerLighting.h"
 #include "SoccerGameState.h"
 #include "SoccerCharacter.h"
 #include "SoccerBall.h"
@@ -321,6 +322,7 @@ ASoccerGameState* ASoccerGameMode::GetSoccerState() const
 void ASoccerGameMode::StartPlay()
 {
 	SpawnTeams(); // no-op when the first player already triggered it
+	FSoccerLook().Apply(GetWorld());
 	Super::StartPlay();
 	GetWorld()->SpawnActor<ASoccerCrowdManager>(); // before StartMatch so it hears the first Kickoff event
 	StartMatch();

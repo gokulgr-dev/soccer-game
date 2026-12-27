@@ -120,24 +120,33 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
 	float HoldBallPull = 0.3f;
 
-	/** Keeper: the ball must come within this distance (cm) to be saved. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
-	float SaveReach = 220.f;
-
-	/** Keeper: chance (0..1) to stop a shot that comes within SaveReach. Rolled once per shot. */
+	/** On the ball with a man in front of him: the chance (0..1) that he tries a skill move instead of passing. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
-	float SaveChance = 0.6f;
+	float SkillChance = 0.45f;
 
+	/** Keeper: how long (s) he takes to see that a shot is coming. With MaxDivePace this decides what he can save: there is no dice roll. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
-	float DiveSpeed = 800.f;
+	float ReactionTime = 0.14f;
+
+	/** Keeper: the fastest (cm/s) a dive carries him sideways. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
+	float MaxDivePace = 750.f;
+
+	/** Keeper: his arms cover this much (cm) beyond where the dive takes him. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
+	float ArmReach = 60.f;
+
+	/** Keeper: with the ball this close (cm) to his goal, and not ours, he gets down into his set stance. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
+	float DangerRange = 2000.f;
 
 	/** Keeper: a dive clip's own travel is stretched up to this much to reach a wide ball. More looks like sliding on ice. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0.7"))
 	float MaxDiveStretch = 1.8f;
 
-	/** Keeper: play rate of the dive clip (the Mixamo clip is 3.4 s with a slow get-up). The keeper stays put until it ends. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0.1"))
-	float DiveMontageRate = 1.8f;
+	/** Keeper: a save clip runs at most this fast to have the hands there in time; what is still missing is cut from its start. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "1"))
+	float MaxSaveRate = 1.8f;
 
 	/** SEN-184: how fast the steering direction follows its target (1/s). Lower = smoother and later; 0 = instant. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
@@ -188,6 +197,16 @@ private:
 	void ActCarry(ASoccerCharacter& Me);
 	void ActTackle(ASoccerCharacter& Me);
 	void ActKeeper(ASoccerCharacter& Me);
+	/** Turns him, eased, to look along Look. */
+	void FaceTo(ASoccerCharacter& Me, const FVector& Look);
+	/** Into or out of the crouch he waits for a shot in. */
+	void SetReady(ASoccerCharacter& Me, bool bWanted);
+	/** Goes for a ball that will be at Point in Time seconds. False if it is still too early for the clip, so he can move first. */
+	bool StartSave(ASoccerCharacter& Me, const FVector& Point, float Time);
+	/** One frame of a save: hands to the ball, and what happens when they meet it. */
+	void ReachForSave(ASoccerCharacter& Me, const FVector& BallFrom, const FVector& BallLoc, const FVector& BallVel);
+	/** The ball is his: carry it out a little and throw it to a free man. */
+	void KeeperOnBall(ASoccerCharacter& Me, float GoalX);
 	FVector HoldTarget(const ASoccerCharacter& Me) const;
 	FVector MarkTarget(const ASoccerCharacter& Me) const;
 	FVector SupportTarget(const ASoccerCharacter& Me);
@@ -220,13 +239,21 @@ private:
 	TWeakObjectPtr<ASoccerCharacter> Lead; // my team's man on the ball, or the one its pass is going to
 	TArray<TWeakObjectPtr<ASoccerCharacter>> Mates;
 	TArray<TWeakObjectPtr<ASoccerCharacter>> Foes;
-	float DiveReadyTime = 0.f;  // next dive allowed
-	float DiveBusyUntil = 0.f;  // the clip ends: the keeper stands still until then
-	bool bDiveLocked = false;
+	float NextSkill = 0.f;     // when he may take a man on again
+	// The keeper
+	bool bSaving = false;      // a save clip is running, until SaveEnds
+	bool bTouched = false;     // ...and he has already met the ball in it
+	float SaveContact = 0.f, SaveEnds = 0.f, SaveLift = 0.f;
+	FVector SavePoint = FVector::ZeroVector;
+	FVector LastBall = FVector::ZeroVector;
+	float ShotSince = -1.f;    // since when a shot is on its way; -1 = none
+	float NextSmother = 0.f;
+	float HoldUntil = -1.f;    // when he looks to throw
+	bool bKeeperMoving = false;
+	TWeakObjectPtr<UAnimMontage> ReadyMontage;
 	float NextTackleTime = 0.f;
 	bool bWantedMove = false;  // SteerTo asked for movement this frame
 	float StuckTime = 0.f;     // how long it wanted to move but did not
 	float NudgeUntil = 0.f;    // sidestep to break out of a pin until then
 	FVector NudgeDir = FVector::ZeroVector;
-	bool bSaveRolled = false;
 };

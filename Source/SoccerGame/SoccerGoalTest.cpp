@@ -499,8 +499,10 @@ bool FSoccerGoalViewTest::RunTest(const FString& Parameters)
 			// They celebrate where they stopped: a clip that carries them off ends outside the picture, or outside the pitch.
 			TMap<const ASoccerCharacter*, FVector> Stood;
 			float Drift = 0.f;
+			bool bHuddled = false;
 			for (int32 i = 0; i < 400 && GM->IsCelebrating(); ++i)
 			{
+				bHuddled |= GM->Confrontation->IsHuddling();
 				TArray<const ASoccerCharacter*> Party;
 				GM->Confrontation->GetArrivedMates(Party);
 				if (GM->Confrontation->HasRunOff()) { Party.Add(Scorer); }
@@ -510,6 +512,7 @@ bool FSoccerGoalViewTest::RunTest(const FString& Parameters)
 				}
 				Run(0.03f);
 			}
+			TestEqual(*(Name + TEXT("they end up in each other's arms, unless it is skipped")), bHuddled, !bSkip);
 			if (!bSkip) { TestTrue(FString::Printf(TEXT("%s%d of them celebrate on the spot (moved %.0f cm at most)"), *Name, Stood.Num(), Drift), Stood.Num() > 1 && Drift < 30.f); }
 			TestTrue(*(Name + (bSkip ? TEXT("the view is back after a skip") : TEXT("the view is back"))), !GM->IsCelebrating() && PC->GetViewTarget() == Play);
 		}

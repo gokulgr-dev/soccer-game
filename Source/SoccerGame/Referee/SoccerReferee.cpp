@@ -267,7 +267,7 @@ void ASoccerReferee::StartCardSequence(ASoccerCharacter* InOffender, ECardType C
 	Finished = OnFinished;
 	State = EState::RunningIn;
 	RunInStart = GetWorld()->GetTimeSeconds();
-	bRaised = false;
+	bRaised = bReacted = false;
 	UE_LOG(LogSoccerReferee, Display, TEXT("Referee: running %.0f cm to %s for a %s card"), FVector::Dist2D(GetActorLocation(), InOffender->GetActorLocation()),
 		*InOffender->GetName(), Card == ECardType::Red ? TEXT("red") : TEXT("yellow"));
 }
@@ -282,6 +282,15 @@ void ASoccerReferee::ArriveAndShow()
 	RaiseDeadline = Now + (Length > 0.f ? Length * 0.4f : 0.3f);
 	MontageEnd = Now + FMath::Max(Length, 0.3f);
 	ShowEnd = TNumericLimits<float>::Max();
+	if (ASoccerPlayerController* PC = Cast<ASoccerPlayerController>(GetWorld()->GetFirstPlayerController()); PC && Offender.IsValid())
+	{
+		PC->StartCardShots(this, Offender.Get()); // from here, so that the picture has him reach for the card and not only the card in the air
+	}
+}
+
+float ASoccerReferee::GetCardUpSeconds() const
+{
+	return State == EState::Showing && bRaised ? float(GetWorld()->GetTimeSeconds()) - RaisedAt : -1.f;
 }
 
 void ASoccerReferee::OnCardRaised()
@@ -292,6 +301,7 @@ void ASoccerReferee::OnCardRaised()
 	}
 	bRaised = true;
 	const float Now = GetWorld()->GetTimeSeconds();
+	RaisedAt = Now;
 	ShowEnd = FMath::Max(MontageEnd, Now + CardHoldSeconds);
 	if (USkeletalMeshComponent* Body = GetBodyMesh())
 	{
@@ -327,6 +337,10 @@ void ASoccerReferee::AbortCardSequence()
 void ASoccerReferee::Finish()
 {
 	CardProp->SetVisibility(false); // stays on the hand bone, hidden; the next card re-attaches it
+	if (ASoccerCharacter* O = Offender.Get(); O && bReacted && O->GetBodyMesh()->GetAnimInstance())
+	{
+		O->GetBodyMesh()->GetAnimInstance()->Montage_Stop(0.3f, O->ArgueMontage); // he has to walk now
+	}
 	State = EState::Following;
 	FSimpleDelegate Done = MoveTemp(Finished);
 	Finished.Unbind();
@@ -396,6 +410,11 @@ void ASoccerReferee::Tick(float DeltaSeconds)
 		if (!bRaised && Now >= RaiseDeadline)
 		{
 			OnCardRaised();
+		}
+		if (ASoccerCharacter* O = Offender.Get(); O && !bReacted && PendingCard == ECardType::Yellow && GetCardUpSeconds() > 0.7f && !O->IsDowned())
+		{
+			bReacted = true; // "me?" After a red one USoccerConfrontationComponent has him argue or shove
+			O->PlaySoccerMontage(O->ArgueMontage, 1.f, NAME_None, 0.f, 0.f);
 		}
 		if (bRaised && Now >= ShowEnd)
 		{

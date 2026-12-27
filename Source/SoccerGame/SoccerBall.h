@@ -59,6 +59,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
 	float DribbleStiffness = 6.f;
 
+	/** Running, each touch of the foot sends the ball this much (cm) further ahead before he catches up with it. 0 = it glides at a fixed distance. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
+	float TouchRoll = 55.f;
+
+	/** Seconds from one touch to the next at a run, at most: he then nudges it anyway. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0.1"))
+	float MaxTouchGap = 0.75f;
+
+	/** How far (0..1 of TouchRoll) the ball is ahead of its nearest, Since seconds after a touch with the next one Gap seconds after that. */
+	static float TouchCurve(float Since, float Gap) { return FMath::Sin(PI * FMath::Clamp(Since / FMath::Max(Gap, 0.05f), 0.f, 1.f)); }
+
 	/** The dribble is lost when the ball gets this far (2D, cm) from the dribbler. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
 	float DribbleBreakDistance = 210.f;
@@ -95,6 +106,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	void Release();
 
+	/** A keeper takes it in his hands: it goes where they go until he throws it, or Release. Nobody can tackle it away. */
+	void HoldBy(ASoccerCharacter* Keeper);
+	bool IsHeld() const { return bHeld; }
+
 	/** A free kick: nobody may play the ball until Taker strikes it (null = nobody at all yet). Kick, Release and AttachToDribbler end it. */
 	void SetDead(ASoccerCharacter* Taker);
 	bool IsDead() const { return bDead; }
@@ -111,6 +126,13 @@ public:
 private:
 	TWeakObjectPtr<ASoccerCharacter> IgnoredKicker;
 	float IgnoreKickerUntil = 0.f;
+	/** Sees the running feet meet the ball: returns TouchCurve for now. */
+	float TickTouches();
+	float LastTouch = -10.f, TouchGap = 0.5f, LastFoot = 0.f;
+	void EndHold();
+	bool bHeld = false;
+	float HeldSince = 0.f;
+	FVector HeldFrom = FVector::ZeroVector; // where his hands met it
 	bool bDead = false;
 	TWeakObjectPtr<ASoccerCharacter> DeadBallTaker;
 };

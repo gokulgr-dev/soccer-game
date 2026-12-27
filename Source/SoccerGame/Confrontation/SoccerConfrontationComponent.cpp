@@ -491,16 +491,74 @@ void USoccerConfrontationComponent::TickCelebration(float DeltaTime)
 		if (Running < RunOffSeconds && FVector::Dist2D(Scorer->GetActorLocation(), CelebRunFrom) < CelebRunLength && (Running < 0.8f || Scorer->GetVelocity().Size2D() > 60.f))
 		{
 			Scorer->AddMovementInput(CelebFacing, 1.f);
+			if (Running > 0.35f)
+			{
+				FVector LeftArm, RightArm;
+				ArmsOf(StyleOf(Scorer->GetName()), Running, LeftArm, RightArm);
+				Scorer->PoseArms(LeftArm, RightArm);
+			}
 			return;
 		}
 		CelebRunEnd = CelebTime;
 		Face(Scorer, Scorer->GetActorLocation() + CelebFacing);
 		PlayCelebration(Scorer);
 	}
+	else if (IsHuddling())
+	{
+		// Seen from behind them the first mate is on his right, the second on his left (TickMate's spots).
+		auto Mate = [this](int32 i) { return CelebMates.IsValidIndex(i) && CelebMates[i].bArrived ? CelebMates[i].Who.Get() : nullptr; };
+		Huddle(*Scorer, Mate(1), Mate(0));
+	}
 	else if (Anim && !Anim->IsAnyMontagePlaying())
 	{
 		PlayCelebration(Scorer); // the clips are 2 to 4 s: go on with another one
 	}
+}
+
+void USoccerConfrontationComponent::ArmsOf(ERunStyle Style, float Time, FVector& OutLeft, FVector& OutRight)
+{
+	const float Beat = FMath::Sin(Time * 2.f * PI * 0.8f);
+	switch (Style)
+	{
+	case ERunStyle::Aeroplane: // wings, tilting one way and the other
+		OutLeft = FVector(5.f, -90.f, 8.f + 32.f * Beat);
+		OutRight = FVector(5.f, 90.f, 8.f - 32.f * Beat);
+		break;
+	case ERunStyle::ArmsWide:
+		OutLeft = FVector(25.f, -80.f, 45.f);
+		OutRight = FVector(25.f, 80.f, 45.f);
+		break;
+	case ERunStyle::PointUp: // one finger to the sky, the other arm out for balance
+		OutLeft = FVector(10.f, -55.f, -35.f);
+		OutRight = FVector(15.f, 12.f + 6.f * Beat, 95.f);
+		break;
+	default: // the fist, punched
+		OutLeft = FVector(15.f, -30.f, -30.f);
+		OutRight = FVector(30.f, 14.f, 30.f + 30.f * FMath::Abs(FMath::Sin(Time * 2.f * PI * 1.1f)));
+		break;
+	}
+}
+
+void USoccerConfrontationComponent::Huddle(ASoccerCharacter& Me, const ASoccerCharacter* Left, const ASoccerCharacter* Right)
+{
+	const USkeletalMeshComponent* Body = Me.GetBodyMesh();
+	if (UAnimInstance* Anim = Body->GetAnimInstance(); Anim && Anim->IsAnyMontagePlaying())
+	{
+		Anim->Montage_Stop(0.3f); // his own celebration is over
+	}
+	auto Arm = [&](const ASoccerCharacter* Other, FName Shoulder, float Side)
+	{
+		if (!Other)
+		{
+			return FVector(20.f, 25.f * Side, 90.f); // nobody there: up in the air
+		}
+		// Behind the neck of the man beside him, on to his far shoulder.
+		const FVector To = Other->GetBodyMesh()->GetBoneLocation(Side > 0.f ? TEXT("upperarm_r") : TEXT("upperarm_l")) - Other->GetActorForwardVector() * 14.f + FVector(0.f, 0.f, 8.f);
+		return FVector(Me.GetActorTransform().InverseTransformVectorNoScale(To - Body->GetBoneLocation(Shoulder)));
+	};
+	// All of them on the same beat.
+	const float Hop = 20.f * FMath::Square(FMath::Sin(CelebTime * PI * 1.9f));
+	Me.PoseArms(Arm(Left, TEXT("upperarm_l"), -1.f), Arm(Right, TEXT("upperarm_r"), 1.f), FMath::Max(Hop, 0.1f));
 }
 
 void USoccerConfrontationComponent::TickMate(int32 Index, ASoccerCharacter& Scorer)
@@ -517,6 +575,16 @@ void USoccerConfrontationComponent::TickMate(int32 Index, ASoccerCharacter& Scor
 	// Shoulder to shoulder with him and just behind, so nobody is between him and the camera in front. The third stands wider.
 	static constexpr float Spots[3][2] = { { 1.f, -0.25f }, { -1.f, -0.25f }, { 1.85f, -0.9f } };
 	const FVector2D Spot(Spots[Index % 3][0] * HugDistance, Spots[Index % 3][1] * HugDistance);
+	if (Mate.bArrived && IsHuddling() && Index < 3)
+	{
+		// First on his right, second on his left, the third outside the first.
+		auto Other = [this](int32 i) { return CelebMates.IsValidIndex(i) && CelebMates[i].bArrived ? CelebMates[i].Who.Get() : nullptr; };
+		const ASoccerCharacter* Left = Index == 0 ? &Scorer : (Index == 2 ? Other(0) : nullptr);
+		const ASoccerCharacter* RightMan = Index == 1 ? &Scorer : (Index == 0 ? Other(2) : nullptr);
+		Me->SetActorRotation(FMath::RInterpTo(Me->GetActorRotation(), CelebFacing.Rotation(), GetWorld()->GetDeltaSeconds(), 8.f)); // shoulder to shoulder, all to the camera
+		Huddle(*Me, Left, RightMan);
+		return;
+	}
 	if (Mate.bArrived)
 	{
 		if (Anim && !Anim->IsAnyMontagePlaying()) { PlayCelebration(Me); }

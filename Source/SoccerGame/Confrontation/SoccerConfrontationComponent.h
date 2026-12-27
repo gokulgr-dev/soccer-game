@@ -82,7 +82,20 @@ public:
 	int32 MatesJoining = 3;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Celebration", meta = (ClampMin = "0"))
-	float HugDistance = 115.f;
+	float HugDistance = 100.f;
+
+	/** The scorer does his own celebration for this long (s), then the ones who have joined him put their arms round each other and jump together for HuddleSeconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Celebration", meta = (ClampMin = "0"))
+	float SoloSeconds = 1.9f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Celebration", meta = (ClampMin = "0"))
+	float HuddleSeconds = 3.f;
+
+	/** How a scorer runs off. Every player has his own, so a goal says who scored it. */
+	enum class ERunStyle : uint8 { Aeroplane, ArmsWide, PointUp, FistPump, Count };
+	static ERunStyle StyleOf(const FString& PlayerName) { return ERunStyle(GetTypeHash(PlayerName) % uint32(ERunStyle::Count)); }
+	/** The arms in that run, Time seconds into it (ASoccerCharacter::PoseArms). */
+	static void ArmsOf(ERunStyle Style, float Time, FVector& OutLeft, FVector& OutRight);
 
 	/** Played by the cats instead of their CelebrationMontage, whose head looks 60 degrees off to one side all through: this one faces the camera. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Celebration")
@@ -131,6 +144,8 @@ public:
 	FVector GetCelebrationFacing() const { return CelebFacing; }
 	/** True once the run is over and he celebrates on the spot. */
 	bool HasRunOff() const { return CelebRunEnd >= 0.f; }
+	/** True while they jump in each other's arms. */
+	bool IsHuddling() const { return HasRunOff() && CelebTime >= CelebRunEnd + SoloSeconds && CelebTime < CelebRunEnd + SoloSeconds + HuddleSeconds && CelebMates.ContainsByPredicate([](const FMate& M) { return M.bArrived; }); }
 	/** Appends the team-mates who have reached the scorer. */
 	void GetArrivedMates(TArray<const ASoccerCharacter*>& Out) const;
 
@@ -168,6 +183,8 @@ private:
 	/** Plays a celebration the team did not just play. */
 	void PlayCelebration(ASoccerCharacter* Who);
 	void TickMate(int32 Index, ASoccerCharacter& Scorer);
+	/** One player of the huddle: his arms round Left and Right (null = nobody on that side: that arm goes up). */
+	void Huddle(ASoccerCharacter& Me, const ASoccerCharacter* Left, const ASoccerCharacter* Right);
 	void TickLoser(int32 Index, const ASoccerCharacter* Scorer);
 
 	EState State = EState::Idle;

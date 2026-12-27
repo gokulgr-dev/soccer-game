@@ -121,7 +121,13 @@ void ASoccerCharacter::ApplyPerformanceTier(bool bControlled)
 			Skel->SetForcedLOD(bControlled ? 1 : AIForcedLOD + 1); // SetForcedLOD is 1-based, 0 = automatic
 			// URO thins the anim update by distance. Body still ticks its pose off screen (AlwaysTickPose, set in OnConstruction)
 			// because root-motion montages must finish there; every other part only ticks while rendered.
-			Skel->bEnableUpdateRateOptimizations = !bControlled;
+			// A keeper's hands decide his saves, so his bones must be right in every frame, seen or not.
+			const bool bKeeper = FormationRole == EFormationRole::Keeper;
+			Skel->bEnableUpdateRateOptimizations = !bControlled && !bKeeper;
+			if (Skel == Body && bKeeper)
+			{
+				Skel->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+			}
 			if (Skel != Body)
 			{
 				Skel->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
@@ -166,7 +172,7 @@ void ASoccerCharacter::SetSprinting(bool bSprint)
 
 void ASoccerCharacter::UpdateMaxWalkSpeed()
 {
-	GetCharacterMovement()->MaxWalkSpeed = IsSprinting() ? SprintSpeed : RunSpeed;
+	GetCharacterMovement()->MaxWalkSpeed = (IsSprinting() ? SprintSpeed : RunSpeed) * (GetWorld() && GetWorld()->GetTimeSeconds() < BurstUntil ? SkillBurst : 1.f);
 }
 
 void ASoccerCharacter::Tick(float DeltaSeconds)
@@ -225,13 +231,14 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 	}
 
 	UpdatePendingKick();
+	TickSkill();
 
 	// Standing tackle: the first frame inside the window that an opponent's ball is within reach knocks it loose.
 	const float Now = GetWorld()->GetTimeSeconds();
 	if (Now < TackleWindowEnd)
 	{
 		ASoccerBall* Ball = GetBall();
-		if (Ball && Ball->Dribbler && Ball->Dribbler->Team != Team
+		if (Ball && Ball->Dribbler && !Ball->IsHeld() && Ball->Dribbler->Team != Team
 			&& FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach + ActiveReachBonus)
 		{
 			ASoccerCharacter* Victim = Ball->Dribbler;
@@ -345,7 +352,7 @@ bool ASoccerCharacter::CanKick(const ASoccerBall* Ball) const
 {
 	// A swing already queued means no second kick: the AI asked every frame and restarted the montage, so the ball never left.
 	// An opponent's ball can only be won by a tackle (with its cooldown), not by passing it away from them.
-	return Ball && !IsDowned() && !bKickPending && (Ball->Dribbler == this
+	return Ball && !IsDowned() && !bKickPending && Skill == ESoccerSkill::None && (Ball->Dribbler == this
 		|| (!Ball->Dribbler && !Ball->IsLockedOut(this) && FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach));
 }
 
@@ -378,20 +385,76 @@ void ASoccerCharacter::ComputeKickTiming(float ContactTime, float Delay, float M
 	OutStart = FMath::Max(ContactTime - Delay * OutRate, 0.f);
 }
 
-float ASoccerCharacter::QueueKick(TFunction<FVector()> Velocity, UAnimMontage* Montage, float ContactDelay, const FVector& Facing)
+float ASoccerCharacter::GetContactTime(const UAnimMontage* Montage)
 {
-	float ContactTime = -1.f;
-	if (Montage)
+	for (int32 i = 0; Montage && i < Montage->Notifies.Num(); ++i)
 	{
-		for (const FAnimNotifyEvent& Event : Montage->Notifies)
+		if (Cast<USoccerKickContactNotify>(Montage->Notifies[i].Notify))
 		{
-			if (Cast<USoccerKickContactNotify>(Event.Notify))
-			{
-				ContactTime = Event.GetTriggerTime();
-				break;
-			}
+			return Montage->Notifies[i].GetTriggerTime();
 		}
 	}
+	return -1.f;
+}
+
+void ASoccerCharacter::ReachFor(const FVector& Point, float Weight, float Lift)
+{
+	ReachPoint = Point;
+	ReachWeight = FMath::Clamp(Weight, 0.f, 1.f);
+	ReachLift = Lift;
+	ReachFrame = GFrameCounter;
+}
+
+void ASoccerCharacter::PoseArms(const FVector& Left, const FVector& Right, float Hop)
+{
+	ArmLeft = Left;
+	ArmRight = Right;
+	ArmHop = Hop;
+	ArmFrame = GFrameCounter;
+}
+
+bool ASoccerCharacter::GetArms(FVector& OutLeft, FVector& OutRight, float& OutHop) const
+{
+	const bool bNow = GFrameCounter - ArmFrame <= 1;
+	OutLeft = ArmLeft;
+	OutRight = ArmRight;
+	OutHop = bNow ? ArmHop : 0.f;
+	return bNow;
+}
+
+float ASoccerCharacter::GetReach(FVector& OutPoint, float& OutLift) const
+{
+	const bool bNow = GFrameCounter - ReachFrame <= 1;
+	OutPoint = ReachPoint;
+	OutLift = bNow ? ReachLift : 0.f;
+	return bNow ? ReachWeight : 0.f;
+}
+
+FVector ASoccerCharacter::ComputeHoldPoint(const FVector& Hips, const FVector& LeftShoulder, const FVector& RightShoulder, float Size)
+{
+	const FVector Chest = (LeftShoulder + RightShoulder) * 0.5f;
+	const FVector Up = (Chest - Hips).GetSafeNormal(), Right = (RightShoulder - LeftShoulder).GetSafeNormal();
+	return Chest + (FVector::CrossProduct(Right, Up).GetSafeNormal() * 40.f - Up * 20.f) * Size; // the ball's radius and his own depth
+}
+
+FVector ASoccerCharacter::GetHoldPoint() const
+{
+	const USkeletalMeshComponent* Body = GetBodyMesh();
+	FVector At = ComputeHoldPoint(Body->GetBoneLocation(TEXT("pelvis")), Body->GetBoneLocation(TEXT("upperarm_l")), Body->GetBoneLocation(TEXT("upperarm_r")), 1.f);
+	if (bKickPending)
+	{
+		// Along the forearm, past the wrist: in the palm.
+		const FVector Wrist = Body->GetBoneLocation(TEXT("hand_r"));
+		const FVector Palm = Wrist + (Wrist - Body->GetBoneLocation(TEXT("lowerarm_r"))).GetSafeNormal() * 28.f;
+		At = FMath::Lerp(At, Palm, FMath::SmoothStep(0.f, 0.25f, float(GetWorld()->GetTimeSeconds()) - KickPressTime));
+	}
+	At.Z = FMath::Max(At.Z, GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 25.f); // lying on it: not into the grass
+	return At;
+}
+
+float ASoccerCharacter::QueueKick(TFunction<FVector()> Velocity, UAnimMontage* Montage, float ContactDelay, const FVector& Facing)
+{
+	const float ContactTime = GetContactTime(Montage);
 	float Rate = 1.f, Start = 0.f;
 	if (ContactTime > 0.f)
 	{
@@ -436,6 +499,10 @@ void ASoccerCharacter::AddMovementInput(FVector WorldDirection, float ScaleValue
 	{
 		ScaleValue = WorldDirection.Size2D() * FMath::Abs(ScaleValue);
 		WorldDirection = KickFacing;
+	}
+	else if (Skill != ESoccerSkill::None && !bForce)
+	{
+		return; // the move drives his legs (TickSkill)
 	}
 	// The drive eases, not the top speed: stepping that braked at 2700 cm/s2 going into every kick, a visible jolt.
 	Super::AddMovementInput(WorldDirection, ScaleValue * KickPace, bForce);
@@ -520,6 +587,7 @@ bool ASoccerCharacter::Pass(FVector AimDir)
 			MateLocations.Add(It->GetActorLocation());
 		}
 	}
+	const bool bThrow = Ball->IsHeld() && ThrowMontage;
 	const FVector PressFrom = Ball->GetActorLocation();
 	const int32 Pick = ChoosePassTarget(PressFrom, AimDir, MateLocations, PassAssistMinDot);
 	const TWeakObjectPtr<ASoccerCharacter> Mate = Mates.IsValidIndex(Pick) ? Mates[Pick] : nullptr;
@@ -539,7 +607,7 @@ bool ASoccerCharacter::Pass(FVector AimDir)
 		const FVector Velocity = (Target - From).GetSafeNormal2D() * ComputePassSpeed(Distance, PassBaseSpeed, PassSpeedPerCm, PassSpeedRange);
 		UE_LOG(LogSoccerPlayer, Display, TEXT("Pass: %s -> %s, %.0f cm/s over %.0f cm"), *GetName(), Mate.IsValid() ? *Mate->GetName() : TEXT("space"), Velocity.Size(), Distance);
 		return Velocity;
-	}, PassMontage, PassContactDelay, Mate.IsValid() ? Mate->GetActorLocation() - GetActorLocation() : AimDir);
+	}, bThrow ? ThrowMontage : PassMontage, bThrow ? ThrowContactDelay : PassContactDelay, Mate.IsValid() ? Mate->GetActorLocation() - GetActorLocation() : AimDir);
 	UE_LOG(LogSoccerPlayer, Display, TEXT("Pass: %s winds up, montage %.2fs"), *GetName(), Length);
 	return true;
 }
@@ -579,10 +647,90 @@ void ASoccerCharacter::EndTackle()
 	Combat->CancelAttack();
 }
 
+bool ASoccerCharacter::TrySkill(ESoccerSkill NewSkill, float Side)
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	const ASoccerBall* Ball = GetBall();
+	if (NewSkill == ESoccerSkill::None || Skill != ESoccerSkill::None || Now < SkillReady || !HasBall() || !Ball || Ball->IsHeld() || IsDowned() || bKickPending || IsPlayingRootMotion())
+	{
+		return false;
+	}
+	Skill = NewSkill;
+	SkillSide = Side;
+	SkillStart = Now;
+	SkillFrame = FRotator(0.f, GetActorRotation().Yaw, 0.f);
+	bSkillFooled = false;
+	UE_LOG(LogSoccerPlayer, Display, TEXT("Skill: %s does %s to the %s"), *GetName(),
+		Skill == ESoccerSkill::StepOver ? TEXT("a step-over") : (Skill == ESoccerSkill::DragBack ? TEXT("a drag-back") : TEXT("a ball roll")), Side > 0.f ? TEXT("right") : TEXT("left"));
+	return true;
+}
+
+ESoccerSkill ASoccerCharacter::GetSkill(float& OutT, FRotator& OutFrame) const
+{
+	OutT = Skill == ESoccerSkill::None ? 0.f : FMath::Clamp((float(GetWorld()->GetTimeSeconds()) - SkillStart) / SoccerSkill::Duration(Skill), 0.f, 1.f);
+	OutFrame = SkillFrame;
+	return Skill;
+}
+
+void ASoccerCharacter::WrongFoot(const FVector& Way, float Seconds)
+{
+	WrongWay = Way.GetSafeNormal2D();
+	WrongUntil = GetWorld()->GetTimeSeconds() + Seconds;
+}
+
+FVector ASoccerCharacter::GetWrongWay() const
+{
+	return GetWorld()->GetTimeSeconds() < WrongUntil ? WrongWay : FVector::ZeroVector;
+}
+
+void ASoccerCharacter::TickSkill()
+{
+	if (Skill == ESoccerSkill::None)
+	{
+		return;
+	}
+	const float Now = GetWorld()->GetTimeSeconds();
+	const float T = (Now - SkillStart) / SoccerSkill::Duration(Skill);
+	if (!HasBall() || IsDowned())
+	{
+		Skill = ESoccerSkill::None; // robbed in the middle of it
+		SkillReady = Now + 0.3f;
+		return;
+	}
+	if (T > 0.45f && !bSkillFooled)
+	{
+		// The feint is made: whoever stood in front goes the way it pointed.
+		bSkillFooled = true;
+		const FVector Sold = Skill == ESoccerSkill::DragBack ? FVector(SkillFrame.Vector()) : SkillFrame.RotateVector(FVector(0.f, -SkillSide, 0.f));
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+		{
+			if (!It->bIsReferee && It->Team != Team && !It->IsPlayerControlled() && It->FormationRole != EFormationRole::Keeper && SoccerSkill::Fools(GetActorLocation(), SkillFrame.Vector(), It->GetActorLocation()))
+			{
+				It->WrongFoot(Sold, 0.55f);
+				UE_LOG(LogSoccerPlayer, Display, TEXT("Skill: %s falls for it"), *It->GetName());
+			}
+		}
+	}
+	if (T >= 1.f)
+	{
+		const FVector Out = SkillFrame.RotateVector(SoccerSkill::Exit(Skill, SkillSide));
+		Skill = ESoccerSkill::None;
+		SkillReady = Now + 0.25f;
+		BurstUntil = Now + SkillBurstSeconds;
+		AddMovementInput(Out, 1.f);
+		return;
+	}
+	const FVector Drive = SkillFrame.RotateVector(SoccerSkill::Drive(Skill, T, SkillSide));
+	if (!Drive.IsNearlyZero())
+	{
+		AddMovementInput(Drive.GetSafeNormal(), Drive.Size(), true);
+	}
+}
+
 bool ASoccerCharacter::Tackle(bool bAggressive)
 {
 	const float Now = GetWorld()->GetTimeSeconds();
-	if (Now < TackleReadyTime || IsDowned() || bKickPending)
+	if (Now < TackleReadyTime || IsDowned() || bKickPending || Now < WrongUntil)
 	{
 		return false;
 	}
