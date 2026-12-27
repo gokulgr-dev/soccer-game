@@ -1278,6 +1278,7 @@ void ASoccerPlayerController::StartGoalShots(const FVector& Location)
 	if (PromptsWidget) { PromptsWidget->SetRenderOpacity(0.f); } // the controls list would cover the picture
 	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation());
 	SetViewTarget(CutCamera); // a hard cut: a blend would spend the moment the ball hits the net
+	PlayerCameraManager->SetGameCameraCutThisFrame();
 }
 
 void ASoccerPlayerController::EndGoalShots()
@@ -1290,6 +1291,7 @@ void ASoccerPlayerController::EndGoalShots()
 	if (PromptsWidget) { PromptsWidget->SetRenderOpacity(1.f); }
 	UpdateCamera(0.f, true);
 	SetViewTarget(FollowCamera);
+	PlayerCameraManager->SetGameCameraCutThisFrame();
 }
 
 void ASoccerPlayerController::TickGoalShots(float DeltaTime)
@@ -1352,6 +1354,7 @@ void ASoccerPlayerController::TickGoalShots(float DeltaTime)
 	if (bCut)
 	{
 		GoalBlockedFor = GoalCutAge = 0.f;
+		PlayerCameraManager->SetGameCameraCutThisFrame(); // the engine only sees the big ones by itself, and would smear the old picture into this one
 		const FVector Sun = SoccerGoalShots::FindSun(GetWorld());
 		const bool bFound = SoccerGoalShots::PickTurn(Subject, Facing, GoalDistance, Height, Others, Sun, bGroup ? 0.f : ScorerTurn, GoalTurn);
 		GoalOrbit = FVector::CrossProduct(Place() - Subject, Sun).Z >= 0.f ? 1.f : -1.f;

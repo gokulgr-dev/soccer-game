@@ -218,7 +218,8 @@ void ASoccerGoal::Tick(float DeltaSeconds)
 		FVector Corrected = Now;
 		FVector Velocity = Goal.InverseTransformVectorNoScale(Ball->Mesh->GetPhysicsLinearVelocity());
 		float Deepest = 0.f;
-		const bool bInGoal = IsHeldInGoal(Contacts, LastBall);
+		// A ball pressing the roof or a side in from outside is not in the goal, however deep it goes.
+		const bool bInGoal = IsHeldInGoal(Contacts, LastBall) && !MakeArrayView(Contacts).ContainsByPredicate([](const FSoccerNetContact& Contact) { return Contact.Side < 0; });
 		bool bTouched = false;
 		for (int32 i = 0; i < NumPanels; ++i)
 		{
