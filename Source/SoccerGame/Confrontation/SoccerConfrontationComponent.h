@@ -6,6 +6,7 @@
 
 class ASoccerCharacter;
 class ASoccerReferee;
+class UAnimMontage;
 
 UENUM(BlueprintType)
 enum class EConfrontationChoice : uint8
@@ -69,9 +70,23 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Confrontation", meta = (ClampMin = "0"))
 	float TauntCooldown = 3.f;
 
-	/** The scorer's teammate runs in until this close (cm). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Confrontation", meta = (ClampMin = "0"))
-	float HugDistance = 130.f;
+	/** Goal: the scorer follows his shot through for this long (s), then runs off for RunOffSeconds before he celebrates. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Celebration", meta = (ClampMin = "0"))
+	float RunOffDelay = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Celebration", meta = (ClampMin = "0"))
+	float RunOffSeconds = 3.4f;
+
+	/** Team-mates who run in, and how far from the scorer they stop (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Celebration", meta = (ClampMin = "0", ClampMax = "3"))
+	int32 MatesJoining = 3;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Celebration", meta = (ClampMin = "0"))
+	float HugDistance = 115.f;
+
+	/** Played by the cats instead of their CelebrationMontage, whose head looks 60 degrees off to one side all through: this one faces the camera. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Celebration")
+	TObjectPtr<UAnimMontage> CatFrontCelebration;
 
 	/** A team is never sent down below this many players (an AI that fouls a lot would otherwise empty a side): the card stands, the player stays. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Confrontation", meta = (ClampMin = "1"))
@@ -99,9 +114,25 @@ public:
 	/** The taunt key: near a touchline, while Playing, off cooldown. Plays the taunt and fires OnMatchEvent(Taunt). */
 	bool TryTaunt(ASoccerCharacter* Player);
 
-	/** A goal: the scorer plays a random celebration and the nearest teammate runs in. EndCelebration stops it. */
+	/** Head down: the sad walk on the upper body only, until another montage stops it. Its own steps cover 50 cm/s, so on the whole body he would glide; the legs run on with his speed. */
+	static void PlayHeadDown(ASoccerCharacter& Who);
+
+	/**
+	 * A goal: the scorer runs off toward the light and celebrates, the nearest team-mates join him, and the side that conceded walks back
+	 * with its heads down. Every AI controller is parked for it. EndCelebration gives them back and leaves everyone ready for a kickoff.
+	 */
 	void StartCelebration(ASoccerCharacter* Scorer);
 	void EndCelebration();
+
+	bool IsCelebrating() const { return bCelebrating; }
+	/** Seconds since the goal, in game time (slow motion included). */
+	float GetCelebrationTime() const { return CelebTime; }
+	/** The way the scorer runs and faces: the camera goes on that side. */
+	FVector GetCelebrationFacing() const { return CelebFacing; }
+	/** True once the run is over and he celebrates on the spot. */
+	bool HasRunOff() const { return CelebRunEnd >= 0.f; }
+	/** Appends the team-mates who have reached the scorer. */
+	void GetArrivedMates(TArray<const ASoccerCharacter*>& Out) const;
 
 	/** Console: forces the next confrontation's choice (human and AI alike). Cleared again with ClearDebugChoice. */
 	void SetDebugChoice(EConfrontationChoice Choice) { DebugChoice = Choice; bHasDebugChoice = true; }
@@ -112,6 +143,8 @@ public:
 	static bool IsWindowOpen(float ElapsedSeconds, float Window, EConfrontationChoice Chosen);
 	/** Index for a 0..1 roll over Count items (the roll is clamped); INDEX_NONE when there are none. */
 	static int32 PickIndex(int32 Count, float Roll);
+	/** PickIndex that never returns Except (the clip played last), unless it is the only one. */
+	static int32 PickIndexExcept(int32 Count, float Roll, int32 Except);
 	/** True if a team of TeamSize may lose a player and still have more than MinPlayers. */
 	static bool CanSendOff(int32 TeamSize, int32 MinPlayers);
 	/** Past a touchline by more than Margin cm: the walk-off is over. */
@@ -132,6 +165,10 @@ private:
 	void SendOff();
 	void FinishAndNotify();
 	void TickCelebration(float DeltaTime);
+	/** Plays a celebration the team did not just play. */
+	void PlayCelebration(ASoccerCharacter* Who);
+	void TickMate(int32 Index, ASoccerCharacter& Scorer);
+	void TickLoser(int32 Index, const ASoccerCharacter* Scorer);
 
 	EState State = EState::Idle;
 	EConfrontationChoice Chosen = EConfrontationChoice::None;
@@ -147,6 +184,17 @@ private:
 	float NextTauntTime = 0.f;
 
 	TWeakObjectPtr<ASoccerCharacter> CelebScorer;
-	TWeakObjectPtr<ASoccerCharacter> CelebHugger;
-	bool bHugged = false;
+	struct FMate { TWeakObjectPtr<ASoccerCharacter> Who; bool bArrived = false; };
+	TArray<FMate> CelebMates;
+	TArray<TWeakObjectPtr<ASoccerCharacter>> CelebLosers;
+	TArray<TWeakObjectPtr<AController>> ParkedAI;
+	FVector CelebFacing = FVector::ForwardVector;
+	bool bCelebrating = false;
+	bool bRunStarted = false;
+	float CelebTime = 0.f;
+	float CelebRunEnd = -1.f;
+	int32 LastCelebration[2] = { INDEX_NONE, INDEX_NONE }; // per team
+	FVector CelebRunFrom = FVector::ZeroVector;
+	float CelebRunLength = 0.f;
+	TMap<TWeakObjectPtr<ASoccerCharacter>, int32> LastOwn; // and per player, for the rest of one goal
 };

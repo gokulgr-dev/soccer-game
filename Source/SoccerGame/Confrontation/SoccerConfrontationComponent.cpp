@@ -2,6 +2,9 @@
 #include "AI/SoccerFormation.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "Camera/SoccerGoalShots.h"
+#include "Combat/SoccerCombatComponent.h"
+#include "Components/DecalComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -10,11 +13,14 @@
 #include "SoccerCharacter.h"
 #include "SoccerGameState.h"
 #include "SoccerPlayerController.h"
+#include "UObject/ConstructorHelpers.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerConfront, Log, All);
 
 namespace
 {
+	const FName HeadDownSlot(TEXT("UpperBody"));
+
 	void Face(ASoccerCharacter* Who, const FVector& Target)
 	{
 		const FVector To = Target - Who->GetActorLocation();
@@ -23,17 +29,13 @@ namespace
 			Who->SetActorRotation(FRotator(0.f, To.Rotation().Yaw, 0.f));
 		}
 	}
-
-	UAnimMontage* PickCelebration(const ASoccerCharacter* Who)
-	{
-		const int32 Index = USoccerConfrontationComponent::PickIndex(Who->CelebrationMontages.Num(), FMath::FRand());
-		return Index == INDEX_NONE ? Who->CelebrationMontage.Get() : Who->CelebrationMontages[Index].Get();
-	}
 }
 
 USoccerConfrontationComponent::USoccerConfrontationComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> CatFront(TEXT("/Game/Gameplay/Goal/AM_Cat_Celebrate_Front.AM_Cat_Celebrate_Front")); // Tools/ue_cat_celebration.py
+	CatFrontCelebration = CatFront.Object;
 }
 
 bool USoccerConfrontationComponent::IsWindowOpen(float ElapsedSeconds, float Window, EConfrontationChoice Chosen)
@@ -176,10 +178,21 @@ void USoccerConfrontationComponent::StartWalkOff()
 		O->RunSpeed = WalkOffSpeed; // it is destroyed at the tunnel, so the change never has to be undone
 		O->SetSprinting(false);
 		O->GetCharacterMovement()->SetDefaultMovementMode();
+		O->GetCharacterMovement()->bOrientRotationToMovement = true; // off since he turned to face the referee for the card
 		if (UAnimInstance* Anim = (!O->IsDowned() && O->GetBodyMesh()) ? O->GetBodyMesh()->GetAnimInstance() : nullptr) // leave a get-up playing
 		{
 			Anim->Montage_Stop(0.2f);
 		}
+	}
+}
+
+void USoccerConfrontationComponent::PlayHeadDown(ASoccerCharacter& Who)
+{
+	UAnimInstance* Anim = Who.GetBodyMesh() ? Who.GetBodyMesh()->GetAnimInstance() : nullptr;
+	const UAnimMontage* Montage = Who.WalkOffMontage;
+	if (Anim && Montage && Montage->SlotAnimTracks.Num() && Montage->SlotAnimTracks[0].AnimTrack.AnimSegments.Num() && !Anim->IsSlotActive(HeadDownSlot))
+	{
+		Anim->PlaySlotAnimationAsDynamicMontage(Montage->SlotAnimTracks[0].AnimTrack.AnimSegments[0].GetAnimReference(), HeadDownSlot, 0.25f, 0.25f, 1.f, 20);
 	}
 }
 
@@ -306,12 +319,7 @@ void USoccerConfrontationComponent::TickComponent(float DeltaTime, ELevelTick Ti
 			break; // wait for the get-up; the timeout still covers it
 		}
 		O->AddMovementInput((Target - O->GetActorLocation()).GetSafeNormal2D(), 1.f);
-		const USkeletalMeshComponent* Body = O->GetBodyMesh();
-		const UAnimInstance* Anim = Body ? Body->GetAnimInstance() : nullptr;
-		if (O->WalkOffMontage && Anim && !Anim->Montage_IsPlaying(O->WalkOffMontage))
-		{
-			O->PlaySoccerMontage(O->WalkOffMontage); // the sad walk loops until the tunnel
-		}
+		PlayHeadDown(*O);
 		break;
 	}
 	default:
@@ -344,6 +352,38 @@ bool USoccerConfrontationComponent::TryTaunt(ASoccerCharacter* Player)
 
 // ---- Goal celebration ----
 
+int32 USoccerConfrontationComponent::PickIndexExcept(int32 Count, float Roll, int32 Except)
+{
+	if (Count < 2 || Except < 0 || Except >= Count)
+	{
+		return PickIndex(Count, Roll);
+	}
+	const int32 Index = PickIndex(Count - 1, Roll);
+	return Index < Except ? Index : Index + 1;
+}
+
+void USoccerConfrontationComponent::PlayCelebration(ASoccerCharacter* Who)
+{
+	TArray<UAnimMontage*> Clips;
+	for (UAnimMontage* Clip : Who->CelebrationMontages) { if (Clip) { Clips.AddUnique(Clip); } }
+	if (Clips.IsEmpty() && Who->CelebrationMontage) { Clips.Add(Who->CelebrationMontage); }
+	// shortcut: a swap here because the list is in BP_Cat_Player, which another branch is changing; put the clip in that list and drop this once both are in dev.
+	if (const int32 Sideways = Clips.Find(Who->CelebrationMontage); Who->Team == ETeam::Cat && CatFrontCelebration && Sideways != INDEX_NONE) { Clips[Sideways] = CatFrontCelebration; }
+	int32& Last = LastCelebration[Who->Team == ETeam::Cat ? 0 : 1];
+	int32 Index = PickIndexExcept(Clips.Num(), FMath::FRand(), Last);
+	if (const int32* Own = LastOwn.Find(Who); Own && *Own == Index && Clips.Num() > 2)
+	{
+		do { Index = (Index + 1) % Clips.Num(); } while (Index == *Own || Index == Last); // nor the one he has just done himself
+	}
+	if (Clips.IsValidIndex(Index))
+	{
+		Last = Index;
+		LastOwn.Add(Who, Index);
+		const float Length = Who->PlaySoccerMontage(Clips[Index]);
+		UE_LOG(LogSoccerConfront, Display, TEXT("Celebration: %s plays %s, %.1fs"), *Who->GetName(), *Clips[Index]->GetName(), Length);
+	}
+}
+
 void USoccerConfrontationComponent::StartCelebration(ASoccerCharacter* Scorer)
 {
 	EndCelebration();
@@ -351,56 +391,231 @@ void USoccerConfrontationComponent::StartCelebration(ASoccerCharacter* Scorer)
 	{
 		return;
 	}
-	Scorer->PlaySoccerMontage(PickCelebration(Scorer));
+	bCelebrating = true;
 	CelebScorer = Scorer;
-	bHugged = false;
-	ASoccerCharacter* Best = nullptr;
-	float BestDist = TNumericLimits<float>::Max();
+	CelebFacing = Scorer->GetActorForwardVector();
+	Scorer->ApplyPerformanceTier(true); // the camera is about to be a few metres from his face
+	TArray<ASoccerCharacter*> Mates;
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		const float Dist = FVector::DistSquared2D(It->GetActorLocation(), Scorer->GetActorLocation());
-		if (*It != Scorer && It->Team == Scorer->Team && !It->bIsReferee && !It->IsDowned() && Dist < BestDist)
+		if (It->bIsReferee)
 		{
-			BestDist = Dist;
-			Best = *It;
+			continue;
+		}
+		if (AController* AI = It->GetController(); AI && !AI->IsPlayerController() && AI->IsActorTickEnabled())
+		{
+			AI->SetActorTickEnabled(false); // it would walk them to their formation spots
+			ParkedAI.Add(AI);
+		}
+		It->SetSprinting(false);
+		It->CancelKick(); // no kick after the goal
+		It->SelectionRing->SetVisibility(false);
+		It->GetCharacterMovement()->bOrientRotationToMovement = true; // off on an AI that was jockeying
+		if (It->GetCharacterMovement()->MovementMode == MOVE_None && !It->IsDowned())
+		{
+			It->GetCharacterMovement()->SetDefaultMovementMode();
+		}
+		if (It->Team != Scorer->Team)
+		{
+			CelebLosers.Add(*It);
+		}
+		else if (*It != Scorer && It->FormationRole != EFormationRole::Keeper)
+		{
+			Mates.Add(*It);
 		}
 	}
-	CelebHugger = Best;
-	UE_LOG(LogSoccerConfront, Display, TEXT("Celebration: %s scores, %s runs in"), *Scorer->GetName(), Best ? *Best->GetName() : TEXT("nobody"));
-	if (Best)
+	const FVector At = Scorer->GetActorLocation();
+	Mates.Sort([At](const ASoccerCharacter& A, const ASoccerCharacter& B)
 	{
-		Best->GetCharacterMovement()->SetDefaultMovementMode(); // the goal froze everyone; this one runs in
-		Best->SetSprinting(true);
+		return FVector::DistSquared2D(A.GetActorLocation(), At) < FVector::DistSquared2D(B.GetActorLocation(), At);
+	});
+	for (int32 i = 0; i < FMath::Min(MatesJoining, Mates.Num()); ++i)
+	{
+		CelebMates.Add({ Mates[i] });
+	}
+	UE_LOG(LogSoccerConfront, Display, TEXT("Celebration: %s scores at %s, %d run in"), *Scorer->GetName(), *At.ToCompactString(), CelebMates.Num());
+}
+
+void USoccerConfrontationComponent::GetArrivedMates(TArray<const ASoccerCharacter*>& Out) const
+{
+	for (const FMate& Mate : CelebMates)
+	{
+		if (Mate.bArrived && Mate.Who.IsValid()) { Out.Add(Mate.Who.Get()); }
 	}
 }
 
 void USoccerConfrontationComponent::TickCelebration(float DeltaTime)
 {
+	if (!bCelebrating)
+	{
+		return;
+	}
+	CelebTime += DeltaTime;
+	for (int32 i = 0; i < CelebLosers.Num(); ++i)
+	{
+		TickLoser(i, CelebScorer.Get());
+	}
 	ASoccerCharacter* Scorer = CelebScorer.Get();
-	ASoccerCharacter* Hugger = CelebHugger.Get();
-	if (!Scorer || !Hugger || bHugged)
+	if (!Scorer)
 	{
 		return;
 	}
-	if (FVector::Dist2D(Hugger->GetActorLocation(), Scorer->GetActorLocation()) > HugDistance)
+	for (int32 i = 0; i < CelebMates.Num(); ++i)
 	{
-		Hugger->AddMovementInput((Scorer->GetActorLocation() - Hugger->GetActorLocation()).GetSafeNormal2D(), 1.f);
+		TickMate(i, *Scorer);
+	}
+	if (CelebTime < RunOffDelay || Scorer->IsDowned())
+	{
 		return;
 	}
-	bHugged = true;
-	Hugger->SetSprinting(false);
-	Hugger->GetCharacterMovement()->StopMovementImmediately();
-	Face(Hugger, Scorer->GetActorLocation());
-	Hugger->PlaySoccerMontage(PickCelebration(Hugger)); // shortcut: no paired hug clip yet, so both just celebrate side by side
+	UAnimInstance* Anim = Scorer->GetBodyMesh()->GetAnimInstance();
+	if (!bRunStarted)
+	{
+		bRunStarted = true;
+		TArray<FVector> InTheWay;
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+		{
+			if (*It != Scorer && (It->bIsReferee || It->Team != Scorer->Team)) { InTheWay.Add(It->GetActorLocation()); }
+		}
+		CelebRunFrom = Scorer->GetActorLocation();
+		CelebFacing = SoccerGoalShots::PickRunDirection(CelebRunFrom, SoccerGoalShots::FindSun(GetWorld()), RunOffSeconds * Scorer->RunSpeed, InTheWay, CelebRunLength);
+		if (Anim) { Anim->Montage_Stop(0.25f); } // the end of the shot
+	}
+	if (!HasRunOff())
+	{
+		// He stops when the time or the room is up, or as soon as something holds him.
+		const float Running = CelebTime - RunOffDelay;
+		if (Running < RunOffSeconds && FVector::Dist2D(Scorer->GetActorLocation(), CelebRunFrom) < CelebRunLength && (Running < 0.8f || Scorer->GetVelocity().Size2D() > 60.f))
+		{
+			Scorer->AddMovementInput(CelebFacing, 1.f);
+			return;
+		}
+		CelebRunEnd = CelebTime;
+		Face(Scorer, Scorer->GetActorLocation() + CelebFacing);
+		PlayCelebration(Scorer);
+	}
+	else if (Anim && !Anim->IsAnyMontagePlaying())
+	{
+		PlayCelebration(Scorer); // the clips are 2 to 4 s: go on with another one
+	}
+}
+
+void USoccerConfrontationComponent::TickMate(int32 Index, ASoccerCharacter& Scorer)
+{
+	FMate& Mate = CelebMates[Index];
+	ASoccerCharacter* Me = Mate.Who.Get();
+	if (!Me || Me->IsDowned() || CelebTime < RunOffDelay + 0.2f * (Index + 1))
+	{
+		return;
+	}
+	UAnimInstance* Anim = Me->GetBodyMesh()->GetAnimInstance();
+	const FVector Right = FVector::CrossProduct(FVector::UpVector, CelebFacing);
+	const FVector From = Me->GetActorLocation() - Scorer.GetActorLocation();
+	// Shoulder to shoulder with him and just behind, so nobody is between him and the camera in front. The third stands wider.
+	static constexpr float Spots[3][2] = { { 1.f, -0.25f }, { -1.f, -0.25f }, { 1.85f, -0.9f } };
+	const FVector2D Spot(Spots[Index % 3][0] * HugDistance, Spots[Index % 3][1] * HugDistance);
+	if (Mate.bArrived)
+	{
+		if (Anim && !Anim->IsAnyMontagePlaying()) { PlayCelebration(Me); }
+		return;
+	}
+	const float Ahead = FVector::DotProduct(From, CelebFacing), Side = FVector::DotProduct(From, Right);
+	FVector Target = Scorer.GetActorLocation() + Right * Spot.X + CelebFacing * Spot.Y;
+	if (Ahead > 0.f && FMath::Abs(Side) < 260.f)
+	{
+		Target = Scorer.GetActorLocation() + Right * (Side >= 0.f ? 330.f : -330.f) + CelebFacing * Ahead * 0.5f; // round him, not through the shot
+	}
+	const FVector To = (Target - Me->GetActorLocation()) * FVector(1.f, 1.f, 0.f);
+	if (HasRunOff() && To.Size() < 45.f)
+	{
+		Mate.bArrived = true;
+		Me->SetSprinting(false);
+		Face(Me, Me->GetActorLocation() + CelebFacing * 2.f - Right * FMath::Sign(Spot.X)); // half to the camera, half to him
+		PlayCelebration(Me);
+		return;
+	}
+	Me->SetSprinting(To.Size() > 600.f);
+	Me->AddMovementInput(To.GetSafeNormal(), FMath::Clamp(To.Size() / 150.f, 0.35f, 1.f));
+}
+
+void USoccerConfrontationComponent::TickLoser(int32 Index, const ASoccerCharacter* Scorer)
+{
+	ASoccerCharacter* Me = CelebLosers[Index].Get();
+	UAnimInstance* Anim = Me ? Me->GetBodyMesh()->GetAnimInstance() : nullptr;
+	if (!Me || !Anim || Me->IsDowned() || CelebTime < 0.9f + 0.3f * Index)
+	{
+		return;
+	}
+	const bool bHeadDown = Anim->IsSlotActive(HeadDownSlot);
+	if (!bHeadDown && Anim->IsAnyMontagePlaying())
+	{
+		return; // a dive or a tackle to finish first
+	}
+	const FVector To = (Me->HomeLocation - Me->GetActorLocation()) * FVector(1.f, 1.f, 0.f);
+	if (To.Size() < 120.f)
+	{
+		if (bHeadDown) { Anim->StopSlotAnimation(0.3f, HeadDownSlot); }
+		return;
+	}
+	FVector Dir = To.GetSafeNormal();
+	if (Scorer)
+	{
+		// Give the celebration and its camera a wide berth: out of that strip if he is in it, then round the edge of it.
+		const FVector From = Scorer->GetActorLocation() * FVector(1.f, 1.f, 0.f), At = Me->GetActorLocation() * FVector(1.f, 1.f, 0.f);
+		const FVector Away = At - FMath::ClosestPointOnSegment(At, From, From + CelebFacing * 750.f);
+		const FVector Out = Away.GetSafeNormal(UE_SMALL_NUMBER, FVector::CrossProduct(FVector::UpVector, CelebFacing));
+		if (Away.Size() < 430.f)
+		{
+			Dir = Out;
+		}
+		else if (const float In = FVector::DotProduct(Dir, Out); Away.Size() < 600.f && In < 0.f)
+		{
+			Dir -= Out * In;
+			if (Dir.Size() < 0.25f)
+			{
+				if (bHeadDown) { Anim->StopSlotAnimation(0.3f, HeadDownSlot); }
+				return; // his place is on the far side of it: he waits
+			}
+			Dir = Dir.GetSafeNormal();
+		}
+	}
+	Me->AddMovementInput(Dir, WalkOffSpeed / FMath::Max(Me->RunSpeed, 1.f));
+	if (!bHeadDown && Me->GetVelocity().Size2D() > 60.f && FVector::DotProduct(Me->GetActorForwardVector(), Dir) > 0.85f)
+	{
+		PlayHeadDown(*Me); // turned for home: heads go down
+	}
 }
 
 void USoccerConfrontationComponent::EndCelebration()
 {
-	if (ASoccerCharacter* Hugger = CelebHugger.Get())
+	if (bCelebrating)
 	{
-		Hugger->SetSprinting(false);
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+		{
+			if (It->bIsReferee)
+			{
+				continue;
+			}
+			It->Combat->StandUp(); // the kickoff follows, behind a cut
+			It->SetSprinting(false);
+			It->Stamina = It->MaxStamina; // everyone has had a breather; a skipped celebration must not differ
+			It->SelectionRing->SetVisibility(It->IsPlayerControlled());
+		}
+		if (ASoccerCharacter* Scorer = CelebScorer.Get())
+		{
+			Scorer->ApplyPerformanceTier(Scorer->IsPlayerControlled());
+		}
+		for (const TWeakObjectPtr<AController>& AI : ParkedAI)
+		{
+			if (AI.IsValid()) { AI->SetActorTickEnabled(true); }
+		}
 	}
 	CelebScorer.Reset();
-	CelebHugger.Reset();
-	bHugged = false;
+	CelebMates.Reset();
+	CelebLosers.Reset();
+	LastOwn.Reset();
+	ParkedAI.Reset();
+	bCelebrating = bRunStarted = false;
+	CelebTime = 0.f;
+	CelebRunEnd = -1.f;
 }

@@ -374,7 +374,8 @@ float ASoccerCharacter::QueueKick(TFunction<FVector()> Velocity, UAnimMontage* M
 	}
 	// The ball stays on the foot (dribble-attached) until the montage's KickContact notify, so the swing and the ball agree.
 	// A first-time kick traps a loose ball: left rolling, it would be gone before the foot arrives.
-	if (ASoccerBall* Ball = GetBall(); Ball && !Ball->Dribbler)
+	// Not at a free kick: that ball lies still until the foot meets it.
+	if (ASoccerBall* Ball = GetBall(); Ball && !Ball->Dribbler && !Ball->IsDead())
 	{
 		Ball->AttachToDribbler(this);
 	}
