@@ -369,7 +369,7 @@ bool FSoccerNetWorldTest::RunTest(const FString& Parameters)
 				{
 					for (const float StartY : { 0.f, 800.f })
 					{
-						for (const float Speed : { 1500.f, 3000.f })
+						for (const float Speed : { 900.f, 1500.f, 3000.f })
 						{
 							++Good;
 							if (!Scores(FVector(700.f, Side * StartY, 40.f), FVector(-5.f, Side * Y, Z), Speed, 2.5f))
@@ -379,6 +379,18 @@ bool FSoccerNetWorldTest::RunTest(const FString& Parameters)
 							}
 						}
 					}
+				}
+			}
+			// Rolling over the line, down to a crawl, in the middle and just inside the post.
+			for (const float Y : { 0.f, 335.f })
+			{
+				for (const float Speed : { 60.f, 150.f, 400.f, 900.f })
+				{
+					++Good;
+					Place(FVector(10.f, Side * Y, ASoccerGoal::BallRadius), FVector(-Speed, 0.f, 0.f));
+					const int32 Before = GS->CatsScore;
+					for (float T = 0.f; T < 2.f && GS->CatsScore == Before; T += 1.f / Fps) { Tick(); }
+					if (GS->CatsScore == Before) { ++Lost; AddInfo(FString::Printf(TEXT("lost goal%s: rolling at %.0f cm/s, y %.0f, ball at %s"), *At, Speed, Side * Y, *Frame.InverseTransformPosition(Ball->GetActorLocation()).ToCompactString())); }
 				}
 			}
 			// Steep, just under the bar: it lifts the roof as it crosses the line.
