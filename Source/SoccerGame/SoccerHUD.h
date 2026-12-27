@@ -32,6 +32,9 @@ public:
 	/** Share (0..1) of the held ball time that went to the Cats; 0.5 before anyone has held it. Pure, for the test. */
 	static float PossessionShare(float CatSeconds, float DuckSeconds);
 
+	/** Width of the GOAL! panel in the bottom left corner (1080p units), which the scorer's shot keeps clear of. */
+	static constexpr float GoalPanelWidth = 460.f;
+
 private:
 	// ---- drawing helpers (all in 1080p units; S is the viewport scale) ----
 	void Quad(FVector2D A, FVector2D B, FVector2D C, FVector2D D, FLinearColor CA, FLinearColor CB, FLinearColor CC, FLinearColor CD) const;

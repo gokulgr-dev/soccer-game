@@ -2,8 +2,10 @@
 #include "SoccerFormation.h"
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
+#include "SoccerGameMode.h"
 #include "SoccerGameState.h"
 #include "SoccerGoal.h"
+#include "Rules/SoccerSetPieceComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
@@ -27,6 +29,10 @@ EAIState ASoccerAIController::ChooseState(const FAIContext& C)
 	if (C.bHasBall)
 	{
 		return EAIState::Carry;
+	}
+	if (C.bReceiving)
+	{
+		return EAIState::ChaseBall; // come and meet the pass
 	}
 	if (C.bFoeCarrierInTackleRange)
 	{
@@ -52,13 +58,148 @@ bool ASoccerAIController::WinsChase(float MyDistSq, const FString& MyName, float
 	return MyDistSq < OtherDistSq || (MyDistSq == OtherDistSq && MyName < OtherName);
 }
 
-bool ASoccerAIController::WantsSprint(bool bSprinting, bool bAsked, float Distance, float HeldSeconds)
+bool ASoccerAIController::WantsSprint(bool bSprinting, bool bAsked, float Distance, float HeldSeconds, bool bUrgent)
 {
-	if (HeldSeconds < (bSprinting ? 4.f : 3.f))
+	if (HeldSeconds < (bSprinting ? 4.f : (bUrgent ? 0.f : 5.f)))
 	{
 		return bSprinting;
 	}
-	return bAsked && Distance > (bSprinting ? 150.f : 700.f);
+	return bAsked && Distance > (bSprinting ? 150.f : (bUrgent ? 300.f : 1200.f));
+}
+
+float ASoccerAIController::EaseTurn(float Delta, float& Rate, float MaxRate, float Ease, float DeltaSeconds)
+{
+	// Critically damped: the pull is Ease^2 / 4 per degree, against Ease times the speed.
+	Rate += (Ease * Ease * 0.25f * Delta - Ease * Rate) * FMath::Min(DeltaSeconds, 1.f / Ease);
+	Rate = FMath::Clamp(Rate, -MaxRate, MaxRate);
+	return Rate * DeltaSeconds;
+}
+
+float ASoccerAIController::DefensiveLine(float BallProgress, bool bTeamHasBall)
+{
+	// Up behind the attack with the ball; without it, further off the ball and never past the own half.
+	return FMath::Clamp(BallProgress - (bTeamHasBall ? 900.f : 1100.f), -SoccerPitch::HalfLength + 750.f, bTeamHasBall ? 300.f : -300.f);
+}
+
+FVector ASoccerAIController::InterceptPoint(const FVector& From, const FVector& Velocity, float Damping, const FVector& Runner, float Speed)
+{
+	FVector At = From;
+	for (float T = 0.f; T <= 1.5f; T += 0.1f)
+	{
+		At = From + Velocity * FVector(1.f, 1.f, 0.f) * (Damping > 0.f ? (1.f - FMath::Exp(-Damping * T)) / Damping : T);
+		if (FVector::Dist2D(Runner, At) <= Speed * T)
+		{
+			break;
+		}
+	}
+	return At;
+}
+
+float ASoccerAIController::LaneGap(const FVector& From, const FVector& To, const TArray<FVector>& Foes)
+{
+	const FVector A(From.X, From.Y, 0.f), B(To.X, To.Y, 0.f);
+	const FVector Start = A + (B - A).GetClampedToMaxSize(200.f);
+	float Gap = TNumericLimits<float>::Max();
+	for (const FVector& Foe : Foes)
+	{
+		Gap = FMath::Min(Gap, FMath::PointDistToSegment(FVector(Foe.X, Foe.Y, 0.f), Start, B));
+	}
+	return Gap;
+}
+
+static float NearestDist(const FVector& To, const TArray<FVector>& Places)
+{
+	float Best = TNumericLimits<float>::Max();
+	for (const FVector& Place : Places)
+	{
+		Best = FMath::Min(Best, FVector::Dist2D(To, Place));
+	}
+	return Best;
+}
+
+bool ASoccerAIController::IsOpen(const FVector& From, const FVector& Mate, const TArray<FVector>& Foes)
+{
+	const float Dist = FVector::Dist2D(From, Mate);
+	return Dist >= 400.f && Dist <= 2600.f && LaneGap(From, Mate, Foes) >= 170.f && NearestDist(Mate, Foes) >= 250.f;
+}
+
+int32 ASoccerAIController::ChoosePass(const FVector& From, float AttackSign, const TArray<FVector>& Mates, const TArray<FVector>& Foes, float MinGain)
+{
+	int32 Best = INDEX_NONE;
+	float BestScore = -TNumericLimits<float>::Max();
+	for (int32 i = 0; i < Mates.Num(); ++i)
+	{
+		const float Gain = (Mates[i].X - From.X) * AttackSign;
+		const float Gap = LaneGap(From, Mates[i], Foes);
+		const float Room = NearestDist(Mates[i], Foes);
+		if (Gain < MinGain || !IsOpen(From, Mates[i], Foes))
+		{
+			continue;
+		}
+		const float Score = FMath::Min(Gain, 1500.f) + 0.5f * FMath::Min(Room, 800.f) + 0.5f * FMath::Min(Gap, 400.f);
+		if (Score > BestScore)
+		{
+			BestScore = Score;
+			Best = i;
+		}
+	}
+	return Best;
+}
+
+int32 ASoccerAIController::ChooseSupportSpot(const FVector& Carrier, const TArray<FVector>& Spots, const TArray<FVector>& Foes, const TArray<FVector>& Mates, int32 Current)
+{
+	int32 Best = INDEX_NONE;
+	float BestScore = -TNumericLimits<float>::Max();
+	for (int32 i = 0; i < Spots.Num(); ++i)
+	{
+		const float Score = FMath::Min(NearestDist(Spots[i], Foes), 600.f) + FMath::Min(LaneGap(Carrier, Spots[i], Foes), 400.f)
+			+ FMath::Min(NearestDist(Spots[i], Mates), 900.f) + (i == Current ? 200.f : 0.f);
+		if (Score > BestScore)
+		{
+			BestScore = Score;
+			Best = i;
+		}
+	}
+	return Best;
+}
+
+int32 ASoccerAIController::ChooseMark(const FVector& Slot, const TArray<FVector>& Others, const TArray<FVector>& Foes)
+{
+	auto Closest = [&Foes](const FVector& From, int32 Not)
+	{
+		int32 Best = INDEX_NONE;
+		for (int32 i = 0; i < Foes.Num(); ++i)
+		{
+			if (i != Not && (Best == INDEX_NONE || FVector::DistSquared2D(From, Foes[i]) < FVector::DistSquared2D(From, Foes[Best]))) { Best = i; }
+		}
+		return Best;
+	};
+	const int32 Mine = Closest(Slot, INDEX_NONE);
+	for (const FVector& Other : Others)
+	{
+		if (Mine != INDEX_NONE && Closest(Other, INDEX_NONE) == Mine)
+		{
+			const float D = FVector::DistSquared2D(Slot, Foes[Mine]), OtherD = FVector::DistSquared2D(Other, Foes[Mine]);
+			if (OtherD < D || (OtherD == D && Other.Y < Slot.Y))
+			{
+				return Closest(Slot, Mine); // shortcut: right for two defenders; a back three needs a real assignment
+			}
+		}
+	}
+	return Mine;
+}
+
+TArray<FVector> ASoccerAIController::Places(const TArray<TWeakObjectPtr<ASoccerCharacter>>& Who, bool bKeepers)
+{
+	TArray<FVector> Out;
+	for (const TWeakObjectPtr<ASoccerCharacter>& One : Who)
+	{
+		if (One.IsValid() && !One->IsDowned() && (bKeepers || One->FormationRole != EFormationRole::Keeper))
+		{
+			Out.Add(One->GetActorLocation());
+		}
+	}
+	return Out;
 }
 
 void ASoccerAIController::OnPossess(APawn* InPawn)
@@ -74,8 +215,10 @@ void ASoccerAIController::OnPossess(APawn* InPawn)
 void ASoccerAIController::ResetSteering()
 {
 	SteerDir = FVector::ZeroVector;
+	TurnSpeed = 0.f;
 	SpotTime = SprintSince = -10.f;
-	bSprint = bArrived = false;
+	bSprint = bArrived = bFaceBall = false;
+	SupportSpot = INDEX_NONE;
 	DecisionTimer = 0.f;
 }
 
@@ -104,6 +247,12 @@ void ASoccerAIController::Tick(float DeltaSeconds)
 		ResetSteering();
 	}
 	LastLocation = Me->GetActorLocation();
+	// Free kick: USoccerSetPieceComponent walks everyone to his place and keeps him there until the kick.
+	if (const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); Mode && Mode->SetPiece->Holds(*Me))
+	{
+		ResetSteering();
+		return;
+	}
 	if (Me->IsDowned()) // a downed player lies still until the get-up (SEN-112)
 	{
 		return;
@@ -116,6 +265,10 @@ void ASoccerAIController::Tick(float DeltaSeconds)
 	}
 	bWantedMove = false;
 	Act(*Me);
+	if (State != EAIState::Keeper && bPlaying)
+	{
+		TurnBody(*Me);
+	}
 	if (!bWantedMove)
 	{
 		SteerDir = FVector::ZeroVector;
@@ -136,6 +289,30 @@ void ASoccerAIController::Tick(float DeltaSeconds)
 	{
 		Me->AddMovementInput(NudgeDir, 1.f);
 	}
+}
+
+void ASoccerAIController::TurnBody(ASoccerCharacter& Me)
+{
+	UCharacterMovementComponent* Move = Me.GetCharacterMovement();
+	if (Me.IsKickPending() || Me.IsTackling() || Me.IsPlayingRootMotion() || Move->MovementMode == MOVE_None)
+	{
+		TurnSpeed = 0.f; // a kick turns the player into the ball itself, and a slide keeps the way it set off
+		return;
+	}
+	Move->bOrientRotationToMovement = false;
+	FVector Look = SteerDir;
+	const FVector At = Me.GetActorLocation();
+	if (State == EAIState::Tackle && Carrier.IsValid() && FVector::Dist2D(Carrier->GetActorLocation(), At) < TackleRange * 1.3f)
+	{
+		Look = Carrier->GetActorLocation() - At; // so the lunge goes at him and not wherever the last step pointed
+	}
+	else if ((bFaceBall || !bWantedMove) && Ball.IsValid() && FVector::Dist2D(Ball->GetActorLocation(), At) > 100.f)
+	{
+		Look = Ball->GetActorLocation() - At;
+	}
+	const float Yaw = Me.GetActorRotation().Yaw;
+	const float Delta = Look.IsNearlyZero() ? 0.f : FMath::FindDeltaAngleDegrees(Yaw, Look.Rotation().Yaw);
+	Me.SetActorRotation(FRotator(0.f, Yaw + EaseTurn(Delta, TurnSpeed, TurnRate, TurnEase, GetWorld()->GetDeltaSeconds()), 0.f));
 }
 
 float ASoccerAIController::AttackSign(const ASoccerCharacter& Me) const
@@ -161,18 +338,29 @@ void ASoccerAIController::Decide(ASoccerCharacter& Me)
 	}
 
 	Carrier = Ball.IsValid() ? Ball->Dribbler.Get() : nullptr;
+	Lead = Carrier.IsValid() && Carrier->Team == Me.Team ? Carrier : nullptr;
+	if (ASoccerCharacter* To = Ball.IsValid() ? Ball->GetReceiver() : nullptr; To && To->Team == Me.Team)
+	{
+		Lead = To; // our pass is on its way: still our ball, so nobody drops his run to chase it but the man it is meant for
+	}
 
 	FAIContext C;
 	C.bPlaying = bPlaying;
 	C.Role = Me.FormationRole;
 	C.bHasBall = Carrier.Get() == &Me;
-	C.bTeamHasBall = Carrier.IsValid() && Carrier->Team == Me.Team;
+	C.bTeamHasBall = Lead.IsValid();
+	C.bReceiving = !Carrier.IsValid() && Lead.Get() == &Me;
 	C.bFoeCarrierInTackleRange = Carrier.IsValid() && Carrier->Team != Me.Team
 		&& FVector::Dist2D(Carrier->GetActorLocation(), Me.GetActorLocation()) <= TackleRange * (State == EAIState::Tackle ? 1.3f : 1.f); // a gap here too: no flicker at the edge
 
 	if (bPlaying && Me.FormationRole != EFormationRole::Keeper)
 	{
-		const FVector BallLoc = Ball->GetActorLocation();
+		FVector BallLoc = Ball->GetActorLocation();
+		if (Carrier.IsValid() && Carrier->Team != Me.Team)
+		{
+			// Rank by who can get in front of him, not by who is closest to his heels.
+			BallLoc += (FVector(-AttackSign(Me) * SoccerPitch::HalfLength, 0.f, 0.f) - BallLoc).GetSafeNormal2D() * PressAhead;
+		}
 		// SEN-184: whoever is already on the ball counts as 30% closer (its cover 10%), so two men at the same distance don't swap roles every decision.
 		auto ChaseDist = [&BallLoc](const ASoccerCharacter& Who, EAIState Now)
 		{
@@ -197,6 +385,11 @@ void ASoccerAIController::Decide(ASoccerCharacter& Me)
 		C.bFoeCarrierInTackleRange &= C.bNearestToBall;
 	}
 
+	if (C.bHasBall && State != EAIState::Carry)
+	{
+		CarrySince = GetWorld()->GetTimeSeconds();
+		CarryAngle = 0.f;
+	}
 	State = ChooseState(C);
 }
 
@@ -206,17 +399,66 @@ FVector ASoccerAIController::HoldTarget(const ASoccerCharacter& Me) const
 	if (bPlaying && Ball.IsValid())
 	{
 		// The block steps up further when its team has the ball. Y too (half as much): it shifts toward the ball side instead of standing in fixed lanes.
-		const bool bAttacking = Carrier.IsValid() && Carrier->Team == Me.Team;
+		const bool bAttacking = Lead.IsValid();
 		const float Pull = HoldBallPull * (bAttacking ? 1.7f : 1.f);
 		const FVector ToBall = Ball->GetActorLocation() - Me.HomeLocation;
 		FVector Spot = Me.HomeLocation + FVector(ToBall.X * Pull, ToBall.Y * Pull * 0.5f, 0.f);
-		// Lines: defenders stay on their own side of halfway (+3 m), forwards stop short of the box.
+		// Both defenders on one line, behind the play: a safe pass back when attacking. Forwards stop short of the box.
 		const float Sign = AttackSign(Me);
-		const float MaxProgress = Me.FormationRole == EFormationRole::Defender ? 300.f : SoccerPitch::HalfLength - 700.f;
-		Spot.X = FMath::Min(Spot.X * Sign, MaxProgress) * Sign;
+		Spot.X = Sign * (Me.FormationRole == EFormationRole::Defender ? DefensiveLine(Ball->GetActorLocation().X * Sign, bAttacking)
+			: FMath::Min(Spot.X * Sign, SoccerPitch::HalfLength - 700.f));
 		return Spot;
 	}
 	return Me.HomeLocation;
+}
+
+FVector ASoccerAIController::MarkTarget(const ASoccerCharacter& Me) const
+{
+	TArray<FVector> Markers;
+	for (const TWeakObjectPtr<ASoccerCharacter>& Mate : Mates)
+	{
+		const ASoccerAIController* MateAI = Mate.IsValid() && !Mate->IsDowned() ? Cast<ASoccerAIController>(Mate->GetController()) : nullptr;
+		if (MateAI && MateAI->State == EAIState::Mark)
+		{
+			Markers.Add(Mate->HomeLocation);
+		}
+	}
+	const TArray<FVector> FoesAt = Places(Foes, false); // on their feet, keeper left out
+	const int32 Man = ChooseMark(Me.HomeLocation, Markers, FoesAt);
+	FVector Spot = HoldTarget(Me);
+	if (FoesAt.IsValidIndex(Man))
+	{
+		const float Sign = AttackSign(Me);
+		const FVector OwnGoal(-Sign * SoccerPitch::HalfLength, 0.f, 0.f);
+		const FVector Pos = FoesAt[Man];
+		const FVector GoalSide = Pos + (OwnGoal - Pos).GetSafeNormal2D() * MarkOffset;
+		// Goal-side of him, but hold the line rather than follow him up the pitch.
+		Spot = FVector(FMath::Min(GoalSide.X * Sign, Spot.X * Sign) * Sign, GoalSide.Y, 0.f);
+	}
+	return Spot;
+}
+
+FVector ASoccerAIController::SupportTarget(const ASoccerCharacter& Me)
+{
+	const FVector From = Lead->GetActorLocation();
+	const float Sign = AttackSign(Me);
+	const float Side = Me.HomeLocation.Y >= 0.f ? 1.f : -1.f;
+	TArray<FVector> Spots;
+	for (const float Ahead : { -500.f, 0.f, 500.f })
+	{
+		for (const float Wide : { 350.f, 800.f, 1300.f })
+		{
+			// Ahead of the carrier on my own side of the pitch, but never camped on the goal line.
+			Spots.Add(FVector(FMath::Min(From.X * Sign + SupportAhead + Ahead, SoccerPitch::HalfLength - 900.f + Ahead * 0.5f) * Sign, Side * Wide, 0.f));
+		}
+	}
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (!Spots.IsValidIndex(SupportSpot) || Now >= NextSupportLook)
+	{
+		NextSupportLook = Now + SupportRunSeconds * FMath::FRandRange(0.7f, 1.3f);
+		SupportSpot = ChooseSupportSpot(From, Spots, Places(Foes, false), Places(Mates, false), SupportSpot);
+	}
+	return Spots[SupportSpot];
 }
 
 FVector ASoccerAIController::SpreadFromMates(const ASoccerCharacter& Me, FVector Target) const
@@ -252,8 +494,11 @@ void ASoccerAIController::SteerTo(ASoccerCharacter& Me, FVector Target, bool bAs
 	Delta.Z = 0.f;
 	const float Dist = Delta.Size();
 	const float Now = GetWorld()->GetTimeSeconds();
+	// Save some breath: a player who runs himself empty drops to a jog and back every few seconds.
+	const bool bUrgent = State == EAIState::ChaseBall; // going for the ball himself
+	bAskSprint &= Me.Stamina > Me.MaxStamina * (bSprint ? 0.1f : (bUrgent || State == EAIState::Keeper ? 0.3f : 0.7f)); // a keeper has to have it in him when the shot comes
 	// A shot does not wait for the keeper: he starts at once, and nearer, as his whole goal is shorter than the outfielders' sprint distance.
-	const bool bWants = (State == EAIState::Keeper && bAskSprint && Dist > 400.f) || WantsSprint(bSprint, bAskSprint, Dist, Now - SprintSince);
+	const bool bWants = (State == EAIState::Keeper && bAskSprint && Dist > 400.f) || WantsSprint(bSprint, bAskSprint, Dist, Now - SprintSince, bUrgent);
 	if (bWants != bSprint)
 	{
 		bSprint = !bSprint;
@@ -293,7 +538,7 @@ void ASoccerAIController::SteerTo(ASoccerCharacter& Me, FVector Target, bool bAs
 	// SEN-184: ease into a new direction, so an avoidance side or a role that changes its mind does not whip the body round and back.
 	SteerDir = SteerDir.IsNearlyZero() || SteerSmoothing <= 0.f || State == EAIState::Keeper ? Dir
 		: FMath::Lerp(SteerDir, Dir, 1.f - FMath::Exp(-SteerSmoothing * GetWorld()->GetDeltaSeconds()));
-	Me.AddMovementInput(SteerDir, FMath::Clamp(Dist / 200.f, 0.3f, 1.f)); // ease in so it doesn't overshoot its spot
+	Me.AddMovementInput(SteerDir, FMath::Clamp(Dist / 200.f, 0.3f, bFaceBall ? 0.5f : 1.f)); // ease in so it doesn't overshoot its spot; side-steps are slower than a run
 }
 
 void ASoccerAIController::SteerToSpot(ASoccerCharacter& Me, const FVector& Spot, bool bMayRun, float StopRadius)
@@ -301,13 +546,24 @@ void ASoccerAIController::SteerToSpot(ASoccerCharacter& Me, const FVector& Spot,
 	// Spots jump when possession, the marked man or a role changes. Slide to the new one instead, so the run bends rather than snaps.
 	const FVector Wanted = SpreadFromMates(Me, Spot);
 	const float Now = GetWorld()->GetTimeSeconds();
+	// Nobody stands rooted to a spot: every couple of seconds he takes a few steps to another place round it.
+	if (Now >= NextShuffle)
+	{
+		NextShuffle = Now + FMath::FRandRange(1.6f, 3.f);
+		Shuffle = Shuffle.IsNearlyZero() ? FVector(ShuffleRadius, 0.f, 0.f).RotateAngleAxis(FMath::FRandRange(0.f, 360.f), FVector::UpVector)
+			: Shuffle.RotateAngleAxis(FMath::FRandRange(100.f, 260.f), FVector::UpVector);
+		bArrived = false;
+	}
 	// Not for a support run: its spot already moves smoothly with the carrier, and lagging behind it leaves nobody ahead to pass to.
 	SmoothSpot = State == EAIState::Support || Now - SpotTime > 0.5f ? Wanted : FMath::VInterpTo(SmoothSpot, Wanted, GetWorld()->GetDeltaSeconds(), 3.f);
 	SpotTime = Now;
 	// Jog into position; only a long way out of it is worth a sprint, and a sprint under way is finished.
-	// A support run always sprints: the carrier only passes to someone ahead of him.
-	const bool bRun = bMayRun && (State == EAIState::Support || FVector::Dist2D(SmoothSpot, Me.GetActorLocation()) > 1600.f);
-	SteerTo(Me, SmoothSpot, bSprint || bRun, StopRadius);
+	const bool bRun = bMayRun && FVector::Dist2D(SmoothSpot, Me.GetActorLocation()) > 1600.f;
+	const FVector Stand = SmoothSpot + Shuffle;
+	// Near his place he keeps his eyes on the ball and side-steps; further off he turns and runs.
+	const FVector ToBall = Ball.IsValid() ? Ball->GetActorLocation() - Me.GetActorLocation() : FVector::ZeroVector;
+	bFaceBall = !bSprint && ToBall.Size2D() > 100.f && FVector::Dist2D(Stand, Me.GetActorLocation()) < (bFaceBall ? 450.f : 300.f);
+	SteerTo(Me, Stand, bSprint || bRun, StopRadius);
 }
 
 void ASoccerAIController::ChaseBall(ASoccerCharacter& Me)
@@ -318,9 +574,16 @@ void ASoccerAIController::ChaseBall(ASoccerCharacter& Me)
 	}
 	// Chase the man, not the ball bouncing between his feet. Just won it myself: keep running at the ball until the next decision.
 	const ASoccerCharacter* Dribbler = Ball->Dribbler != &Me ? Ball->Dribbler.Get() : nullptr;
-	const FVector From = Dribbler ? Dribbler->GetActorLocation() : Ball->GetActorLocation();
-	const FVector Velocity = Dribbler ? Dribbler->GetVelocity() : (Ball->Mesh ? Ball->Mesh->GetPhysicsLinearVelocity() : FVector::ZeroVector);
-	SteerTo(Me, From + Velocity * FVector(0.25f, 0.25f, 0.f), true, 0.f, -300.f);
+	// Run to where he, or the ball, will be: not after it.
+	const FVector At = Me.GetActorLocation();
+	const float Speed = Me.IsSprinting() ? Me.SprintSpeed : Me.RunSpeed; // what he does now, so he does not aim at a point he cannot reach in time
+	FVector Target = Dribbler ? InterceptPoint(Dribbler->GetActorLocation(), Dribbler->GetVelocity(), 0.f, At, Speed)
+		: InterceptPoint(Ball->GetActorLocation(), Ball->Mesh ? Ball->Mesh->GetPhysicsLinearVelocity() : FVector::ZeroVector, Ball->Mesh ? Ball->Mesh->GetLinearDamping() : 0.f, At, Speed);
+	if (Dribbler && Dribbler->Team != Me.Team)
+	{
+		Target += (FVector(-AttackSign(Me) * SoccerPitch::HalfLength, 0.f, 0.f) - Target).GetSafeNormal2D() * 110.f; // get in front of him
+	}
+	SteerTo(Me, Target, true, 0.f, -300.f);
 }
 
 void ASoccerAIController::Act(ASoccerCharacter& Me)
@@ -329,8 +592,9 @@ void ASoccerAIController::Act(ASoccerCharacter& Me)
 	{
 		bDiveLocked = false; // here and not in ActKeeper, so a keeper that left the Keeper state mid-dive still turns freely again
 	}
-	// ActTackle turns the body itself; everywhere else it follows the movement. Never both, or they fight over it every frame.
+	// The keeper turns with his movement; TurnBody takes over for everyone else. Never both, or they fight over it every frame.
 	Me.GetCharacterMovement()->bOrientRotationToMovement = !bDiveLocked;
+	bFaceBall &= State == EAIState::ReturnToPosition || State == EAIState::Support || State == EAIState::Mark || State == EAIState::Cover;
 	switch (State)
 	{
 	case EAIState::ReturnToPosition:
@@ -340,39 +604,14 @@ void ASoccerAIController::Act(ASoccerCharacter& Me)
 		ChaseBall(Me);
 		break;
 	case EAIState::Support:
-		if (Carrier.IsValid())
+		if (Lead.IsValid())
 		{
-			// Ahead of the carrier in my own lane, but never camped on the goal line.
-			const float Ahead = FMath::Min((Carrier->GetActorLocation().X + AttackSign(Me) * SupportAhead) * AttackSign(Me), SoccerPitch::HalfLength - 700.f) * AttackSign(Me);
-			SteerToSpot(Me, FVector(Ahead, Me.HomeLocation.Y, 0.f), true, 100.f);
+			SteerToSpot(Me, SupportTarget(Me), true, 100.f);
 		}
 		break;
 	case EAIState::Mark:
-	{
-		// The opponent closest to my own slot, so two defenders pick different men.
-		const ASoccerCharacter* Man = nullptr;
-		float Best = TNumericLimits<float>::Max();
-		for (const TWeakObjectPtr<ASoccerCharacter>& Foe : Foes)
-		{
-			const float D = Foe.IsValid() && Foe->FormationRole != EFormationRole::Keeper ? FVector::DistSquared2D(Foe->GetActorLocation(), Me.HomeLocation) : Best;
-			if (D < Best)
-			{
-				Best = D;
-				Man = Foe.Get();
-			}
-		}
-		if (Man)
-		{
-			const FVector OwnGoal(-AttackSign(Me) * SoccerPitch::HalfLength, 0.f, 0.f);
-			const FVector Pos = Man->GetActorLocation();
-			SteerToSpot(Me, Pos + (OwnGoal - Pos).GetSafeNormal2D() * MarkOffset, false, 60.f);
-		}
-		else
-		{
-			SteerToSpot(Me, HoldTarget(Me), false, 60.f);
-		}
+		SteerToSpot(Me, MarkTarget(Me), false, 60.f);
 		break;
-	}
 	case EAIState::Cover:
 		if (Ball.IsValid())
 		{
@@ -416,51 +655,79 @@ void ASoccerAIController::ActCarry(ASoccerCharacter& Me)
 	const float GoalDist = ToGoal.Size();
 	const FVector Dir = ToGoal / FMath::Max(GoalDist, 1.f);
 
-	float FoeDist = TNumericLimits<float>::Max();
-	for (const TWeakObjectPtr<ASoccerCharacter>& Foe : Foes)
-	{
-		if (Foe.IsValid())
-		{
-			FoeDist = FMath::Min(FoeDist, FVector::Dist2D(Foe->GetActorLocation(), Me.GetActorLocation()));
-		}
-	}
+	const FVector At = Me.GetActorLocation();
+	const TArray<FVector> FoesAt = Places(Foes, false);
+	const float FoeDist = NearestDist(At, FoesAt);
+	const float Now = GetWorld()->GetTimeSeconds();
+	ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	const float SinceKickoff = Mode ? Now - Mode->LastKickoffTime : BuildUpSeconds;
+	const float Sign = AttackSign(Me);
+	const bool bThrough = !FoesAt.ContainsByPredicate([&](const FVector& Foe) { return Foe.X * Sign > At.X * Sign; }); // only the keeper left
+	const bool bBuildUp = Mode && Mode->bBuildUp && SinceKickoff < BuildUpSeconds && !bThrough && At.X * Sign < SoccerPitch::HalfLength / 3.f;
 
-	if (GoalDist <= ShootRange && FVector::DotProduct(Me.GetActorForwardVector(), Dir) > 0.7f && Me.Shoot(0.8f, Dir))
+	if (Mode && Mode->KickoffTaker == &Me)
 	{
-		return;
-	}
-
-	if (FoeDist <= PressRadius)
-	{
-		// Pass to the team-mate furthest up the pitch who has room: at least 5 m away and no opponent within 3 m of them. No one ahead means dribble on.
-		const ASoccerCharacter* Target = nullptr;
-		float BestProgress = Me.GetActorLocation().X * AttackSign(Me) + 300.f; // only pass when it gains at least 3 m
-		for (const TWeakObjectPtr<ASoccerCharacter>& Mate : Mates)
+		// The first touch of a kickoff is a pass to the man beside the ball.
+		const TArray<FVector> MatesAt = Places(Mates, false);
+		int32 Partner = INDEX_NONE;
+		for (int32 i = 0; i < MatesAt.Num(); ++i)
 		{
-			if (!Mate.IsValid() || Mate->FormationRole == EFormationRole::Keeper
-				|| FVector::Dist2D(Mate->GetActorLocation(), Me.GetActorLocation()) < 500.f)
-			{
-				continue;
-			}
-			bool bCovered = false;
-			for (const TWeakObjectPtr<ASoccerCharacter>& Foe : Foes)
-			{
-				bCovered |= Foe.IsValid() && FVector::Dist2D(Foe->GetActorLocation(), Mate->GetActorLocation()) < 300.f;
-			}
-			const float Progress = Mate->GetActorLocation().X * AttackSign(Me);
-			if (!bCovered && Progress > BestProgress)
-			{
-				BestProgress = Progress;
-				Target = Mate.Get();
-			}
+			Partner = Partner == INDEX_NONE || FVector::DistSquared2D(At, MatesAt[i]) < FVector::DistSquared2D(At, MatesAt[Partner]) ? i : Partner;
 		}
-		if (Target && Me.Pass(Target->GetActorLocation() - Me.GetActorLocation()))
+		if (SinceKickoff < 0.3f || Me.IsKickPending() || !MatesAt.IsValidIndex(Partner) || Me.Pass(MatesAt[Partner] - At))
 		{
 			return;
 		}
 	}
 
-	SteerTo(Me, Goal->GetActorLocation(), FoeDist > (bSprint ? 200.f : 1000.f), 0.f);
+	// A shot needs room to swing: not with an opponent at his feet, unless the goal is right there.
+	if (!bBuildUp && GoalDist <= ShootRange && (FoeDist > 120.f || GoalDist < 600.f) && FVector::DotProduct(Me.GetActorForwardVector(), Dir) > 0.7f
+		&& (GoalDist < 800.f || LaneGap(At, Goal->GetActorLocation(), FoesAt) > 100.f) && Me.Shoot(0.8f, Dir))
+	{
+		return;
+	}
+
+	// Closed down: any open man, a little behind if need be. Free but on the ball for a while: only a pass that gains ground.
+	const bool bPressed = FoeDist <= PressRadius;
+	if (bPressed || Now - CarrySince > MaxCarrySeconds)
+	{
+		const TArray<FVector> MatesAt = Places(Mates, false);
+		const int32 To = ChoosePass(At, Sign, MatesAt, FoesAt, bPressed || bBuildUp ? -900.f : 400.f);
+		if (MatesAt.IsValidIndex(To) && Me.Pass(MatesAt[To] - At))
+		{
+			return;
+		}
+	}
+
+	SteerTo(Me, At + CarryDirection(Me, Dir, bBuildUp) * FMath::Max(GoalDist, 300.f), !bBuildUp && (bThrough || FoeDist > (bSprint ? 200.f : 700.f)), 0.f);
+}
+
+FVector ASoccerAIController::CarryDirection(const ASoccerCharacter& Me, const FVector& ToGoal, bool bBuildUp)
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Now >= NextCarryLook)
+	{
+		NextCarryLook = Now + 0.4f;
+		const TArray<FVector> FoesAt = Places(Foes, false);
+		const FVector At = Me.GetActorLocation();
+		// Building up, stay round halfway: past it, only across the pitch or back.
+		const bool bHold = bBuildUp && At.X * AttackSign(Me) > 200.f;
+		float Best = -TNumericLimits<float>::Max(), BestAngle = 0.f;
+		for (const float Angle : { 0.f, -35.f, 35.f, -70.f, 70.f, -110.f, 110.f })
+		{
+			const FVector End = At + ToGoal.RotateAngleAxis(Angle, FVector::UpVector) * 700.f;
+			const bool bOut = FMath::Abs(End.Y) > SoccerPitch::HalfWidth - 200.f;
+			const float Score = FMath::Min(LaneGap(At, End, FoesAt), 350.f) - FMath::Abs(FMath::Abs(Angle) - (bHold ? 100.f : 0.f)) * 3.f
+				- (bOut ? 500.f : 0.f) + (Angle == CarryAngle ? 60.f : 0.f);
+			if (Score > Best)
+			{
+				Best = Score;
+				BestAngle = Angle;
+			}
+		}
+		CarryAngle = BestAngle;
+	}
+	return ToGoal.RotateAngleAxis(CarryAngle, FVector::UpVector);
 }
 
 void ASoccerAIController::ActTackle(ASoccerCharacter& Me)
@@ -473,13 +740,10 @@ void ASoccerAIController::ActTackle(ASoccerCharacter& Me)
 	}
 	FVector ToFoe = Carrier->GetActorLocation() - Me.GetActorLocation();
 	ToFoe.Z = 0.f;
-	if (ToFoe.Size() < TackleRange * 1.3f && !ToFoe.IsNearlyZero() && !Me.IsPlayingRootMotion()) // a slide under way keeps its line
-	{
-		// Turn to face the man being closed down, so the lunge goes at him and not wherever the last step pointed.
-		Me.GetCharacterMovement()->bOrientRotationToMovement = false;
-		Me.SetActorRotation(FMath::RInterpTo(Me.GetActorRotation(), ToFoe.Rotation(), GetWorld()->GetDeltaSeconds(), 4.f));
-	}
-	if (ToFoe.Size() <= TackleRange && FVector::DotProduct(Me.GetActorForwardVector(), ToFoe.GetSafeNormal()) > 0.5f)
+	// A lunge carries on the way he is already running; one thrown sideways out of a run snaps.
+	const FVector Run = Me.GetVelocity();
+	const bool bRunningAtHim = Run.Size2D() < 200.f || FVector::DotProduct(Run.GetSafeNormal2D(), Me.GetActorForwardVector()) > 0.75f;
+	if (bRunningAtHim && ToFoe.Size() <= TackleRange && FVector::DotProduct(Me.GetActorForwardVector(), ToFoe.GetSafeNormal()) > 0.5f)
 	{
 		const float Now = GetWorld()->GetTimeSeconds();
 		if (Now >= NextTackleTime)
@@ -494,7 +758,9 @@ void ASoccerAIController::ActTackle(ASoccerCharacter& Me)
 	// Close the man down from the goal side and jockey at lunge distance: don't shove into him (that pinned two players for seconds).
 	const FVector OwnGoal(-AttackSign(Me) * SoccerPitch::HalfLength, 0.f, 0.f);
 	const FVector CarrierLoc = Carrier->GetActorLocation();
-	const FVector Stand = CarrierLoc + (OwnGoal - CarrierLoc).GetSafeNormal2D() * 110.f;
+	// A man standing still shields the ball with his body: go round to the side it is on, or no lunge ever reaches it.
+	const FVector Side = Carrier->GetVelocity().Size2D() < 100.f ? Ball->GetActorLocation() : OwnGoal;
+	const FVector Stand = CarrierLoc + (Side - CarrierLoc).GetSafeNormal2D() * 110.f;
 	SteerTo(Me, Stand, true, 40.f, 150.f, Carrier.Get());
 }
 

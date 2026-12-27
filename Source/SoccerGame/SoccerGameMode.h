@@ -11,6 +11,7 @@ class ASoccerCharacter;
 class ASoccerReferee;
 class USoccerFoulComponent;
 class USoccerConfrontationComponent;
+class USoccerSetPieceComponent;
 class ASoccerBall;
 class ASoccerGameState;
 class USoccerFormation;
@@ -27,9 +28,24 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer", meta = (ClampMin = "1"))
 	float HalfLengthSeconds = 180.f;
 
-	/** Freeze time after a goal: the scorer celebrates, then positions reset (s). */
+	/** The goal moment, from the ball crossing the line to the reset for the kickoff (s of game time; the slow motion makes it about 1 s longer to watch). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
-	float CelebrationSeconds = 3.f;
+	float CelebrationSeconds = 11.5f;
+
+	/** The ball hits the net in slow motion: this fraction of normal speed, for this long (s of game time), then it eases back in the same time again. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0.05", ClampMax = "1"))
+	float GoalSlowMotion = 0.3f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
+	float GoalSlowMotionSeconds = 0.35f;
+
+	/** A main button skips the rest of the goal moment once this long (s, real time) has passed. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
+	float GoalSkipAfterSeconds = 1.f;
+
+	/** A ball that goes out over or beside the net is left to hit it for this long (s) before the restart. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
+	float OutAtNetSeconds = 0.8f;
 
 	/** Players and ball stand in place after a reset before the whistle starts play (s). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
@@ -46,8 +62,33 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	void OnGoalScored(ETeam Team, FVector Location);
 
+	/** Ends the goal moment now and goes on to the kickoff exactly as if it had run out. False if there is none, or it has only just started. */
+	bool SkipGoalMoment();
+	bool CanSkipGoalMoment() const;
+
+	/** True from a goal until the teams line up for the kickoff. */
+	bool IsCelebrating() const;
+
+	/** The ball is out beside a goal and its restart is on the way: nobody may play it until then. */
+	bool IsWaitingForRestart() const { return OutUntil >= 0.f; }
+
+	/** Seconds until the whistle once the teams have lined up, 0 at any other time. For the HUD. */
+	float GetKickoffCountdown() const;
+
+	/** Speed of the game Time seconds after a goal. Pure, for the test. */
+	static float ComputeSlowMotion(float Time, float Hold, float Rate);
+
 	/** The last goal scorer, for the camera cut onto the celebration (SEN-115). */
 	TWeakObjectPtr<ASoccerCharacter> LastScorer;
+
+	/** World time of the last kickoff whistle (s). The player's control stays put for a while after it. */
+	float LastKickoffTime = -1000.f;
+
+	/** The team that kicked off is still playing out from it: true until the other side touches the ball. */
+	bool bBuildUp = false;
+
+	/** Whoever takes this kickoff, until his first touch: a pass. */
+	TWeakObjectPtr<ASoccerCharacter> KickoffTaker;
 
 	/** Reloads the level: a fresh 0-0 match from kickoff. The full-time screen's Restart button calls this. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
@@ -84,6 +125,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Rules")
 	TObjectPtr<USoccerConfrontationComponent> Confrontation;
 
+	/** Walks everyone to his place after a foul and runs the free kick. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Rules")
+	TObjectPtr<USoccerSetPieceComponent> SetPiece;
+
 	/** Without a referee, the card goes up after this long (s), and play restarts CardHoldSeconds after that. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))
 	float NoRefereeCardDelay = 1.f;
@@ -92,8 +137,8 @@ public:
 	float NoRefereeCardHold = 2.5f;
 
 	/**
-	 * A foul stops play (called by USoccerFoulComponent). Phase becomes Stoppage, everyone freezes, the whistle and Foul events fire,
-	 * and the referee shows the card; then the fouled team gets a free kick and play resumes. Ignored unless the phase is Playing.
+	 * A foul stops play (called by USoccerFoulComponent). Phase becomes Stoppage, the whistle and Foul events fire, the players walk
+	 * to their places and the referee shows the card; then the fouled team takes the free kick and play resumes with it. Ignored unless the phase is Playing.
 	 */
 	void BeginFoulStoppage(const FFoulCall& Call);
 
@@ -104,7 +149,7 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugConfront(const FString& Choice = TEXT("argue"));
 
-	/** Console / -ExecCmds: "SoccerDebugFoul plain|yellow|red|stomp [DelaySeconds]" has the Cat nearest the ball foul the Duck nearest it. */
+	/** Console / -ExecCmds: "SoccerDebugFoul plain|yellow|red|stomp [DelaySeconds] [cat|duck|human] [X Y]" has the Cat (or Duck) nearest the ball foul the nearest opponent, there or at X Y. */
 	UFUNCTION(Exec)
 	void SoccerDebugFoul(const FString& Args = TEXT("yellow"));
 
@@ -186,6 +231,10 @@ protected:
 	FDelegateHandle PerfFrameHandle;
 	TArray<float> PerfFrameMs, PerfGameMs, PerfRenderMs, PerfGpuMs;
 	TMap<TWeakObjectPtr<ASoccerCharacter>, FSoccerJitterProbe> JitterProbes;
+	/** What open play looks like, for SoccerDebugPerf. Seconds; Carrying and OpenPasses are the man on the ball's, the rest all outfield players'. */
+	struct FPlayStats { double Carrying = 0.0, OpenPasses = 0.0, Played = 0.0, Sprinting = 0.0, Running = 0.0, Sideways = 0.0; } PlayStats;
+	void SamplePlay();
+	TWeakObjectPtr<ASoccerCharacter> LoggedToucher;
 	void SamplePerfFrame();
 	void FinishPerf();
 
@@ -212,11 +261,21 @@ protected:
 	void BeginPlaying();
 	UFUNCTION()
 	void KickoffAfterGoal();
+	/** Gives the players and the clock back after a goal moment. Safe to call when there is none. */
+	void EndGoalMoment();
+	float GoalRealTime = 0.f;
+	/** The ball went out at a net: the restart it will get at OutUntil (game time). */
+	float OutUntil = -1.f;
+	ETeam OutReceiver = ETeam::Cat;
+	FVector OutSpot = FVector::ZeroVector;
+	FVector OutInward = FVector::ZeroVector;
 	void EndHalf();
 	UFUNCTION()
 	void StartSecondHalf();
-	/** Puts everyone on their formation spot, facing their attack direction, and stops them. */
+	/** Puts everyone on their formation spot, facing the ball, and stops them. */
 	void ResetPositions();
+	/** The nearest forward on the ball and the next one beside it, both in their own half. If the player's team kicks off, the player takes it. */
+	void PlaceKickoffPair(ETeam KickingTeam, const FVector& Attack);
 	/** Freezes (or releases) every character's movement while the match is not being played. */
 	void SetCharactersFrozen(bool bFrozen);
 	/** Swaps (or restores) the ends: mirrors the formation spots and flips which goal each team scores in. */
@@ -228,8 +287,10 @@ protected:
 	FTimerHandle FoulTimer;
 	FFoulCall ActiveFoul;
 	float FoulGraceUntil = 0.f;
-	/** Ends a foul stoppage: free kick to the fouled team, opponents back 4 m, everyone released. Safe to call twice. */
+	/** The card and any argument are over: the free kick may be taken. Also the failsafe for a stuck referee. */
 	void ResumeAfterFoul();
+	/** The free kick has been struck (or given up): play is on. Safe to call twice; the last failsafe of a stoppage. */
+	void EndFoulStoppage();
 	/** The referee has shown the card: a red one goes on to the confrontation and the send-off, anything else resumes at once. */
 	void AfterCardSequence();
 	ASoccerReferee* FindReferee() const;

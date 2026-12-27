@@ -1,0 +1,616 @@
+#include "AI/SoccerFormation.h"
+#include "AIController.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Camera/SoccerGoalShots.h"
+#include "Combat/SoccerCombatComponent.h"
+#include "Confrontation/SoccerConfrontationComponent.h"
+#include "SoccerBall.h"
+#include "SoccerCharacter.h"
+#include "SoccerGameMode.h"
+#include "SoccerGameState.h"
+#include "SoccerGoal.h"
+#include "SoccerPlayerController.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/WorldSettings.h"
+#include "Misc/AutomationTest.h"
+#include "Tests/AutomationCommon.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerNetTest, "SoccerGame.Goal.Net",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerNetTest::RunTest(const FString& Parameters)
+{
+	bool bCounted = false; // did the last Shoot count as a goal on any frame?
+	// Shoots a ball at the net under gravity and returns the deepest push of Panel. Position ends where the ball does.
+	auto Shoot = [&bCounted](FVector& Position, FVector Velocity, int32 Panel, float Fps, float Seconds)
+	{
+		FSoccerNetContact Contacts[ASoccerGoal::NumPanels];
+		float Deepest = 0.f;
+		bCounted = false;
+		for (int32 i = 0; i < FMath::RoundToInt(Seconds * Fps); ++i)
+		{
+			const FVector Last = Position;
+			Velocity.Z -= 980.f / Fps;
+			Position += Velocity / Fps;
+			if (Position.Z < ASoccerGoal::BallRadius) { Position.Z = ASoccerGoal::BallRadius; Velocity.Z = FMath::Max(Velocity.Z, 0.f); }
+			const bool bInGoal = ASoccerGoal::IsHeldInGoal(Contacts, Last);
+			for (int32 P = 0; P < ASoccerGoal::NumPanels; ++P)
+			{
+				ASoccerGoal::StepNet(P, Contacts, bInGoal, Last, Position, Velocity, GetDefault<ASoccerGoal>()->NetStiffness, 1.f / Fps);
+			}
+			Deepest = FMath::Max(Deepest, Contacts[Panel].Depth);
+			bCounted |= ASoccerGoal::CountsAsGoal(Contacts, Position);
+		}
+		return Deepest;
+	};
+	for (const float Fps : { 20.f, 30.f, 60.f, 144.f })
+	{
+		const FString At = FString::Printf(TEXT(" at %.0f fps"), Fps);
+		FVector Hard(300.f, 40.f, 90.f), Soft = Hard;
+		const float HardPush = Shoot(Hard, FVector(-3200.f, 300.f, 100.f), 0, Fps, 2.f), SoftPush = Shoot(Soft, FVector(-1200.f, 100.f, 200.f), 0, Fps, 2.f);
+		TestTrue(*(TEXT("a hard shot pushes the back net out further than a soft one") + At), HardPush > SoftPush * 1.8f && SoftPush > 10.f);
+		TestTrue(*(FString::Printf(TEXT("the net gives, but not like a rubber band (%.0f cm)"), HardPush) + At), HardPush > 50.f && HardPush < 120.f);
+		TestTrue(*(TEXT("the ball is caught: on the grass, in the goal") + At), Hard.X > -ASoccerGoal::NetDepth && Hard.X < 0.f && Hard.Z < 40.f && ASoccerGoal::IsInGoal(Hard));
+		TestTrue(*(TEXT("and it counts") + At), bCounted);
+
+		// Hard and slanting into the corners: along the bulging back net into the side net, not round the end of it.
+		int32 Escaped = 0;
+		for (float Y = -300.f; Y <= 300.f; Y += 50.f)
+		{
+			for (const float Across : { -2600.f, -1500.f, -700.f, 700.f, 1500.f, 2600.f })
+			{
+				for (const float Up : { 0.f, 300.f, 600.f })
+				{
+					FVector Slant(-26.f, Y, 80.f);
+					Shoot(Slant, FVector(-2200.f, Across, Up), 0, Fps, 2.f);
+					if (!bCounted || !ASoccerGoal::IsInGoal(Slant))
+					{
+						++Escaped;
+						AddInfo(FString::Printf(TEXT("out%s: from y %.0f, across %.0f, up %.0f: ends at %s"), *At, Y, Across, Up, *Slant.ToCompactString()));
+					}
+				}
+			}
+		}
+		TestEqual(*(TEXT("slanting shots that got out of the net") + At), Escaped, 0);
+
+		FVector Roof(60.f, -100.f, 150.f);
+		TestTrue(*(TEXT("a rising shot lifts the roof") + At), Shoot(Roof, FVector(-1500.f, 0.f, 900.f), 1, Fps, 2.f) > 5.f);
+		TestTrue(*(TEXT("and stays under it") + At), Roof.Z < SoccerPitch::GoalHeight && Roof.X > -ASoccerGoal::NetDepth && Roof.X < 0.f);
+
+		FVector Wide(300.f, 700.f, 60.f);
+		TestTrue(*(TEXT("a shot wide pushes the side net in") + At), Shoot(Wide, FVector(-1500.f, -1000.f, 150.f), 2, Fps, 2.f) > 10.f);
+		TestTrue(*(FString::Printf(TEXT("and stays outside, beside the net or slid off behind it: no goal (%s)"), *Wide.ToCompactString()) + At), (Wide.Y > SoccerPitch::GoalHalfWidth || Wide.X < -ASoccerGoal::NetDepth) && !bCounted);
+		int32 Wrong = 0;
+		for (const float Side : { 1.f, -1.f })
+		{
+			for (float X = -40.f; X >= -180.f; X -= 20.f)
+			{
+				for (const float Across : { 900.f, 1500.f, 2200.f, 3000.f })
+				{
+					for (const float Along : { -300.f, -1200.f, -2200.f })
+					{
+						// From 0.12 s before it meets the side net, with 0 to 3 parts of a frame to spare.
+						for (int32 Part = 0; Part < 4; ++Part)
+						{
+							const float Time = 0.12f + Part / (4.f * Fps);
+							FVector Out(X - Along * Time, Side * (SoccerPitch::GoalHalfWidth + ASoccerGoal::BallRadius + Across * Time), 100.f);
+							Shoot(Out, FVector(Along, -Side * Across, 100.f), 2, Fps, 1.f);
+							if (bCounted && ++Wrong < 4) { AddInfo(FString::Printf(TEXT("counts%s: x %.0f, across %.0f, along %.0f, ends at %s"), *At, X, Side * Across, Along, *Out.ToCompactString())); }
+						}
+					}
+				}
+			}
+		}
+		TestEqual(*(TEXT("shots at the outside of the side net that count on some frame") + At), Wrong, 0);
+
+		FVector Over(300.f, 0.f, 420.f);
+		TestTrue(*(TEXT("a ball dropping over the bar lands on the roof") + At), Shoot(Over, FVector(-600.f, 0.f, 0.f), 1, Fps, 0.9f) > 5.f);
+		TestTrue(*(TEXT("and does not fall through into the goal") + At), Over.Z > SoccerPitch::GoalHeight - 40.f && !ASoccerGoal::IsInGoal(Over) && !bCounted);
+		FVector Back(-120.f, 0.f, 262.f), Aside(-100.f, 300.f, 262.f);
+		Shoot(Back, FVector(-150.f, 0.f, 0.f), 1, Fps, 2.5f);
+		TestTrue(*(FString::Printf(TEXT("a ball rolling off the back of the roof falls to the grass (%s)"), *Back.ToCompactString()) + At), Back.Z < 30.f && Back.X < -ASoccerGoal::NetDepth);
+		Shoot(Aside, FVector(0.f, 150.f, 0.f), 1, Fps, 2.5f);
+		TestTrue(*(FString::Printf(TEXT("and off the side of it (%s)"), *Aside.ToCompactString()) + At), Aside.Z < 30.f && Aside.Y > SoccerPitch::GoalHalfWidth);
+	}
+	TestFalse(TEXT("on the line is not a goal"), ASoccerGoal::IsInGoal(FVector(-20.f, 0.f, 25.f)));
+	TestTrue(TEXT("the whole ball over it is"), ASoccerGoal::IsInGoal(FVector(-30.f, 340.f, 200.f)));
+	TestFalse(TEXT("against the outside of the side net is not"), ASoccerGoal::IsInGoal(FVector(-60.f, 380.f, 25.f)));
+	TestFalse(TEXT("on the roof is not"), ASoccerGoal::IsInGoal(FVector(-60.f, 0.f, 262.f)));
+
+	FSoccerNetWave Wave;
+	Wave.Speed = 2500.f * GetDefault<ASoccerGoal>()->NetSwayKick;
+	float Swing = 0.f, Back = 0.f, Rest = 0.f;
+	for (float T = 0.f; T < 4.f && !(Rest > 0.f); T += 1.f / 30.f)
+	{
+		Wave.Step(GetDefault<ASoccerGoal>()->NetSwayRate, GetDefault<ASoccerGoal>()->NetSwayDamping, 1.f / 30.f);
+		Swing = FMath::Max(Swing, Wave.Size);
+		Back = FMath::Min(Back, Wave.Size);
+		if (T > 0.2f && FMath::Abs(Wave.Size) < 1.5f && FMath::Abs(Wave.Speed) < 12.f) { Rest = T; }
+	}
+	TestTrue(FString::Printf(TEXT("the net swings out %.0f cm and back %.0f cm"), Swing, Back), Swing > 12.f && Back < -5.f);
+	TestTrue(FString::Printf(TEXT("and settles in %.1f s (wanted 1 to 2)"), Rest), Rest >= 1.f && Rest <= 2.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerGoalCamerasTest, "SoccerGame.Goal.Cameras",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerGoalCamerasTest::RunTest(const FString& Parameters)
+{
+	using namespace SoccerGoalShots;
+	const FVector Sun = FRotator(0.f, 220.f, 0.f).Vector(); // toward the sun in L_Match_Art
+	const TConstArrayView<FVector> Nobody;
+	for (const float End : { 1.f, -1.f })
+	{
+		for (float Y = -350.f; Y <= 350.f; Y += 50.f)
+		{
+			for (const float Z : { 25.f, 120.f, 215.f })
+			{
+				const FVector Ball(End * SoccerPitch::HalfLength, Y, Z);
+				FVector Camera, LookAt;
+				PlaceNetCamera(Ball, Sun, Nobody, Camera, LookAt);
+				const FString At = FString::Printf(TEXT(" (end %.0f, ball y %.0f z %.0f)"), End, Y, Z);
+				TestTrue(*(TEXT("net camera is on the pitch side, inside the ground") + At), End * Camera.X < SoccerPitch::HalfLength - 200.f && IsInsideGround(Camera));
+				TestTrue(*(TEXT("it looks at the goal") + At), (LookAt - Camera).X * End > 0.f);
+				// To the ball in the back of the net: the line goes in between the posts and under the bar.
+				const FVector InNet(End * (SoccerPitch::HalfLength + ASoccerGoal::NetDepth), Y, Z);
+				const FVector AtLine = FMath::LinePlaneIntersection(Camera, InNet, Ball, FVector::ForwardVector);
+				TestTrue(*(TEXT("through the open mouth, not a post or the net") + At), FMath::Abs(AtLine.Y) < SoccerPitch::GoalHalfWidth - 15.f && AtLine.Z < SoccerPitch::GoalHeight);
+				const FVector View = (InNet - Camera).GetSafeNormal2D();
+				TestTrue(*(TEXT("from the side enough to see the bulge") + At), FMath::Abs(View.Y) > 0.3f);
+			}
+		}
+	}
+	// A defender standing where the first camera would look through: another angle.
+	{
+		const FVector Ball(SoccerPitch::HalfLength, 200.f, 100.f);
+		FVector First, Second, LookAt;
+		PlaceNetCamera(Ball, Sun, Nobody, First, LookAt);
+		const TArray<FVector> Defender = { FMath::Lerp(First, Ball + FVector(ASoccerGoal::NetDepth, 0.f, 0.f), 0.4f) * FVector(1.f, 1.f, 0.f) + FVector(0.f, 0.f, 90.f) };
+		PlaceNetCamera(Ball, Sun, Defender, Second, LookAt);
+		TestFalse(TEXT("net camera avoids a defender in the way"), First.Equals(Second));
+	}
+
+	// Scorers all over both halves, with the other side spread around them.
+	int32 Shots = 0, Unlit = 0, Sideways = 0;
+	const float Run = 1300.f;
+	for (int32 Seed = 0; Seed < 300; ++Seed)
+	{
+		FRandomStream Random(Seed);
+		const float End = Seed % 2 ? 1.f : -1.f;
+		const FVector Scorer(End * Random.FRandRange(200.f, 3050.f), Random.FRandRange(-1850.f, 1850.f), 92.f);
+		TArray<FVector> Others;
+		while (Others.Num() < 6)
+		{
+			const FVector Other(End * Random.FRandRange(0.f, 3000.f), Random.FRandRange(-1900.f, 1900.f), 92.f);
+			if (FVector::Dist2D(Other, Scorer) > 100.f) { Others.Add(Other); }
+		}
+		float Length = 0.f;
+		const FVector Dir = PickRunDirection(Scorer, Sun, Run, Others, Length);
+		const FVector Stop = Scorer + Dir * Length;
+		const FString At = FString::Printf(TEXT(" (seed %d: from (%.0f, %.0f) to (%.0f, %.0f))"), Seed, Scorer.X, Scorer.Y, Stop.X, Stop.Y);
+		TestTrue(*(TEXT("the run ends on the pitch") + At), FMath::Abs(Stop.X) < SoccerPitch::HalfLength && FMath::Abs(Stop.Y) < SoccerPitch::HalfWidth);
+		TestTrue(*(TEXT("it is a run, not a step") + At), Length >= 350.f && Length <= Run);
+		TestFalse(*(TEXT("the run does not cross a goal") + At), CrossesGoal(Scorer, Stop));
+		for (const TPair<FVector, float>& Shot : { TPair<FVector, float>(Scorer + Dir * 300.f, 440.f), TPair<FVector, float>(Stop, 470.f), TPair<FVector, float>(Stop, 620.f) })
+		{
+			float Turn = 0.f;
+			TestTrue(*(TEXT("some angle is clear") + At), PickTurn(Shot.Key, Dir, Shot.Value, 140.f, Others, Sun, 14.f, Turn));
+			const FVector Camera = PlaceSubjectCamera(Shot.Key, Dir, Shot.Value, 140.f, Turn);
+			TestTrue(*(TEXT("scorer camera is inside the ground") + At), IsInsideGround(Camera));
+			TestTrue(*(TEXT("head and waist in plain view") + At), SeesPlayer(Camera, Shot.Key, Others));
+			++Shots;
+			Sideways += FMath::Abs(Turn) > 60.f;
+			Unlit += FVector::DotProduct((Camera - Shot.Key).GetSafeNormal2D(), Sun) <= 0.f;
+		}
+	}
+	TestTrue(FString::Printf(TEXT("the camera is on the sunny side (%d of %d are not)"), Unlit, Shots), Unlit < Shots / 50);
+	TestTrue(FString::Printf(TEXT("and in front of him (%d of %d are more than 60 degrees round)"), Sideways, Shots), Sideways < Shots / 10);
+
+	const FVector Me(0.f, 0.f, 92.f), Front(330.f, 0.f, 140.f);
+	TestTrue(TEXT("a man between: blocked"), IsBlockedByPlayer(Front, Me, TArray<FVector>{ FVector(150.f, 10.f, 92.f) }));
+	TestFalse(TEXT("a man beside: clear"), IsBlockedByPlayer(Front, Me, TArray<FVector>{ FVector(-20.f, 115.f, 92.f) }));
+	TestTrue(TEXT("a man against the lens: blocked"), IsBlockedByPlayer(Front, Me, TArray<FVector>{ FVector(390.f, 0.f, 92.f) }));
+	TestTrue(TEXT("a man beside the lens fills the picture"), IsLensCrowded(Front, Me, TArray<FVector>{ FVector(230.f, 60.f, 92.f) }));
+	TestFalse(TEXT("a man next to the subject does not"), IsLensCrowded(Front, Me, TArray<FVector>{ FVector(0.f, 115.f, 92.f) }));
+	TestTrue(TEXT("a goal between: not seen"), CrossesGoal(FVector(SoccerPitch::HalfLength - 100.f, 0.f, 100.f), FVector(SoccerPitch::HalfLength + 400.f, 0.f, 100.f)));
+	TestTrue(TEXT("shots in order"), ShotAt(0.f, 1.5f, 6.f) == EGoalShot::Net && ShotAt(2.f, 1.5f, 6.f) == EGoalShot::Scorer && ShotAt(8.f, 1.5f, 6.f) == EGoalShot::Group);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerCelebrationPickTest, "SoccerGame.Goal.CelebrationNoRepeat",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerCelebrationPickTest::RunTest(const FString& Parameters)
+{
+	using C = USoccerConfrontationComponent;
+	for (const int32 Count : { 2, 3, 5 })
+	{
+		int32 Last = INDEX_NONE;
+		TSet<int32> Seen;
+		FRandomStream Random(7);
+		for (int32 i = 0; i < 500; ++i)
+		{
+			const int32 Pick = C::PickIndexExcept(Count, Random.FRand(), Last);
+			TestTrue(TEXT("a real clip"), Pick >= 0 && Pick < Count);
+			TestNotEqual(TEXT("never the one just played"), Pick, Last);
+			Seen.Add(Last = Pick);
+		}
+		TestEqual(TEXT("every clip gets its turn"), Seen.Num(), Count);
+	}
+	TestEqual(TEXT("one clip: it has to repeat"), C::PickIndexExcept(1, 0.5f, 0), 0);
+	TestEqual(TEXT("no clips"), C::PickIndexExcept(0, 0.5f, 0), static_cast<int32>(INDEX_NONE));
+	TestEqual(TEXT("a roll of 1 stays in range"), C::PickIndexExcept(3, 1.f, 2), 1);
+	return true;
+}
+
+namespace
+{
+	/** A match world with a floor, a ball, both goals and nobody thinking. Null if it cannot be made. */
+	ASoccerGameMode* MakeGoalWorld(FAutomationTestBase& Test, FTestWorldWrapper& Wrapper)
+	{
+		if (!Test.TestTrue(TEXT("world"), Wrapper.CreateTestWorld(EWorldType::Game)))
+		{
+			return nullptr;
+		}
+		UWorld* World = Wrapper.GetTestWorld();
+		AStaticMeshActor* Floor = World->SpawnActor<AStaticMeshActor>();
+		Floor->SetMobility(EComponentMobility::Movable);
+		Floor->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+		Floor->SetActorTransform(FTransform(FQuat::Identity, FVector(0.f, 0.f, -50.f), FVector(120.f, 100.f, 1.f)));
+		World->SpawnActor<ASoccerBall>(ASoccerBall::StaticClass(), FTransform(SoccerPitch::CentreSpot));
+		for (const float Side : { 1.f, -1.f })
+		{
+			World->SpawnActor<ASoccerGoal>(ASoccerGoal::StaticClass(), FTransform(FVector(Side * SoccerPitch::HalfLength, 0.f, 0.f)))->ScoringTeam = Side > 0.f ? ETeam::Cat : ETeam::Duck;
+		}
+		ASoccerGameMode* GM = Wrapper.BeginPlayInTestWorld() ? World->GetAuthGameMode<ASoccerGameMode>() : nullptr;
+		if (!Test.TestNotNull(TEXT("game mode"), GM))
+		{
+			Wrapper.ForwardErrorMessages(&Test);
+			return nullptr;
+		}
+		for (TActorIterator<AAIController> It(World); It; ++It) { It->SetActorTickEnabled(false); }
+		GM->KickoffDelaySeconds = 0.01f;
+		GM->GoalSkipAfterSeconds = 0.f;
+		return GM;
+	}
+}
+
+// The whole of it in a match world, at the frame rates the game really runs at: what is a goal, what is not, and that play always goes on.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerNetWorldTest, "SoccerGame.Goal.NetWorld",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerNetWorldTest::RunTest(const FString& Parameters)
+{
+	for (const float Fps : { 20.f, 22.f, 30.f, 60.f, 144.f })
+	{
+		const FString At = FString::Printf(TEXT(" at %.0f fps"), Fps);
+		FTestWorldWrapper Wrapper;
+		ASoccerGameMode* GM = MakeGoalWorld(*this, Wrapper);
+		if (!GM)
+		{
+			return false;
+		}
+		UWorld* World = Wrapper.GetTestWorld();
+		ASoccerGameState* GS = World->GetGameState<ASoccerGameState>();
+		ASoccerBall* Ball = *TActorIterator<ASoccerBall>(World);
+		const ASoccerGoal* Goal = nullptr;
+		for (TActorIterator<ASoccerGoal> It(World); It; ++It) { if (It->ScoringTeam == ETeam::Cat) { Goal = *It; } }
+		// One player a side, far from the ball: somebody to score, to be scored against and to take the restart.
+		bool bKept[2] = { false, false };
+		for (TActorIterator<ASoccerCharacter> It(World); It; ++It)
+		{
+			bool& bSide = bKept[It->Team == ETeam::Cat ? 0 : 1];
+			if (It->bIsReferee || It->FormationRole == EFormationRole::Keeper || bSide) { It->Destroy(); }
+			else { bSide = true; }
+		}
+		const FTransform Frame = Goal->GetGoalTransform();
+		auto Tick = [&Wrapper, Fps]() { Wrapper.TickTestWorld(1.f / Fps); };
+		auto Playing = [GS]() { return GS->MatchPhase == EMatchPhase::Playing; };
+		// Puts the ball at goal-local From with Velocity, in play and with nothing left over from the shot before.
+		auto Place = [&](const FVector& From, const FVector& Velocity)
+		{
+			GM->SkipGoalMoment();
+			for (int32 i = 0; i < 400 && !Playing(); ++i) { Tick(); }
+			for (TActorIterator<ASoccerCharacter> It(World); It; ++It) { It->SetActorLocation(FVector(-1500.f, It->Team == ETeam::Cat ? 1500.f : -1500.f, 92.f)); }
+			GS->SetMatchPhase(EMatchPhase::Kickoff);
+			Ball->Release();
+			Ball->SetActorLocation(SoccerPitch::CentreSpot, false, nullptr, ETeleportType::TeleportPhysics);
+			Tick();
+			GS->SetMatchTime(1000.f);
+			GS->SetMatchPhase(EMatchPhase::Playing);
+			Ball->SetActorLocation(Frame.TransformPosition(From), false, nullptr, ETeleportType::TeleportPhysics);
+			Ball->Mesh->SetPhysicsLinearVelocity(Frame.TransformVectorNoScale(Velocity));
+		};
+		// Shoots From so that the ball passes through To; true if it counts as a goal within Seconds.
+		auto Scores = [&](const FVector& From, const FVector& To, float Speed, float Seconds)
+		{
+			const float Time = FVector::Dist2D(From, To) / Speed;
+			Place(From, (To - From) / Time + FVector(0.f, 0.f, 490.f * Time));
+			const int32 Before = GS->CatsScore;
+			for (float T = 0.f; T < Seconds && GS->CatsScore == Before; T += 1.f / Fps) { Tick(); }
+			return GS->CatsScore > Before;
+		};
+
+		int32 Wrong = 0, Lost = 0, Wide = 0, Good = 0;
+		for (const float Side : { 1.f, -1.f })
+		{
+			for (const FVector2D& Start : { FVector2D(500.f, 750.f), FVector2D(500.f, 1000.f), FVector2D(200.f, 1000.f), FVector2D(200.f, 1300.f) })
+			{
+				for (const float X : { -28.f, -40.f, -80.f, -165.f })
+				{
+					for (const float Z : { 60.f, 160.f })
+					{
+						for (const float Speed : { 1500.f, 2700.f, 3400.f })
+						{
+							// Onto the outside of the side net, clear of the post. Steep and fast ones are over the line and at the net within one frame.
+							const FVector From(Start.X, Side * Start.Y, 60.f), To(X, Side * (SoccerPitch::GoalHalfWidth + ASoccerGoal::BallRadius), Z);
+							++Wide;
+							if (Scores(From, To, Speed, 0.75f))
+							{
+								++Wrong;
+								AddInfo(FString::Printf(TEXT("goal from outside%s: from y %.0f to (%.0f, %.0f) at %.0f cm/s"), *At, From.Y, X, Z, Speed));
+							}
+						}
+					}
+				}
+			}
+			for (const float Y : { 0.f, 170.f, 325.f })
+			{
+				for (const float Z : { 30.f, 120.f, 212.f })
+				{
+					for (const float StartY : { 0.f, 800.f })
+					{
+						for (const float Speed : { 900.f, 1500.f, 3000.f })
+						{
+							++Good;
+							if (!Scores(FVector(700.f, Side * StartY, 40.f), FVector(-5.f, Side * Y, Z), Speed, 2.5f * FMath::Max(1.f, 30.f / Fps))) // under 30 fps the ball is slower than the clock (physics steps are at most 1/30 s)
+							{
+								++Lost;
+								AddInfo(FString::Printf(TEXT("lost goal%s: from y %.0f to (%.0f, %.0f) at %.0f cm/s"), *At, Side * StartY, Side * Y, Z, Speed));
+							}
+						}
+					}
+				}
+			}
+			// Rolling over the line, down to a crawl, in the middle and just inside the post.
+			for (const float Y : { 0.f, 335.f })
+			{
+				for (const float Speed : { 60.f, 150.f, 400.f, 900.f })
+				{
+					++Good;
+					Place(FVector(10.f, Side * Y, ASoccerGoal::BallRadius), FVector(-Speed, 0.f, 0.f));
+					const int32 Before = GS->CatsScore;
+					for (float T = 0.f; T < 2.f && GS->CatsScore == Before; T += 1.f / Fps) { Tick(); }
+					if (GS->CatsScore == Before) { ++Lost; AddInfo(FString::Printf(TEXT("lost goal%s: rolling at %.0f cm/s, y %.0f, ball at %s"), *At, Speed, Side * Y, *Frame.InverseTransformPosition(Ball->GetActorLocation()).ToCompactString())); }
+				}
+			}
+			// Steep, just under the bar: it lifts the roof as it crosses the line.
+			for (const float Up : { 500.f, 800.f, 1100.f })
+			{
+				++Good;
+				Place(FVector(100.f, Side * 150.f, 215.f - 100.f * Up / 900.f), FVector(-900.f, 0.f, Up));
+				const int32 Before = GS->CatsScore;
+				for (float T = 0.f; T < 1.5f && GS->CatsScore == Before; T += 1.f / Fps) { Tick(); }
+				if (GS->CatsScore == Before) { ++Lost; AddInfo(FString::Printf(TEXT("lost goal%s: steep, %.0f cm/s up"), *At, Up)); }
+			}
+		}
+		TestEqual(*(FString::Printf(TEXT("goals off the outside of the side net, of %d shots"), Wide) + At), Wrong, 0);
+		TestEqual(*(FString::Printf(TEXT("real goals lost, of %d"), Good) + At), Lost, 0);
+
+		// Slow over the bar onto the roof: a restart, and the ball stays where the restart put it.
+		for (const float Speed : { 50.f, 90.f, 140.f })
+		{
+			Place(FVector(-2.f, 100.f, 285.f), FVector(-Speed, 0.f, 0.f));
+			const int32 Before = GS->CatsScore;
+			auto Restarted = [&]() { return FMath::Abs(Ball->GetActorLocation().X) < SoccerPitch::HalfLength - 60.f && Ball->GetActorLocation().Z < 60.f; };
+			float T = 0.f;
+			for (; T < 4.f && !Restarted(); T += 1.f / Fps) { Tick(); }
+			TestTrue(*(FString::Printf(TEXT("%.0f cm/s over the bar: a restart (%.1f s, ball at %s)"), Speed, T, *Ball->GetActorLocation().ToCompactString()) + At), Restarted());
+			bool bStays = true;
+			for (float More = 0.f; More < 0.7f; More += 1.f / Fps) { Tick(); bStays &= Restarted(); }
+			TestTrue(*(FString::Printf(TEXT("%.0f cm/s over the bar: the ball stays there (%s)"), Speed, *Ball->GetActorLocation().ToCompactString()) + At), bStays);
+			TestEqual(*(TEXT("and it is no goal") + At), GS->CatsScore, Before);
+		}
+
+		// Carried out beside the goal: the restart comes at once. Loose there: nobody takes it while it waits.
+		ASoccerCharacter* Cat = nullptr;
+		for (TActorIterator<ASoccerCharacter> It(World); It; ++It) { if (It->Team == ETeam::Cat) { Cat = *It; } }
+		Place(FVector(-40.f, 450.f, 25.f), FVector::ZeroVector);
+		Cat->SetActorLocation(Frame.TransformPosition(FVector(-20.f, 480.f, 92.f)));
+		Ball->AttachToDribbler(Cat);
+		Tick(); Tick();
+		TestTrue(*(TEXT("carried out beside the goal: the other side has it at once") + At), Ball->Dribbler && Ball->Dribbler->Team == ETeam::Duck);
+		Place(FVector(-40.f, 450.f, 25.f), FVector::ZeroVector);
+		Cat->SetActorLocation(Frame.TransformPosition(FVector(-20.f, 480.f, 92.f)));
+		bool bTaken = false;
+		for (float T = 0.f; T < 0.6f; T += 1.f / Fps) { Tick(); bTaken |= Ball->Dribbler != nullptr; }
+		TestFalse(*(TEXT("out beside the goal: nobody picks it up before the restart") + At), bTaken);
+	}
+	return true;
+}
+
+// The cameras of the goal moment in a match world: they come on, look at the scorer's chest and give the view back, watched or skipped.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerGoalViewTest, "SoccerGame.Goal.View",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerGoalViewTest::RunTest(const FString& Parameters)
+{
+	for (const bool bInNet : { false, true })
+	{
+		const FString Name = bInNet ? TEXT("scorer who followed the ball in: ") : TEXT("scorer on the pitch: ");
+		FTestWorldWrapper Wrapper;
+		ASoccerGameMode* GM = MakeGoalWorld(*this, Wrapper);
+		if (!GM)
+		{
+			return false;
+		}
+		UWorld* World = Wrapper.GetTestWorld();
+		const ASoccerGameState* GS = World->GetGameState<ASoccerGameState>();
+		ASoccerCharacter* Scorer = nullptr;
+		for (TActorIterator<ASoccerCharacter> It(World); It && !Scorer; ++It) { if (It->Team == ETeam::Cat && It->FormationRole == EFormationRole::Forward) { Scorer = *It; } }
+		ASoccerPlayerController* PC = World->SpawnActor<ASoccerPlayerController>();
+		PC->SetAsLocalPlayerController(); // there is no ULocalPlayer in a test world
+		PC->PlayerCameraManager->bUseClientSideCameraUpdates = false;
+		PC->Possess(Scorer);
+		auto Run = [&Wrapper](float Seconds) { for (float T = 0.f; T < Seconds; T += 1.f / 30.f) { Wrapper.TickTestWorld(1.f / 30.f); } };
+		for (int32 i = 0; i < 200 && GS->MatchPhase != EMatchPhase::Playing; ++i) { Run(0.03f); }
+		const AActor* Play = PC->GetViewTarget();
+		for (const bool bSkip : { true, false })
+		{
+			for (int32 i = 0; i < 200 && GS->MatchPhase != EMatchPhase::Playing; ++i) { Run(0.03f); }
+			Scorer->SetActorLocation(FVector(SoccerPitch::HalfLength + (bInNet ? 110.f : -500.f), 100.f, 92.f), false, nullptr, ETeleportType::TeleportPhysics);
+			TActorIterator<ASoccerBall>(World)->LastToucher = Scorer;
+			GM->OnGoalScored(ETeam::Cat, FVector(SoccerPitch::HalfLength + 30.f, 0.f, 50.f));
+			Run(0.1f);
+			const AActor* Cut = PC->GetViewTarget();
+			TestTrue(*(Name + TEXT("the goal camera is on")), Cut && Cut != Play);
+			TestTrue(*(Name + TEXT("looking at the goal")), Cut && Cut->GetActorForwardVector().X > 0.3f);
+			if (!bInNet && !bSkip)
+			{
+				// Somebody runs into the lens: during the net shot, then again right after the cut that gives.
+				ASoccerCharacter* Duck = nullptr;
+				for (TActorIterator<ASoccerCharacter> It(World); It && !Duck; ++It) { if (It->Team == ETeam::Duck) { Duck = *It; } }
+				for (int32 i = 0; i < 2; ++i)
+				{
+					Duck->SetActorLocation(PC->GetViewTarget()->GetActorLocation() * FVector(1.f, 1.f, 0.f) + FVector(0.f, 0.f, 92.f), false, nullptr, ETeleportType::TeleportPhysics);
+					Run(0.4f);
+					const float Gap = FVector::Dist2D(PC->GetViewTarget()->GetActorLocation(), Duck->GetActorLocation());
+					TestTrue(FString::Printf(TEXT("%sa player at the lens: the camera is elsewhere 0.4 s later (%.0f cm)"), *Name, Gap), Gap > 85.f);
+				}
+			}
+			Run(5.f);
+			const FVector Lens = PC->GetViewTarget()->GetActorLocation(), Chest = Scorer->GetActorLocation() + FVector(0.f, 0.f, 25.f);
+			const float Off = FMath::RadiansToDegrees(FMath::Acos(FVector::DotProduct(PC->GetViewTarget()->GetActorForwardVector(), (Chest - Lens).GetSafeNormal())));
+			TestTrue(FString::Printf(TEXT("%sthen on the scorer's chest and face (%.0f degrees off, %.0f cm away)"), *Name, Off, FVector::Dist(Lens, Chest)), Off < 12.f && FVector::Dist(Lens, Chest) < 600.f);
+			TArray<FVector> Others;
+			for (TActorIterator<ASoccerCharacter> It(World); It; ++It) { if (*It != Scorer) { Others.Add(It->GetActorLocation()); } }
+			TestTrue(*(Name + TEXT("in plain view")), SoccerGoalShots::SeesPlayer(Lens, Scorer->GetActorLocation(), Others));
+			TestFalse(FString::Printf(TEXT("%sand he is out on the pitch (%s)"), *Name, *Scorer->GetActorLocation().ToCompactString()), FMath::Abs(Scorer->GetActorLocation().X) > SoccerPitch::HalfLength);
+			if (bSkip) { TestTrue(*(Name + TEXT("skipped")), GM->SkipGoalMoment()); }
+			for (int32 i = 0; i < 400 && GM->IsCelebrating(); ++i) { Run(0.03f); }
+			TestTrue(*(Name + (bSkip ? TEXT("the view is back after a skip") : TEXT("the view is back"))), !GM->IsCelebrating() && PC->GetViewTarget() == Play);
+		}
+	}
+	return true;
+}
+
+// Skipping the goal moment has to land in the same kickoff as sitting through it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerGoalSkipTest, "SoccerGame.Goal.Skip",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerGoalSkipTest::RunTest(const FString& Parameters)
+{
+	TestEqual(TEXT("slow at the net"), ASoccerGameMode::ComputeSlowMotion(0.1f, 0.35f, 0.3f), 0.3f);
+	TestEqual(TEXT("normal speed after it"), ASoccerGameMode::ComputeSlowMotion(1.f, 0.35f, 0.3f), 1.f);
+
+	TArray<FString> Kickoffs[2];
+	for (const bool bSkip : { false, true })
+	{
+		const FString Name = bSkip ? TEXT("skipped: ") : TEXT("watched: ");
+		FTestWorldWrapper World;
+		if (!TestTrue(*(Name + TEXT("world")), World.CreateTestWorld(EWorldType::Game)))
+		{
+			return false;
+		}
+		UWorld* W = World.GetTestWorld();
+		ASoccerBall* Ball = W->SpawnActor<ASoccerBall>(ASoccerBall::StaticClass(), FTransform(SoccerPitch::CentreSpot));
+		Ball->Mesh->SetEnableGravity(false); // no pitch in this world
+		if (!TestTrue(*(Name + TEXT("begins play")), World.BeginPlayInTestWorld()))
+		{
+			World.ForwardErrorMessages(this);
+			return false;
+		}
+		ASoccerGameMode* GM = W->GetAuthGameMode<ASoccerGameMode>();
+		ASoccerGameState* GS = W->GetGameState<ASoccerGameState>();
+		if (!TestNotNull(*(Name + TEXT("game mode")), GM) || !TestNotNull(*(Name + TEXT("game state")), GS))
+		{
+			return false;
+		}
+		for (int32 i = 0; i < 200 && GS->MatchPhase != EMatchPhase::Playing; ++i) { World.TickTestWorld(1.f / 30.f); }
+		TestEqual(*(Name + TEXT("the match is on")), GS->MatchPhase, EMatchPhase::Playing);
+
+		const ASoccerCharacter* Shooter = nullptr;
+		for (TActorIterator<ASoccerCharacter> It(W); It && !Shooter; ++It)
+		{
+			if (It->Team == ETeam::Cat && It->FormationRole == EFormationRole::Forward) { Shooter = *It; Ball->LastToucher = *It; }
+		}
+		// Two are on the ground when it goes in: a defender, and a team-mate of the scorer.
+		for (const ETeam Team : { ETeam::Cat, ETeam::Duck })
+		{
+			for (TActorIterator<ASoccerCharacter> It(W); It; ++It)
+			{
+				if (It->Team == Team && !It->bIsReferee && It->FormationRole == EFormationRole::Defender)
+				{
+					It->Combat->DownTimeRange = FVector2f(2.5f, 2.5f);
+					It->Combat->ReceiveHit(nullptr);
+					break;
+				}
+			}
+		}
+		World.TickTestWorld(1.f / 30.f);
+		GM->OnGoalScored(ETeam::Cat, FVector(SoccerPitch::HalfLength + 30.f, 0.f, 50.f));
+		TestTrue(*(Name + TEXT("the goal moment starts")), GM->IsCelebrating());
+		TestTrue(*(Name + TEXT("the scorer is the one who shot")), GM->LastScorer.Get() == Shooter);
+		TestFalse(*(Name + TEXT("too early to skip")), GM->SkipGoalMoment());
+		World.TickTestWorld(1.f / 30.f);
+		TestTrue(*(Name + TEXT("slow motion")), W->GetWorldSettings()->GetEffectiveTimeDilation() < 0.5f);
+		int32 Frames = 1, Clips = 0;
+		auto CountClips = [W]()
+		{
+			int32 Count = 0;
+			for (TActorIterator<ASoccerCharacter> It(W); It; ++It)
+			{
+				const UAnimInstance* Anim = It->bIsReferee ? nullptr : It->GetBodyMesh()->GetAnimInstance();
+				Count += Anim && Anim->GetCurrentActiveMontage();
+			}
+			return Count;
+		};
+		for (; Frames < 900 && GM->IsCelebrating(); ++Frames)
+		{
+			World.TickTestWorld(1.f / 30.f);
+			Clips = FMath::Max(Clips, CountClips());
+			if (bSkip && Frames == 45) { TestTrue(*(Name + TEXT("a press after 1.5 s skips")), GM->SkipGoalMoment()); }
+		}
+		TestTrue(FString::Printf(TEXT("%sthe goal moment ends (%.1f s)"), *Name, Frames / 30.f), bSkip ? Frames < 50 : (Frames > 330 && Frames < 420));
+		TestFalse(*(Name + TEXT("nothing left to skip")), GM->SkipGoalMoment());
+		TestTrue(*(Name + TEXT("the countdown runs from the start")), FMath::IsNearlyEqual(GM->GetKickoffCountdown(), GM->KickoffDelaySeconds, 0.05f));
+
+		TArray<FString>& State = Kickoffs[bSkip];
+		State.Add(FString::Printf(TEXT("phase %d score %d-%d clock %.0f speed %.2f ball %s"), static_cast<int32>(GS->MatchPhase), GS->CatsScore, GS->DucksScore, GS->MatchTime,
+			W->GetWorldSettings()->GetEffectiveTimeDilation(), *Ball->GetActorLocation().ToCompactString()));
+		TArray<FString> Players;
+		for (TActorIterator<ASoccerCharacter> It(W); It; ++It)
+		{
+			if (It->bIsReferee) { continue; }
+			Players.Add(FString::Printf(TEXT("team %d role %d at %s yaw %.0f mode %d speed %.0f stamina %.0f ball %d brain %d turns %d down %d"), static_cast<int32>(It->Team), static_cast<int32>(It->FormationRole),
+				*It->GetActorLocation().ToCompactString(), FRotator::NormalizeAxis(It->GetActorRotation().Yaw), static_cast<int32>(It->GetCharacterMovement()->MovementMode), It->GetVelocity().Size(),
+				It->Stamina, It->HasBall(), It->GetController() && It->GetController()->IsActorTickEnabled(), It->GetCharacterMovement()->bOrientRotationToMovement, It->IsDowned()));
+			TestFalse(*(Name + It->GetName() + TEXT(" lies on the ground at the kickoff")), It->IsDowned());
+		}
+		TestEqual(*(Name + TEXT("ten players")), Players.Num(), 10);
+		Players.Sort();
+		State.Append(Players);
+
+		TestTrue(FString::Printf(TEXT("%sthere were celebrations and sad walks to stop (%d at once)"), *Name, Clips), Clips > 0);
+		int32 Left = -1;
+		for (int32 i = 0; i < 200 && GS->MatchPhase != EMatchPhase::Playing; ++i) { Left = CountClips(); World.TickTestWorld(1.f / 30.f); }
+		TestEqual(*(Name + TEXT("celebrations and sad walks still running when play starts")), Left, 0);
+		TestEqual(*(Name + TEXT("and play goes on")), GS->MatchPhase, EMatchPhase::Playing);
+	}
+	for (int32 i = 0; i < FMath::Max(Kickoffs[0].Num(), Kickoffs[1].Num()); ++i)
+	{
+		TestEqual(TEXT("same kickoff"), Kickoffs[1].IsValidIndex(i) ? Kickoffs[1][i] : FString(), Kickoffs[0].IsValidIndex(i) ? Kickoffs[0][i] : FString());
+	}
+	return true;
+}
+
+#endif

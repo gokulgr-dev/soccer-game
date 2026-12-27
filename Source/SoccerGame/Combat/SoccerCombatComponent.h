@@ -95,6 +95,9 @@ public:
 	/** Victim side of a stomp or head kick: someone already lying reacts (HitFromStompMontage), then goes on lying. */
 	void ReceiveStomp();
 
+	/** Back on his feet at once, without the get-up clip: a camera cut hides it (free kick). */
+	void StandUp();
+
 	/** Playback rate and real duration (s) of a fall clip of Length that starts at Start: played faster if what is left exceeds MaxFall. */
 	static void ComputeFall(float Length, float Start, float MaxFall, float& OutRate, float& OutDuration);
 

@@ -5,6 +5,7 @@
 #include "SoccerGameState.h"
 #include "SoccerGameMode.h"
 #include "AI/SoccerFormation.h"
+#include "Rules/SoccerSetPieceComponent.h"
 #include "CanvasItem.h"
 #include "CanvasTypes.h"
 #include "Engine/Canvas.h"
@@ -21,8 +22,6 @@ namespace
 	const FLinearColor Muted = FLinearColor(0.62f, 0.68f, 0.78f, 1.f);
 
 	float Frac(float V) { return V - FMath::FloorToFloat(V); }
-	/** Deterministic pseudo-random in 0..1 from an index and a salt, for the confetti. */
-	float Hash(int32 I, float Salt) { return Frac(FMath::Sin(I * 12.9898f + Salt * 78.233f) * 43758.5453f); }
 	float EaseOut(float T) { T = FMath::Clamp(T, 0.f, 1.f); return 1.f - FMath::Pow(1.f - T, 3.f); }
 	FLinearColor WithAlpha(FLinearColor C, float A) { C.A = A; return C; }
 	FLinearColor Scaled(FLinearColor C, float F) { return FLinearColor(C.R * F, C.G * F, C.B * F, C.A); }
@@ -191,9 +190,13 @@ void ASoccerHUD::DrawHUD()
 	{
 		return;
 	}
-	DrawMinimap();
-	DrawControlledMarker(Now);
-	DrawBars();
+	const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	if (!Mode || !Mode->IsCelebrating()) // a goal is watched, not played
+	{
+		DrawMinimap();
+		DrawControlledMarker(Now);
+		DrawBars();
+	}
 	// The dimmed half-time / full-time screens go under the scoreboard, which stays crisp on top.
 	if (GS->MatchPhase == EMatchPhase::HalfTime)
 	{
@@ -322,9 +325,9 @@ void ASoccerHUD::DrawMinimap()
 		const bool bMe = *It == Mine;
 		Disc(P, bMe ? 7.5f : 6.f, FLinearColor(0.f, 0.f, 0.f, 0.85f));
 		Disc(P, bMe ? 5.8f : 4.4f, TeamColor(It->Team));
-		if (bMe)
+		if (bMe || (PC && *It == PC->GetSwitchTarget()))
 		{
-			Ring(P, 9.5f, White, 2.f);
+			Ring(P, 9.5f, WithAlpha(White, bMe ? 1.f : 0.45f), bMe ? 2.f : 1.f);
 		}
 	}
 	if (const TActorIterator<ASoccerBall> Ball(GetWorld()); Ball)
@@ -345,7 +348,20 @@ void ASoccerHUD::DrawControlledMarker(float Now)
 	{
 		return;
 	}
-	const FVector Screen = Canvas->Project(Me->GetActorLocation() + FVector(0.f, 0.f, 190.f));
+	// A small open chevron over the man the switch button would give you.
+	if (const ASoccerCharacter* Next = PC->GetSwitchTarget())
+	{
+		const FVector At = Canvas->Project(Next->GetActorLocation() + FVector(0.f, 0.f, 125.f));
+		if (At.Z > 0.f)
+		{
+			const float NX = (At.X - OffX) / S, NY = At.Y / S;
+			const FLinearColor Dark(0.f, 0.f, 0.f, 0.55f), Light = WithAlpha(White, 0.9f);
+			Quad(FVector2D(NX - 17.f, NY - 25.f), FVector2D(NX + 17.f, NY - 25.f), FVector2D(NX, NY + 3.f), FVector2D(NX, NY + 3.f), Dark, Dark, Dark, Dark);
+			Quad(FVector2D(NX - 13.f, NY - 22.f), FVector2D(NX, NY - 12.f), FVector2D(NX, NY - 2.f), FVector2D(NX, NY - 2.f), Light, Light, Light, Light);
+			Quad(FVector2D(NX + 13.f, NY - 22.f), FVector2D(NX, NY - 12.f), FVector2D(NX, NY - 2.f), FVector2D(NX, NY - 2.f), Light, Light, Light, Light);
+		}
+	}
+	const FVector Screen = Canvas->Project(Me->GetActorLocation() + FVector(0.f, 0.f, 135.f));
 	if (Screen.Z <= 0.f)
 	{
 		return;
@@ -420,6 +436,34 @@ void ASoccerHUD::DrawFoul(float Now)
 	{
 		return;
 	}
+	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	if (GM && GM->SetPiece && GM->SetPiece->IsTaking())
+	{
+		const ASoccerCharacter* Taker = GM->SetPiece->GetTaker();
+		const FLinearColor Col = Taker ? TeamColor(Taker->Team) : White;
+		Slab(800.f, 150.f, 320.f, 46.f, 12.f, Ink, Ink);
+		Slab(800.f, 192.f, 320.f, 4.f, 1.f, Col, Col);
+		Label(TEXT("FREE KICK"), 966.f, 158.f, 28.f, White, 1, false);
+		const ASoccerPlayerController* PC = Cast<ASoccerPlayerController>(GetOwningPlayerController());
+		if (PC && GM->SetPiece->IsHumanAiming())
+		{
+			const float Y = Canvas->ClipY / S - 190.f;
+			auto Keys = [PC](const UInputAction* Action)
+			{
+				return FString::Printf(TEXT("%s / %s"), *ASoccerPlayerController::GetPromptLabel(PC->MappingContext, Action, false).ToString().ToUpper(),
+					*ASoccerPlayerController::GetPromptLabel(PC->MappingContext, Action, true).ToString());
+			};
+			const TPair<FString, const TCHAR*> Prompts[] = { { TEXT("A D / STICK"), TEXT("Aim") }, { Keys(PC->ShootAction), TEXT("Hold to shoot") }, { Keys(PC->PassAction), TEXT("Pass") } };
+			for (int32 i = 0; i < UE_ARRAY_COUNT(Prompts); ++i)
+			{
+				const float X = 960.f + (i - 1) * 270.f;
+				Slab(X - 125.f, Y - 12.f, 250.f, 66.f, 10.f, Ink, Ink);
+				Label(Prompts[i].Key, X, Y - 6.f, 26.f, Col, 1, false);
+				Label(Prompts[i].Value, X, Y + 24.f, 22.f, White, 1, false);
+			}
+		}
+		return;
+	}
 	const float In = EaseOut((Now - PhaseSince) / 0.25f);
 	const float Pulse = 0.75f + 0.25f * FMath::Sin(Now * 8.f);
 	const FLinearColor Warn(1.f, 0.78f, 0.1f);
@@ -434,15 +478,8 @@ void ASoccerHUD::DrawKickoff(float Now)
 {
 	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
 	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
-	if (GS->MatchPhase != EMatchPhase::Kickoff || !GM)
-	{
-		return;
-	}
-	// After a goal the phase is Kickoff for the celebration too; the countdown only starts once it is over.
-	const float CountdownStart = FMath::Max(PhaseSince, GoalTime > PhaseSince - 0.5f ? GoalTime + GM->CelebrationSeconds : 0.f);
-	const float Elapsed = Now - CountdownStart;
-	const float Left = GM->KickoffDelaySeconds - Elapsed;
-	if (Elapsed < 0.f || Left <= 0.f)
+	const float Left = GM ? GM->GetKickoffCountdown() : 0.f; // 0 during a goal celebration, which has the Kickoff phase too
+	if (Left <= 0.f)
 	{
 		return;
 	}
@@ -484,39 +521,28 @@ void ASoccerHUD::DrawGoalBanner(float Now)
 {
 	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
 	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
-	const float Span = (GM ? GM->CelebrationSeconds : 3.f) + 0.4f;
-	const float T = Now - GoalTime;
-	if (T < 0.f || T > Span)
+	if (!GM || !GM->IsCelebrating())
 	{
 		return;
 	}
+	// A lower third, clear of the middle of the picture: the ball in the net, then the scorer.
+	const float T = Now - GoalTime;
 	const FLinearColor Col = TeamColor(GoalTeam);
-	const float In = EaseOut(T / 0.45f);
-	const float Out = 1.f - FMath::Clamp((T - (Span - 0.5f)) / 0.5f, 0.f, 1.f);
-	const float A = Out;
-	const float Slide = (1.f - In) * -1400.f;
-
-	// confetti
-	for (int32 i = 0; i < 80; ++i)
+	const float DH = Canvas->ClipY / S;
+	const float In = EaseOut(T / 0.3f);
+	const float X = 60.f - (1.f - In) * 700.f, Y = DH - 190.f;
+	Slab(X, Y, GoalPanelWidth, 88.f, 24.f, WithAlpha(Scaled(Col, 1.05f), 0.97f), WithAlpha(Scaled(Col, 0.55f), 0.97f));
+	Slab(X, Y, GoalPanelWidth, 4.f, 24.f, FLinearColor(1.f, 1.f, 1.f, 0.6f), FLinearColor(1.f, 1.f, 1.f, 0.1f));
+	Label(TEXT("GOAL!"), X + 40.f, Y + 6.f, 78.f, White, 0);
+	Slab(X - 14.f, Y + 92.f, GoalPanelWidth, 40.f, 11.f, InkTop, Ink);
+	const FString Who = GoalTeam == ETeam::Cat ? TEXT("CATSTANBUL") : TEXT("DUBLIN DUCKS");
+	Label(FString::Printf(TEXT("%s   %d - %d"), *Who, GS->CatsScore, GS->DucksScore), X + 26.f, Y + 99.f, 26.f, White, 0);
+	const ASoccerPlayerController* PC = Cast<ASoccerPlayerController>(GetOwningPlayerController());
+	if (PC && GM->CanSkipGoalMoment())
 	{
-		const float Speed = 260.f + Hash(i, 2.f) * 420.f;
-		const float X = Hash(i, 1.f) * 1920.f + FMath::Sin(T * (1.f + Hash(i, 5.f) * 2.f) + i) * 40.f;
-		const float Y = FMath::Fmod(T * Speed + Hash(i, 3.f) * 1300.f, 1300.f) - 120.f;
-		const float Flip = FMath::Abs(FMath::Cos(T * (3.f + Hash(i, 4.f) * 5.f) + i));
-		const FLinearColor C = i % 3 == 0 ? White : (i % 3 == 1 ? Col : Scaled(Col, 1.4f));
-		const float W = 7.f + 8.f * Flip, H = 14.f;
-		Quad(FVector2D(X, Y), FVector2D(X + W, Y + 3.f), FVector2D(X + W, Y + H), FVector2D(X, Y + H - 3.f), WithAlpha(C, 0.9f * A), WithAlpha(C, 0.9f * A), WithAlpha(C, 0.9f * A), WithAlpha(C, 0.9f * A));
+		Label(FString::Printf(TEXT("%s / %s   SKIP"), *ASoccerPlayerController::GetPromptLabel(PC->MappingContext, PC->PassAction, false).ToString(),
+			*ASoccerPlayerController::GetPromptLabel(PC->MappingContext, PC->PassAction, true).ToString()), 1860.f, DH - 90.f, 24.f, Muted, 2);
 	}
-
-	// the band
-	constexpr float BY = 150.f, BH = 190.f;
-	Slab(-100.f + Slide, BY - 14.f, 2200.f, BH + 28.f, 80.f, FLinearColor(0.f, 0.f, 0.f, 0.45f * A), FLinearColor(0.f, 0.f, 0.f, 0.45f * A));
-	Slab(-100.f + Slide, BY, 2200.f, BH, 80.f, WithAlpha(Scaled(Col, 1.05f), 0.97f * A), WithAlpha(Scaled(Col, 0.55f), 0.97f * A));
-	Slab(-100.f + Slide, BY, 2200.f, 5.f, 80.f, FLinearColor(1.f, 1.f, 1.f, 0.6f * A), FLinearColor(1.f, 1.f, 1.f, 0.1f * A));
-	const float Pop = 1.f + 0.12f * FMath::Square(1.f - FMath::Clamp(T / 0.6f, 0.f, 1.f));
-	Label(TEXT("GOAL!"), 960.f + Slide, BY + 10.f - (Pop - 1.f) * 200.f, 150.f * Pop, WithAlpha(White, A), 1);
-	const FString Who = GoalTeam == ETeam::Cat ? TEXT("CATSTANBUL SCORE") : TEXT("DUBLIN DUCKS SCORE");
-	Label(FString::Printf(TEXT("%s   %d - %d"), *Who, GS->CatsScore, GS->DucksScore), 960.f + Slide * 0.5f, BY + BH + 24.f, 30.f, WithAlpha(White, A), 1);
 }
 
 void ASoccerHUD::DrawHalfTime()

@@ -74,6 +74,13 @@ public:
 	UPROPERTY(Transient)
 	TWeakObjectPtr<ASoccerCharacter> LastToucher;
 
+	/** Who the pass under way is meant for. Set by the passer right after his Kick; any new touch, kick or release forgets it. */
+	UPROPERTY(Transient)
+	TWeakObjectPtr<ASoccerCharacter> PassTarget;
+
+	/** PassTarget while the ball still rolls towards him: null once it has gone past him, stopped, or he is on the ground. */
+	ASoccerCharacter* GetReceiver() const;
+
 	/** True just after this player kicked or lost the ball: they can't take or kick it again yet. */
 	bool IsLockedOut(const ASoccerCharacter* Player) const;
 
@@ -88,6 +95,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	void Release();
 
+	/** A free kick: nobody may play the ball until Taker strikes it (null = nobody at all yet). Kick, Release and AttachToDribbler end it. */
+	void SetDead(ASoccerCharacter* Taker);
+	bool IsDead() const { return bDead; }
+
+	/** Who may play a dead ball: the taker, and nobody while there is none. Pure, for the test. */
+	static bool MayPlayDead(const ASoccerCharacter* Player, const ASoccerCharacter* Taker) { return Player && Player == Taker; }
+
 	/** Ground velocity that steers the ball from BallLocation toward the dribbler's lead point (Z untouched by callers). */
 	static FVector ComputeDribbleVelocity(const FVector& BallLocation, const FVector& DribblerLocation, const FVector& DribblerForward,
 		const FVector& DribblerVelocity, float Lead, float Stiffness);
@@ -97,4 +111,6 @@ public:
 private:
 	TWeakObjectPtr<ASoccerCharacter> IgnoredKicker;
 	float IgnoreKickerUntil = 0.f;
+	bool bDead = false;
+	TWeakObjectPtr<ASoccerCharacter> DeadBallTaker;
 };

@@ -3,12 +3,14 @@
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
 #include "SoccerTypes.h"
+#include "Camera/SoccerGoalShots.h"
 #include "SoccerPlayerController.generated.h"
 
 class ACameraActor;
 class ASoccerCharacter;
 class UInputAction;
 class UInputMappingContext;
+class USoccerSetPieceComponent;
 class UUserWidget;
 struct FInputActionValue;
 enum class EConfrontationChoice : uint8;
@@ -25,7 +27,7 @@ enum class EConfrontationChoice : uint8;
  *   Shoot       Space / B (hold to charge, 0-1 s)
  *   Tackle      Q / X
  *   Aggressive  F / Y                   slide tackle (SEN-112): longer reach, slower recovery
- *   Switch      Tab / LB                to the teammate nearest the ball
+ *   Switch      Tab / LB                to the team-mate the stick points at; stick at rest: the best placed one, then the next best
  *
  * shortcut: the camera is a stand-in for SEN-115's broadcast camera; replace FollowCamera there.
  */
@@ -116,6 +118,17 @@ public:
 	/** Camera position behind Pivot, pulled in along the view line so it never enters the stands. Pure, for the test. */
 	static FVector ComputeBehindPosition(const FVector& Pivot, const FRotator& View, float Distance);
 
+	/** The free-kick camera is a little flatter than the resting one, so the wall and the goal stand up in the picture. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Behind")
+	float FreeKickPitch = -13.f;
+
+	/** ...and this much (cm) further back, so the whole run-up is in it. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Behind", meta = (ClampMin = "0"))
+	float FreeKickExtraDistance = 220.f;
+
+	/** Free kick (USoccerSetPieceComponent): cuts to the camera behind the taker, and hands the taker to the human if he is on the human's team (null = not). */
+	void CutToFreeKick(ASoccerCharacter* Taker);
+
 	/** Holding Shoot this long (s) gives full power. */
 	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0.05"))
 	float ShootChargeTime = 1.f;
@@ -162,9 +175,51 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	float GetShootCharge() const;
 
-	/** Possesses the teammate nearest the ball (not the current player). False if there is none. */
+	/** Forgets a held Shoot press: letting go of it does nothing. */
+	void DropShootCharge() { ShootPressTime = -1.f; }
+
+	/** Possesses the team-mate GetSwitchTarget names. False if there is none. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	bool SwitchPlayer();
+
+	/** Hands control to Target, and his AI to the man you leave. False if he is already yours. */
+	bool SwitchTo(ASoccerCharacter* Target);
+
+	/** The team-mate the switch button would pick right now (refreshed every frame), for the HUD marker. Null if none. */
+	ASoccerCharacter* GetSwitchTarget() const { return SwitchTarget.Get(); }
+
+	/**
+	 * The best placed team-mate, or null. Never a downed player or the referee, and a keeper only while he holds the ball.
+	 * bAuto = nobody asked for it: the stick and the last presses don't count, and never the keeper.
+	 */
+	ASoccerCharacter* PickSwitchTarget(const ASoccerCharacter* Current, bool bAuto) const;
+
+	/** What the switch rules know about the moment, so they can be tested without a world. */
+	struct FSwitchView
+	{
+		float SinceSwitch = 100.f;   // s
+		float SinceKickoff = 100.f;  // s since the kickoff whistle
+		bool bBusy = false;          // your man has the ball, is about to get it, or is in a tackle
+		bool bPassedToMate = false;  // your own pass is on its way to a team-mate
+		bool bOurBall = false;       // a team-mate has it, or a pass between team-mates is under way
+		bool bMateHasBall = false;   // an outfield team-mate has it
+		bool bFollowBall = true;     // ...and he won it: since your last press the opponents have had the ball or your own man has played it
+		bool bJustLost = true;       // your team had the ball since the last switch: this is a turnover, not the opponents passing it round
+		bool bGoalSide = false;      // your man is between the ball and your goal, or running back to be
+		bool bRunningAtBall = false; // the stick points at the ball
+		float MyDistance = 0.f;      // cm to the ball, and the best placed team-mate's
+		float MateDistance = 0.f;
+	};
+	/** Should control move by itself? Only to the receiver of your pass or a team-mate who won the ball, or when your man is clearly out of the play. */
+	static bool WantsAutoSwitch(const FSwitchView& View, float Closer, float Cooldown, float KickoffHold);
+
+	/**
+	 * The team-mate the switch button picks. Stick held (world direction): the one best in line with it, of equals the closer to you and the ball.
+	 * At rest, or nobody that way: the best defender (near the ball and goal-side of it), or the best receiver when your team has the ball;
+	 * Visited men (the last few presses) come after all the others. Shown gets a small head start, so the marker holds still.
+	 */
+	static int32 ChooseSwitch(const FVector& Me, const FVector& Stick, const FVector& Ball, const FVector& OwnGoal, bool bTeamHasBall,
+		const TArray<FVector>& Mates, const TArray<bool>& Visited, int32 Shown);
 
 	/** Stick direction in world space (camera relative), or the player's facing when the stick is idle. */
 	UFUNCTION(BlueprintPure, Category = "Soccer")
@@ -202,12 +257,12 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.1"))
 	float CutHoldSeconds = 2.5f;
 
-	/** Goal cut: after this many seconds the camera jumps from behind the goal onto the scorer, for ScorerHoldSeconds. */
-	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0"))
-	float CutScorerDelay = 1.2f;
+	/** The goal moment (see EGoalShot): how long the ball in the net is shown, then the scorer (s of game time). The rest is the group shot. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "0"))
+	float NetShotSeconds = 1.5f;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.1"))
-	float ScorerHoldSeconds = 1.8f;
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "0.1"))
+	float ScorerShotSeconds = 5.9f;
 
 	/** The broadcast camera pulls in to this fraction of its distance while the controlled player has the ball (1 = no zoom). */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.3", ClampMax = "1"))
@@ -217,17 +272,42 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.1"))
 	float CameraZoomSpeed = 3.f;
 
-	/** Scorer shot: how far (cm) the camera starts from the scorer, and how far it pushes in over the hold. Wide enough to see the whole celebration. */
-	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "300"))
-	float ScorerCutDistance = 1050.f;
+	/** Distance (cm) to the scorer while he runs (waist to head), once he celebrates (room for his arms), and to the group. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "150"))
+	float ScorerRunDistance = 440.f;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0"))
-	float ScorerPushIn = 220.f;
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "150"))
+	float ScorerCelebrateDistance = 470.f;
 
-	/** Where the camera goes for the scorer shot: Distance away, in front of them if the pitch and stands allow, looking at their chest. Pure, for the test. */
-	static void ComputeScorerCut(const FVector& ScorerLocation, const FVector& ScorerForward, FVector& OutPosition, FVector& OutLookAt, float Distance = 1050.f);
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "300"))
+	float GroupDistance = 620.f;
 
-	/** Auto-switch: the player nearest the ball becomes yours when you are not the one on the ball (like every football game). */
+	/** Lens for the scorer and group shots: a long one, so he fills the frame and the background falls away. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "5", ClampMax = "170"))
+	float ScorerFOV = 38.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "5", ClampMax = "170"))
+	float GroupFOV = 45.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "5", ClampMax = "170"))
+	float NetFOV = 62.f;
+
+	/** The scorer shot starts this far (degrees) off straight ahead of him and drifts round at GoalOrbitSpeed (degrees per second). */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal")
+	float ScorerTurn = 14.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal")
+	float GoalOrbitSpeed = 2.5f;
+
+	/** Extra exposure (stops) for the net of the goal that has its back to the sun: it stands in its own shade, and that of the seats behind it. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal")
+	float NetShadeExposure = 2.f;
+
+	/** Blur behind the scorer: lower = shallower focus, 0 = off. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "0"))
+	float ScorerFStop = 2.8f;
+
+	/** Auto-switch: control follows your pass, and leaves a man who is out of the play (like every football game). */
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	bool bAutoSwitch = true;
 
@@ -237,7 +317,15 @@ public:
 
 	/** Minimum seconds between two switches, manual or automatic, so control doesn't flicker. */
 	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0"))
-	float AutoSwitchCooldown = 1.2f;
+	float AutoSwitchCooldown = 2.f;
+
+	/** After a kickoff whistle control stays put for this long (s), unless you pass. */
+	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0"))
+	float AutoSwitchKickoffHold = 4.f;
+
+	/** Presses of the switch button closer together than this (s) walk on to the next man instead of starting again with the best one. */
+	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0"))
+	float SwitchWalkSeconds = 2.5f;
 
 	/** Pure rule for the test: should control move from a player at CurrentDist to one at CandidateDist (both from the ball)? */
 	static bool ShouldAutoSwitch(float CurrentDist, float CandidateDist, float Closer);
@@ -246,9 +334,18 @@ public:
 	UFUNCTION(Exec)
 	void SoccerShot(const FString& Name, float Delay = 1.f);
 
-	/** QA: fires a Cat goal through the GameMode and saves a screenshot at each stage of the cut (Saved/Screenshots/.../CUT_*.png). */
+	/**
+	 * QA: shoots Count goals in a row (default 20), alternating ends, with other scorers, places and shots each time, from a kickoff each. Saves
+	 * stills of every one (CUT_<goal>_<stage>.png: 0-3 net, 4-6 scorer, 7-8 group, 9 kickoff) and logs whether the scorer was in plain view.
+	 * SoccerDebugCuts 20 noshots only logs; SoccerDebugCuts 2 film saves a still every quarter of a second instead.
+	 * A third argument starts at that goal: SoccerDebugCuts 3 shots 17.
+	 */
 	UFUNCTION(Exec)
-	void SoccerDebugCuts();
+	void SoccerDebugCuts(const FString& Count = TEXT("20"), const FString& Option = TEXT(""), const FString& First = TEXT("0"));
+
+	/** QA: presses the switch button eight times, 0.7 s apart (four with the stick at rest, four with it held right), with a screenshot (SWITCH_n) before each. */
+	UFUNCTION(Exec)
+	void SoccerDebugSwitch(float Delay = 6.f);
 
 	/** QA: holds W and moves the mouse right for 2 s through the real key mappings, then logs whether the run turned with the view. */
 	UFUNCTION(Exec)
@@ -261,7 +358,7 @@ public:
 	/** Where the card cut puts the camera, relative to the carded player. The referee stands to the side of this shot (SEN-113). */
 	static inline const FVector CardCutOffset = FVector(300.f, -450.f, 170.f);
 
-	/** Where the cut camera goes for an event (goal: behind the goal; card: close on the player). False if the event has no cut. Pure, for the test. */
+	/** Where the cut camera goes for an event (card: close on the player). False if the event has no cut; a goal has its own shots (SoccerGoalShots). Pure, for the test. */
 	static bool ComputeCut(EMatchEvent Event, const FVector& Location, FVector& OutPosition, FVector& OutLookAt);
 
 	/** The candidate nearest Target, skipping Exclude. INDEX_NONE if none. Static for the automation test. */
@@ -305,6 +402,15 @@ private:
 	/** True when the camera behind the player is on: Soccer.Camera 0 and a soccer player to follow. */
 	bool IsBehindCamera() const;
 	void UpdateBehindCamera(const ASoccerCharacter& Me, float DeltaTime, bool bSnap);
+	/** Free kick: the camera behind the taker, while there is one. Sets bSnap when leaving it has to be a cut. */
+	bool UpdateFreeKickCamera(bool& bSnap);
+	void TickFreeKick(float DeltaTime);
+	USoccerSetPieceComponent* GetSetPiece() const;
+	bool bFreeKickCamera = false;
+#if !UE_BUILD_SHIPPING
+	float FreeKickTestTime = 0.f;
+#endif
+	float ExtraDistance = 0.f; // on top of BehindDistance; runs out after a free kick
 	FRotator LookView = FRotator::ZeroRotator;
 	FVector LookPivot = FVector::ZeroVector;
 	float LastLookTime = -1000.f;
@@ -328,21 +434,55 @@ private:
 	void OnCutEvent(EMatchEvent Event, FVector Location);
 	void EndCinematic();
 	FTimerHandle CutTimer;
-	FTimerHandle ScorerCutTimer;
 	float CurrentZoom = 1.f;
-	void CutToScorer();
-	void TickScorerDolly();
-	/** The teammate control should go to, or null. Never the keeper, a downed player or the referee. */
-	ASoccerCharacter* PickSwitchTarget(const ASoccerCharacter* Current, bool bAuto) const;
-	bool SwitchTo(ASoccerCharacter* Target);
+	void SpawnCutCamera();
+
+	// ---- The goal moment: net, scorer, group, then a cut to the kickoff ----
+	void StartGoalShots(const FVector& Location);
+	void TickGoalShots(float DeltaTime);
+	/** Straight back to the camera behind the player, already in place: no blend, so it never flies through a body. */
+	void EndGoalShots();
+	/** Any main button during the goal moment skips it. True if the press was used up. */
+	bool TrySkipGoal();
+	/** Everyone who can get between the camera and Subject. */
+	TArray<FVector> GetOthers(const ASoccerCharacter* Subject) const;
+	EGoalShot GoalShot = EGoalShot::None;
+	float GoalTurn = 0.f;
+	float GoalOrbit = 1.f; // which way it drifts: toward the sun
+	float GoalDistance = 0.f;
+	float GoalBlockedFor = 0.f;
+	float GoalCutAge = 0.f;
+	FVector GoalBodyOffset = FVector::ZeroVector; // from the scorer's capsule to his body, eased
+	FVector GoalAim = FVector::ZeroVector;
+	float GoalHead = 0.f; // height of the scorer's head bone, eased: he jumps, bows and drops to his knees
+
+	// SoccerDebugCuts
+	void TickDebugCuts();
+	void LogDebugKickoff() const;
+	void ShootDebugGoal();
+	void CheckScorerView(int32 Stage) const;
+	int32 DebugCutsLeft = 0;
+	int32 DebugCut = 0;
+	int32 DebugCutTries = 0;
+	int32 DebugCutStage = 0;
+	int32 DebugCutFrame = -1;
+	float DebugCutTime = 0.f;
+	bool bDebugCutShots = true;
+	bool bDebugCutFilm = false;
+	mutable int32 DebugCutChecks = 0;
+	mutable int32 DebugCutBad = 0;
 	void TickAutoSwitch();
+	TWeakObjectPtr<ASoccerCharacter> SwitchTarget;
+	/** The men the last presses went through. */
+	TArray<TWeakObjectPtr<ASoccerCharacter>> SwitchWalk;
+	float SwitchWalkUntil = 0.f;
+	float LastSwitchTime = -100.f;
+	float LastOurBallTime = 0.f;
+	TWeakObjectPtr<ASoccerCharacter> LastHolder; // on the ball now, or the last one who was
+	bool bFollowBall = true;                     // see FSwitchView
+	FTimerHandle DebugSwitchTimer;
+	int32 DebugSwitchPress = 0;
 	void OnRematch();
-	float NextSwitchTime = 0.f;
-	float NextAutoCheck = 0.f;
-	bool bScorerDolly = false;
-	float ScorerDollyStart = 0.f;
-	float ScorerDollyHold = 1.f;
-	FVector ScorerDollyBase = FVector::ZeroVector;
 
 	FVector2D MoveInput = FVector2D::ZeroVector;
 	bool bSprintHeld = false;

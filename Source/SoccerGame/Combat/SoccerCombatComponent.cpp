@@ -311,6 +311,15 @@ void USoccerCombatComponent::FinishGetUp()
 	UE_LOG(LogSoccerCombat, Display, TEXT("Hit: %s is back up"), *Me->GetName());
 }
 
+void USoccerCombatComponent::StandUp()
+{
+	if (bDowned)
+	{
+		GetWorld()->GetTimerManager().ClearTimer(LieTimer);
+		FinishGetUp();
+	}
+}
+
 void USoccerCombatComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (UWorld* World = GetWorld())

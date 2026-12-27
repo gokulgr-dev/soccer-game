@@ -33,6 +33,7 @@ bool FSoccerOutOfBoundsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Other end too"), ASoccerGameMode::ComputeOutOfBounds(FVector(-HL - 50.f, -300.f, 200.f), Spot, Inward));
 	TestTrue(TEXT("Resting behind the net is out (no dead ball)"), ASoccerGameMode::ComputeOutOfBounds(FVector(HL + 250.f, 0.f, 25.f), Spot, Inward));
 	TestTrue(TEXT("Over the bar is out"), ASoccerGameMode::ComputeOutOfBounds(FVector(HL + 50.f, 0.f, 400.f), Spot, Inward));
+	TestTrue(TEXT("Resting on the roof of the net is out"), ASoccerGameMode::ComputeOutOfBounds(FVector(HL + 50.f, 0.f, 264.f), Spot, Inward));
 	TestTrue(TEXT("Just wide of the post is out"), ASoccerGameMode::ComputeOutOfBounds(FVector(HL + 50.f, 400.f, 25.f), Spot, Inward));
 
 	TestTrue(TEXT("Corner"), ASoccerGameMode::ComputeOutOfBounds(FVector(HL + 150.f, HW + 150.f, 25.f), Spot, Inward));

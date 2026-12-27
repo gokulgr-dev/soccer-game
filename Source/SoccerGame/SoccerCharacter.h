@@ -378,9 +378,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Performance")
 	bool bHideGroomOnAI = true;
 
-private:
-	/** Controlled player: full detail. AI: forced LOD, no groom, URO. Called when the controller changes. */
+	/** Controlled player: full detail. AI: forced LOD, no groom, URO. Called when the controller changes, and for the scorer's close-up. */
 	void ApplyPerformanceTier(bool bControlled);
+
+private:
 	void UpdateMaxWalkSpeed();
 
 	bool bWantsSprint = false;
@@ -411,6 +412,7 @@ private:
 	int32 KickMontageID = INDEX_NONE; // the montage instance swinging for the queued kick
 	float KickContactTime = -1.f; // montage position of its KickContact notify, -1 = none
 	TFunction<FVector()> PendingKickVelocity;
+	TWeakObjectPtr<ASoccerCharacter> KickTarget; // the team-mate the queued kick is meant for; null for a shot or a pass into space
 	FVector KickFacing = FVector::ForwardVector;
 	float KickPressTime = 0.f;
 	mutable TWeakObjectPtr<ASoccerBall> CachedBall;
