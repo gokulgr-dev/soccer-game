@@ -39,6 +39,8 @@ bool USoccerFoulRules::IsFromBehind(const FVector& AttackerLocation, const FVect
 FVector USoccerFoulRules::ComputeFreeKickSpot(const FVector& Location)
 {
 	constexpr float Inset = 100.f;
-	return FVector(FMath::Clamp(Location.X, -(SoccerPitch::HalfLength - Inset), SoccerPitch::HalfLength - Inset),
+	// In front of goal it needs more: the wall and the keeper have to fit between the ball and the goal line.
+	const float LimitX = SoccerPitch::HalfLength - (FMath::Abs(Location.Y) < 700.f ? 500.f : Inset);
+	return FVector(FMath::Clamp(Location.X, -LimitX, LimitX),
 		FMath::Clamp(Location.Y, -(SoccerPitch::HalfWidth - Inset), SoccerPitch::HalfWidth - Inset), SoccerPitch::BallRestZ);
 }

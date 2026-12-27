@@ -19,6 +19,7 @@
 #include "SoccerCharacter.h"
 #include "Combat/SoccerCombatComponent.h"
 #include "Confrontation/SoccerConfrontationComponent.h"
+#include "Rules/SoccerSetPieceComponent.h"
 #include "SoccerGameState.h"
 #include "SoccerGoal.h"
 #include "SoccerGameMode.h"
@@ -27,6 +28,9 @@
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerInput, Log, All);
 
 // A console variable so the choice survives a rematch, which reloads the level.
+#if !UE_BUILD_SHIPPING
+static TAutoConsoleVariable<int32> CVarFreeKickTest(TEXT("Soccer.FreeKickTest"), 0, TEXT("QA: presses the real keys at the human's free kicks. 1 = aim and shoot, 2 = pass, 0 = off."));
+#endif
 static TAutoConsoleVariable<int32> CVarSoccerCamera(TEXT("Soccer.Camera"), 0, TEXT("0 = behind the player, 1 = broadcast (side-on)."));
 
 namespace
@@ -278,6 +282,10 @@ void ASoccerPlayerController::OnMove(const FInputActionValue& Value)
 
 void ASoccerPlayerController::AddLook(const FVector2D& Degrees)
 {
+	if (USoccerSetPieceComponent* SetPiece = GetSetPiece(); SetPiece && SetPiece->TurnAim(Degrees.X))
+	{
+		return; // at a free kick looking and aiming are the same thing
+	}
 	if (!IsBehindCamera() || Degrees.IsNearlyZero())
 	{
 		return;
@@ -347,6 +355,7 @@ void ASoccerPlayerController::PressBuffered(EBufferedAction Action)
 void ASoccerPlayerController::OnPass(const FInputActionValue&)
 {
 	if (TryConfront(EConfrontationChoice::Argue)) { return; } // after a red card E is "argue"
+	if (USoccerSetPieceComponent* SetPiece = GetSetPiece(); SetPiece && SetPiece->RequestKick(false, 0.f)) { return; }
 	PressBuffered(EBufferedAction::Pass);
 }
 
@@ -362,13 +371,12 @@ void ASoccerPlayerController::OnShootReleased(const FInputActionValue&)
 	{
 		return;
 	}
-	if (!IsPlayAllowed())
-	{
-		ShootPressTime = -1.f;
-		return;
-	}
 	const float Charge = FMath::Clamp((GetWorld()->GetTimeSeconds() - ShootPressTime) / ShootChargeTime, 0.f, 1.f);
 	ShootPressTime = -1.f;
+	if (USoccerSetPieceComponent* SetPiece = GetSetPiece(); (SetPiece && SetPiece->RequestKick(true, Charge)) || !IsPlayAllowed())
+	{
+		return;
+	}
 	C->Shoot(Charge, GetAimDirection());
 }
 
@@ -385,11 +393,16 @@ void ASoccerPlayerController::OnAggressiveTackle(const FInputActionValue&)
 
 float ASoccerPlayerController::GetShootCharge() const
 {
-	return (ShootPressTime < 0.f || !IsPlayAllowed()) ? 0.f : FMath::Clamp((GetWorld()->GetTimeSeconds() - ShootPressTime) / ShootChargeTime, 0.f, 1.f);
+	const USoccerSetPieceComponent* SetPiece = GetSetPiece();
+	return (ShootPressTime < 0.f || !(IsPlayAllowed() || (SetPiece && SetPiece->IsHumanAiming()))) ? 0.f : FMath::Clamp((GetWorld()->GetTimeSeconds() - ShootPressTime) / ShootChargeTime, 0.f, 1.f);
 }
 
 void ASoccerPlayerController::OnSwitch(const FInputActionValue&)
 {
+	if (const USoccerSetPieceComponent* SetPiece = GetSetPiece(); SetPiece && SetPiece->IsDriving())
+	{
+		return; // the free-kick taker is yours
+	}
 	SwitchPlayer();
 }
 
@@ -608,8 +621,9 @@ void ASoccerPlayerController::UpdateBehindCamera(const ASoccerCharacter& Me, flo
 		const float Lag = FMath::GetMappedRangeValueClamped(FVector2D(100.f, 600.f), FVector2D(12.f, 5.f), FVector::Dist(LookPivot, Pivot));
 		LookPivot = FMath::VInterpTo(LookPivot, Pivot, DeltaTime, Lag);
 	}
+	ExtraDistance = bSnap ? 0.f : FMath::FInterpTo(ExtraDistance, 0.f, DeltaTime, 2.f);
 	const FVector Shoulder = LookPivot + FRotationMatrix(LookView).GetUnitAxis(EAxis::Y) * BehindSide;
-	FollowCamera->SetActorLocationAndRotation(ComputeBehindPosition(Shoulder, LookView, BehindDistance), LookView);
+	FollowCamera->SetActorLocationAndRotation(ComputeBehindPosition(Shoulder, LookView, BehindDistance + ExtraDistance), LookView);
 	SetAudioListenerAttenuationOverride(nullptr, Me.GetActorLocation());
 }
 
@@ -623,6 +637,10 @@ void ASoccerPlayerController::UpdateCamera(float DeltaTime, bool bSnap)
 	{
 		FollowCamera->SetActorTransform(ParkedCamera);
 		ClearAudioListenerAttenuationOverride(); // a parked camera hears from where it is
+		return;
+	}
+	if (UpdateFreeKickCamera(bSnap))
+	{
 		return;
 	}
 	const ASoccerCharacter* ControlledSoccer = GetSoccerPawn();
@@ -646,6 +664,98 @@ void ASoccerPlayerController::UpdateCamera(float DeltaTime, bool bSnap)
 	SetAudioListenerAttenuationOverride(nullptr, Focus);
 }
 
+// ---- Free kick (USoccerSetPieceComponent) ----
+
+USoccerSetPieceComponent* ASoccerPlayerController::GetSetPiece() const
+{
+	const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	return Mode ? Mode->SetPiece : nullptr;
+}
+
+void ASoccerPlayerController::CutToFreeKick(ASoccerCharacter* Taker)
+{
+	SwitchTo(Taker);
+	ShootPressTime = -1.f; // a button held through the stoppage is not a charge
+#if !UE_BUILD_SHIPPING
+	FreeKickTestTime = 0.f;
+#endif
+	if (!FollowCamera)
+	{
+		return;
+	}
+	GetWorldTimerManager().ClearTimer(CutTimer);
+	GetWorldTimerManager().ClearTimer(ScorerCutTimer);
+	bScorerDolly = false;
+	bFreeKickCamera = true;
+	UpdateCamera(0.f, true);
+	SetViewTarget(FollowCamera); // no blend: this cut hides whoever is put on his place
+	PlayerCameraManager->SetGameCameraCutThisFrame();
+}
+
+bool ASoccerPlayerController::UpdateFreeKickCamera(bool& bSnap)
+{
+	if (!bFreeKickCamera)
+	{
+		return false;
+	}
+	const USoccerSetPieceComponent* SetPiece = GetSetPiece();
+	FVector Pivot;
+	float Yaw = 0.f;
+	if (!SetPiece || !SetPiece->GetCameraView(Pivot, Yaw))
+	{
+		bFreeKickCamera = false;
+		// Your own kick: the behind camera carries on from this very shot. Anything else is a cut back to your player.
+		// Not while another camera is on screen (a goal straight from the kick): its blend starts from this one, and a jump here would show.
+		if (GetViewTarget() == FollowCamera && (!SetPiece || SetPiece->GetTaker() != GetSoccerPawn() || !IsBehindCamera()))
+		{
+			bSnap = true;
+			PlayerCameraManager->SetGameCameraCutThisFrame();
+		}
+		return false;
+	}
+	LookView = FRotator(FreeKickPitch, Yaw, 0.f);
+	ExtraDistance = FreeKickExtraDistance;
+	LookPivot = Pivot + FVector(0.f, 0.f, 92.f + BehindPivotHeight); // a standing player's middle is 92 cm up
+	LastLookTime = GetWorld()->GetTimeSeconds();
+	bWasBehind = IsBehindCamera();
+	FollowCamera->GetCameraComponent()->SetFieldOfView(BehindFOV);
+	const FVector Shoulder = LookPivot + FRotationMatrix(LookView).GetUnitAxis(EAxis::Y) * BehindSide;
+	FollowCamera->SetActorLocationAndRotation(ComputeBehindPosition(Shoulder, LookView, BehindDistance + ExtraDistance), LookView);
+	SetAudioListenerAttenuationOverride(nullptr, Pivot);
+	return true;
+}
+
+void ASoccerPlayerController::TickFreeKick(float DeltaTime)
+{
+	USoccerSetPieceComponent* SetPiece = GetSetPiece();
+	if (SetPiece && SetPiece->IsTaking())
+	{
+		NextSwitchTime = GetWorld()->GetTimeSeconds() + AutoSwitchCooldown; // you stay with the taker for a moment after his kick
+	}
+	if (!SetPiece || !SetPiece->IsHumanAiming())
+	{
+		return;
+	}
+	SetPiece->TurnAim(MoveInput.X * SetPiece->AimTurnSpeed * DeltaTime);
+#if !UE_BUILD_SHIPPING
+	if (const int32 Test = CVarFreeKickTest.GetValueOnGameThread())
+	{
+		auto Key = [this](const FKey& Which, bool bDown)
+		{
+			InputKey(FInputKeyEventArgs(nullptr, FInputDeviceId::CreateFromInternalId(0), Which, bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f, false, 0));
+		};
+		auto At = [this, DeltaTime](float Time) { return FreeKickTestTime < Time && FreeKickTestTime + DeltaTime >= Time; };
+		if (At(0.5f)) { Key(EKeys::D, true); }
+		if (At(0.8f)) { Key(EKeys::D, false); }
+		if (At(1.f) && Test == 1) { Key(EKeys::SpaceBar, true); }
+		if (At(1.7f) && Test == 1) { Key(EKeys::SpaceBar, false); }
+		if (At(1.2f) && Test == 2) { Key(EKeys::E, true); }
+		if (At(1.3f) && Test == 2) { Key(EKeys::E, false); }
+		FreeKickTestTime += DeltaTime;
+	}
+#endif
+}
+
 void ASoccerPlayerController::SoccerCamAt(float X, float Y, float Z, float Pitch, float Yaw)
 {
 	bCameraParked = true; // applied in UpdateCamera: the camera may not exist yet when this runs from -ExecCmds
@@ -660,6 +770,7 @@ void ASoccerPlayerController::PlayerTick(float DeltaTime)
 	Super::PlayerTick(DeltaTime);
 	TickAutoSwitch();
 	TickScorerDolly();
+	TickFreeKick(DeltaTime);
 	UpdateCamera(DeltaTime, false);
 	TickDebugLook(DeltaTime);
 	const float Now = GetWorld()->GetTimeSeconds();

@@ -176,10 +176,22 @@ void USoccerConfrontationComponent::StartWalkOff()
 		O->RunSpeed = WalkOffSpeed; // it is destroyed at the tunnel, so the change never has to be undone
 		O->SetSprinting(false);
 		O->GetCharacterMovement()->SetDefaultMovementMode();
+		O->GetCharacterMovement()->bOrientRotationToMovement = true; // off since he turned to face the referee for the card
 		if (UAnimInstance* Anim = (!O->IsDowned() && O->GetBodyMesh()) ? O->GetBodyMesh()->GetAnimInstance() : nullptr) // leave a get-up playing
 		{
 			Anim->Montage_Stop(0.2f);
 		}
+	}
+}
+
+void USoccerConfrontationComponent::PlayHeadDown(ASoccerCharacter& Who)
+{
+	static const FName Slot(TEXT("UpperBody"));
+	UAnimInstance* Anim = Who.GetBodyMesh() ? Who.GetBodyMesh()->GetAnimInstance() : nullptr;
+	const UAnimMontage* Montage = Who.WalkOffMontage;
+	if (Anim && Montage && Montage->SlotAnimTracks.Num() && Montage->SlotAnimTracks[0].AnimTrack.AnimSegments.Num() && !Anim->IsSlotActive(Slot))
+	{
+		Anim->PlaySlotAnimationAsDynamicMontage(Montage->SlotAnimTracks[0].AnimTrack.AnimSegments[0].GetAnimReference(), Slot, 0.25f, 0.25f, 1.f, 20);
 	}
 }
 
@@ -319,12 +331,7 @@ void USoccerConfrontationComponent::TickComponent(float DeltaTime, ELevelTick Ti
 			break; // wait for the get-up; the timeout still covers it
 		}
 		O->AddMovementInput((Target - O->GetActorLocation()).GetSafeNormal2D(), 1.f);
-		const USkeletalMeshComponent* Body = O->GetBodyMesh();
-		const UAnimInstance* Anim = Body ? Body->GetAnimInstance() : nullptr;
-		if (O->WalkOffMontage && Anim && !Anim->Montage_IsPlaying(O->WalkOffMontage))
-		{
-			O->PlaySoccerMontage(O->WalkOffMontage); // the sad walk loops until the tunnel
-		}
+		PlayHeadDown(*O);
 		break;
 	}
 	default:

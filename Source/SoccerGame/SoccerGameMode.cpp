@@ -10,6 +10,7 @@
 #include "Camera/SoccerCrowdManager.h"
 #include "Referee/SoccerReferee.h"
 #include "Rules/SoccerFoulComponent.h"
+#include "Rules/SoccerSetPieceComponent.h"
 #include "Confrontation/SoccerConfrontationComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -46,6 +47,7 @@ ASoccerGameMode::ASoccerGameMode()
 	RefereeClass = Ref.Class;
 	Fouls = CreateDefaultSubobject<USoccerFoulComponent>(TEXT("Fouls"));
 	Confrontation = CreateDefaultSubobject<USoccerConfrontationComponent>(TEXT("Confrontation"));
+	SetPiece = CreateDefaultSubobject<USoccerSetPieceComponent>(TEXT("SetPiece"));
 }
 
 void ASoccerGameMode::SpawnTeams()
@@ -117,7 +119,7 @@ void ASoccerGameMode::BeginFoulStoppage(const FFoulCall& Call)
 	}
 	ActiveFoul = Call;
 	GS->SetMatchPhase(EMatchPhase::Stoppage); // the clock, the AI and the controls all key off Playing
-	SetCharactersFrozen(true);
+	SetPiece->Begin(Call, FindReferee(), FSimpleDelegate::CreateUObject(this, &ASoccerGameMode::EndFoulStoppage)); // the players walk to their places from here on
 	// Whistle first: the crowd goes Idle on it, then boos the foul. The reverse order would cancel the boo.
 	GS->BroadcastMatchEvent(EMatchEvent::Whistle, Call.Spot);
 	GS->BroadcastMatchEvent(EMatchEvent::Foul, Call.Spot);
@@ -129,7 +131,7 @@ void ASoccerGameMode::BeginFoulStoppage(const FFoulCall& Call)
 	Timers.SetTimer(FoulTimer, this, &ASoccerGameMode::ResumeAfterFoul, Rules.MaxStoppageSeconds, false); // failsafe: the stoppage always ends
 	if (Call.Card == ECardType::None)
 	{
-		Timers.SetTimer(FoulTimer, this, &ASoccerGameMode::ResumeAfterFoul, FMath::Max(Rules.NoCardPauseSeconds, 0.01f), false);
+		ResumeAfterFoul();
 		return;
 	}
 	if (ASoccerReferee* Referee = FindReferee(); Referee && Call.Offender.IsValid())
@@ -177,39 +179,31 @@ void ASoccerGameMode::ResumeAfterFoul()
 	{
 		Referee->AbortCardSequence(); // a no-op when the referee is the one that called us
 	}
-	const FVector Spot = ActiveFoul.Spot;
-	const FVector Facing(GS->GetAttackSign(ActiveFoul.FouledTeam), 0.f, 0.f);
-	// The 4 m rule: opponents of the kicker step back off the spot, away from it, and stay on the pitch.
-	const float Wall = Fouls->GetRules().FreeKickWallDistance;
-	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	SetPiece->Ready();
+	GetWorldTimerManager().SetTimer(FoulTimer, this, &ASoccerGameMode::EndFoulStoppage, SetPiece->MaxSeconds(), false); // every step has its own limit; this is for the unforeseen
+}
+
+void ASoccerGameMode::EndFoulStoppage()
+{
+	ASoccerGameState* GS = GetSoccerState();
+	if (!GS || GS->MatchPhase != EMatchPhase::Stoppage)
 	{
-		if (It->bIsReferee || It->Team == ActiveFoul.FouledTeam || FVector::Dist2D(It->GetActorLocation(), Spot) >= Wall)
-		{
-			continue;
-		}
-		FVector Away = (It->GetActorLocation() - Spot).GetSafeNormal2D();
-		if (Away.IsNearlyZero())
-		{
-			Away = -Facing;
-		}
-		FVector To = USoccerFoulRules::ComputeFreeKickSpot(Spot + Away * Wall);
-		To.Z = It->GetActorLocation().Z;
-		It->SetActorLocation(To, false, nullptr, ETeleportType::TeleportPhysics);
+		return;
 	}
-	if (!GiveBall(ActiveFoul.FouledTeam, Spot, Facing))
+	GetWorldTimerManager().ClearTimer(FoulTimer);
+	if (SetPiece->IsDriving())
 	{
-		UE_LOG(LogTemp, Warning, TEXT("SoccerGameMode: free kick had nobody to take it"));
+		UE_LOG(LogTemp, Warning, TEXT("SoccerGameMode: the free kick hung, play goes on without it"));
+		SetPiece->Stop();
 	}
-	SetCharactersFrozen(false);
 	FoulGraceUntil = GetWorld()->GetTimeSeconds() + Fouls->GetRules().RestartGraceSeconds;
-	GS->BroadcastMatchEvent(EMatchEvent::Whistle, Spot);
 	GS->SetMatchPhase(EMatchPhase::Playing);
 	int32 Cats = 0, Ducks = 0; // after a send-off a side is a player short
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
 		if (!It->bIsReferee) { (It->Team == ETeam::Cat ? Cats : Ducks)++; }
 	}
-	UE_LOG(LogTemp, Display, TEXT("SoccerGameMode: play resumes with a free kick at (%.0f, %.0f), %d Cats v %d Ducks"), Spot.X, Spot.Y, Cats, Ducks);
+	UE_LOG(LogTemp, Display, TEXT("SoccerGameMode: play resumes with a free kick at (%.0f, %.0f), %d Cats v %d Ducks"), ActiveFoul.Spot.X, ActiveFoul.Spot.Y, Cats, Ducks);
 }
 
 void ASoccerGameMode::SoccerDebugConfront(const FString& Choice)
@@ -233,7 +227,10 @@ void ASoccerGameMode::SoccerDebugFoul(const FString& Args)
 	const FString Kind = Parts.Num() ? Parts[0].ToLower() : TEXT("yellow");
 	const float Delay = Parts.Num() > 1 ? FCString::Atof(*Parts[1]) : 0.f;
 	const bool bHuman = Parts.Num() > 2 && Parts[2].ToLower() == TEXT("human"); // the fouler is the player-controlled Cat, for the red-card window
-	auto Foul = [this, Kind, bHuman]()
+	const ETeam By = Parts.Num() > 2 && Parts[2].ToLower() == TEXT("duck") ? ETeam::Duck : ETeam::Cat;
+	const bool bAt = Parts.Num() > 4;
+	const FVector At = bAt ? FVector(FCString::Atof(*Parts[3]), FCString::Atof(*Parts[4]), 0.f) : FVector::ZeroVector;
+	auto Foul = [this, Kind, bHuman, By, bAt, At]()
 	{
 		const ASoccerBall* Ball = GetBall();
 		ASoccerCharacter *Attacker = nullptr, *Victim = nullptr;
@@ -241,7 +238,7 @@ void ASoccerGameMode::SoccerDebugFoul(const FString& Args)
 		for (TActorIterator<ASoccerCharacter> It(GetWorld()); Ball && It; ++It)
 		{
 			const float Dist = FVector::DistSquared2D(It->GetActorLocation(), Ball->GetActorLocation());
-			if (!It->bIsReferee && It->Team == ETeam::Cat && (bHuman ? It->IsPlayerControlled() : Dist < BestA))
+			if (!It->bIsReferee && It->Team == By && (bHuman ? It->IsPlayerControlled() : Dist < BestA))
 			{
 				BestA = Dist;
 				Attacker = *It;
@@ -251,7 +248,7 @@ void ASoccerGameMode::SoccerDebugFoul(const FString& Args)
 		for (TActorIterator<ASoccerCharacter> It(GetWorld()); Attacker && It; ++It)
 		{
 			const float Dist = FVector::DistSquared2D(It->GetActorLocation(), Attacker->GetActorLocation());
-			if (!It->bIsReferee && It->Team == ETeam::Duck && Dist < BestV)
+			if (!It->bIsReferee && It->Team != By && It->FormationRole != EFormationRole::Keeper && Dist < BestV)
 			{
 				BestV = Dist;
 				Victim = *It;
@@ -259,20 +256,32 @@ void ASoccerGameMode::SoccerDebugFoul(const FString& Args)
 		}
 		if (!Attacker || !Victim)
 		{
-			UE_LOG(LogTemp, Warning, TEXT("SoccerDebugFoul: needs a ball, a Cat and a Duck"));
+			UE_LOG(LogTemp, Warning, TEXT("SoccerDebugFoul: needs a ball, a fouler and an outfield opponent"));
 			return;
+		}
+		if (bAt) // before the whistle, so the free-kick probe does not count it
+		{
+			Victim->SetActorLocation(FVector(At.X, At.Y, Victim->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+			Attacker->SetActorLocation(Victim->GetActorLocation() + FVector(0.f, 130.f, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
 		}
 		const bool bPlain = Kind == TEXT("plain");
 		const FFoulVerdict Verdict = Fouls->ReportTackle(Attacker, Victim, !bPlain, Kind == TEXT("red"), Kind == TEXT("yellow") || Kind == TEXT("red"), Kind == TEXT("stomp"));
 		UE_LOG(LogTemp, Display, TEXT("SoccerDebugFoul %s: foul=%d card=%d"), *Kind, Verdict.bFoul, static_cast<int32>(Verdict.Card));
 	};
-	if (Delay <= 0.f)
+	const ASoccerGameState* GS = GetSoccerState();
+	if (Delay <= 0.f && GS && GS->MatchPhase == EMatchPhase::Playing)
 	{
 		Foul();
 		return;
 	}
+	if (GS && GS->MatchPhase == EMatchPhase::FullTime)
+	{
+		return; // nobody left to foul
+	}
+	// Later, and if play is stopped by then (a goal, half time) as soon as it is on again.
 	FTimerHandle Handle;
-	GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, Foul), Delay, false);
+	const FString Rest = FString::JoinBy(TArrayView<FString>(Parts).RightChop(FMath::Min(2, Parts.Num())), TEXT(" "), [](const FString& Part) { return Part; });
+	GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, Kind, Rest]() { SoccerDebugFoul(Kind + TEXT(" 0 ") + Rest); }), FMath::Max(Delay, 1.f), false);
 }
 
 void ASoccerGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)

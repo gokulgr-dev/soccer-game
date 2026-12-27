@@ -9,6 +9,7 @@ class ACameraActor;
 class ASoccerCharacter;
 class UInputAction;
 class UInputMappingContext;
+class USoccerSetPieceComponent;
 class UUserWidget;
 struct FInputActionValue;
 enum class EConfrontationChoice : uint8;
@@ -116,6 +117,17 @@ public:
 	/** Camera position behind Pivot, pulled in along the view line so it never enters the stands. Pure, for the test. */
 	static FVector ComputeBehindPosition(const FVector& Pivot, const FRotator& View, float Distance);
 
+	/** The free-kick camera is a little flatter than the resting one, so the wall and the goal stand up in the picture. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Behind")
+	float FreeKickPitch = -13.f;
+
+	/** ...and this much (cm) further back, so the whole run-up is in it. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera|Behind", meta = (ClampMin = "0"))
+	float FreeKickExtraDistance = 220.f;
+
+	/** Free kick (USoccerSetPieceComponent): cuts to the camera behind the taker, and hands the taker to the human if he is on the human's team (null = not). */
+	void CutToFreeKick(ASoccerCharacter* Taker);
+
 	/** Holding Shoot this long (s) gives full power. */
 	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0.05"))
 	float ShootChargeTime = 1.f;
@@ -161,6 +173,9 @@ public:
 	/** 0..1 charge of a held Shoot press (0 when not held), for the HUD. */
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	float GetShootCharge() const;
+
+	/** Forgets a held Shoot press: letting go of it does nothing. */
+	void DropShootCharge() { ShootPressTime = -1.f; }
 
 	/** Possesses the teammate nearest the ball (not the current player). False if there is none. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
@@ -302,6 +317,15 @@ private:
 	/** True when the camera behind the player is on: Soccer.Camera 0 and a soccer player to follow. */
 	bool IsBehindCamera() const;
 	void UpdateBehindCamera(const ASoccerCharacter& Me, float DeltaTime, bool bSnap);
+	/** Free kick: the camera behind the taker, while there is one. Sets bSnap when leaving it has to be a cut. */
+	bool UpdateFreeKickCamera(bool& bSnap);
+	void TickFreeKick(float DeltaTime);
+	USoccerSetPieceComponent* GetSetPiece() const;
+	bool bFreeKickCamera = false;
+#if !UE_BUILD_SHIPPING
+	float FreeKickTestTime = 0.f;
+#endif
+	float ExtraDistance = 0.f; // on top of BehindDistance; runs out after a free kick
 	FRotator LookView = FRotator::ZeroRotator;
 	FVector LookPivot = FVector::ZeroVector;
 	float LastLookTime = -1000.f;
