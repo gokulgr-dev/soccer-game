@@ -193,6 +193,7 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 			TMap<FName, FVector> Feet;
 			TWeakObjectPtr<ASoccerCharacter> Off = Offender;
 			Offender->GetBodyMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones; // nobody watches a test world
+			Offender->GetBodyMesh()->bEnableUpdateRateOptimizations = false; // an unseen AI player poses every fourth frame only, and his feet would seem to glide in between
 			RunUntil(60.f, [&]()
 			{
 				if (!Off.IsValid()) { return true; }
