@@ -74,6 +74,13 @@ public:
 	UPROPERTY(Transient)
 	TWeakObjectPtr<ASoccerCharacter> LastToucher;
 
+	/** Who the pass under way is meant for. Set by the passer right after his Kick; any new touch, kick or release forgets it. */
+	UPROPERTY(Transient)
+	TWeakObjectPtr<ASoccerCharacter> PassTarget;
+
+	/** PassTarget while the ball still rolls towards him: null once it has gone past him, stopped, or he is on the ground. */
+	ASoccerCharacter* GetReceiver() const;
+
 	/** True just after this player kicked or lost the ball: they can't take or kick it again yet. */
 	bool IsLockedOut(const ASoccerCharacter* Player) const;
 

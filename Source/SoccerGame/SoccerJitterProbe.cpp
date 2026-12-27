@@ -11,6 +11,12 @@ void FSoccerJitterProbe::Sample(const FVector& Location, const FVector& Velocity
 		Counts.Seconds += DeltaSeconds;
 		Counts.SprintToggles += !FMath::IsNearlyEqual(MaxSpeed, LastMaxSpeed, 1.f);
 
+		const float Stood = Velocity.Size2D() < StandSpeed ? StandSeconds + DeltaSeconds : 0.f;
+		Counts.LongStands += Stood > MaxStandSeconds && StandSeconds <= MaxStandSeconds;
+		Counts.LongestStand = FMath::Max(Counts.LongestStand, Stood);
+		Counts.StandSeconds += Stood > 0.f ? DeltaSeconds : 0.f;
+		StandSeconds = Stood;
+
 		// The velocity can change during the frame, so anything between its start and end values explains the move.
 		auto Flat = [](const FVector& V) { return FVector(V.X, V.Y, 0.0); };
 		const FVector Moved = Flat(Location - LastLocation) / DeltaSeconds;

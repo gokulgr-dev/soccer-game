@@ -129,6 +129,10 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 			Victim->Combat->DownTimeRange = FVector2f(12.f, 12.f);
 			Victim->Combat->ReceiveHit(nullptr);
 		}
+		if (Case.Key == EFreeKickCase::Idle)
+		{
+			TestTrue(Name + TEXT("the player leaves the man on the ball just before the foul"), PC->SwitchPlayer()); // from then on control does not follow the ball by itself
+		}
 		Mode->BeginFoulStoppage(Call);
 		TestTrue(Name + TEXT("play is stopped"), GS->MatchPhase == EMatchPhase::Stoppage && Mode->SetPiece->IsDriving());
 
@@ -168,6 +172,11 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 			TestTrue(FString::Printf(TEXT("%sthe kick is taken for him (ball at %.0f cm/s)"), *Name, Ball->GetVelocity().Size()), Kicker && Ball->LastToucher.Get() == Kicker && Ball->GetVelocity().Size() > 300.f);
 			const float AimOff = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Aimed, Ball->GetVelocity().GetSafeNormal2D()), -1.0, 1.0)));
 			TestTrue(FString::Printf(TEXT("%sand it goes where he aimed (%.0f degrees off)"), *Name, AimOff), AimOff < (bAimsWide ? 45.f : 5.f)); // a pass bends to a team-mate
+			if (bAimsWide)
+			{
+				auto Mine = [PC]() { return Cast<ASoccerCharacter>(PC->GetPawn()); };
+				TestTrue(Name + TEXT("control follows his pass to the team-mate who gets it"), RunUntil(5.f, [&]() { return Mine() && Mine() != Kicker && Mine()->Team == ETeam::Cat && Mine()->HasBall(); }));
+			}
 		}
 		if (Case.Key == EFreeKickCase::Shoot && TestTrue(Name + TEXT("the human aims"), RunUntil(15.f, [Mode]() { return Mode->SetPiece->IsHumanAiming(); })))
 		{
@@ -235,6 +244,8 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 				return false;
 			});
 			TestFalse(Name + TEXT("he is sent off"), Off.IsValid());
+			const ASoccerCharacter* Mine = Cast<ASoccerCharacter>(PC->GetPawn());
+			TestTrue(Name + TEXT("the player has a Cat on the pitch, and not the keeper"), IsValid(Mine) && Mine->Team == ETeam::Cat && !Mine->bIsReferee && Mine->FormationRole != EFormationRole::Keeper);
 			TestTrue(FString::Printf(TEXT("%she walks off (%.1f s) facing where he goes (worst %.0f degrees off)"), *Name, Walked, Worst), Walked > 2.f && Worst < 30.f);
 			Slides.Sort();
 			const float Slide = Slides.Num() ? Slides[Slides.Num() / 2] : Ground;

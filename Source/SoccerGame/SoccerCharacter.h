@@ -396,6 +396,7 @@ private:
 	int32 KickMontageID = INDEX_NONE; // the montage instance swinging for the queued kick
 	float KickContactTime = -1.f; // montage position of its KickContact notify, -1 = none
 	TFunction<FVector()> PendingKickVelocity;
+	TWeakObjectPtr<ASoccerCharacter> KickTarget; // the team-mate the queued kick is meant for; null for a shot or a pass into space
 	FVector KickFacing = FVector::ForwardVector;
 	float KickPressTime = 0.f;
 	mutable TWeakObjectPtr<ASoccerBall> CachedBall;

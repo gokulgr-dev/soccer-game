@@ -117,10 +117,91 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerSwitchTest, "SoccerGame.Controls.Switch"
 
 bool FSoccerSwitchTest::RunTest(const FString& Parameters)
 {
-	const TArray<FVector> Mates = { FVector(0, 0, 0), FVector(500, 0, 0), FVector(2000, 0, 0) };
-	TestEqual(TEXT("Nearest to the ball"), ASoccerPlayerController::ChooseNearest(FVector(600, 0, 0), Mates, INDEX_NONE), 1);
-	TestEqual(TEXT("Current player is skipped"), ASoccerPlayerController::ChooseNearest(FVector(600, 0, 0), Mates, 1), 0);
+	const TArray<FVector> Row = { FVector(0, 0, 0), FVector(500, 0, 0), FVector(2000, 0, 0) };
+	TestEqual(TEXT("Nearest to the ball"), ASoccerPlayerController::ChooseNearest(FVector(600, 0, 0), Row, INDEX_NONE), 1);
+	TestEqual(TEXT("Current player is skipped"), ASoccerPlayerController::ChooseNearest(FVector(600, 0, 0), Row, 1), 0);
 	TestEqual(TEXT("Only the current player: nobody"), ASoccerPlayerController::ChooseNearest(FVector::ZeroVector, { FVector::ZeroVector }, 0), INDEX_NONE);
+
+	// Own goal at -X. Four men besides mine, who stands at the origin.
+	const FVector Me(0, 0, 0), OwnGoal(-3100, 0, 0), None(0, 0, 0);
+	auto Choose = [&](const FVector& Stick, const FVector& Ball, bool bTeamHasBall, const TArray<FVector>& Mates, const TArray<bool>& Visited = {})
+	{
+		return ASoccerPlayerController::ChooseSwitch(Me, Stick, Ball, OwnGoal, bTeamHasBall, Mates, Visited, INDEX_NONE);
+	};
+
+	// Stick held: that direction wins, whoever is nearest the ball.
+	const TArray<FVector> Around = { FVector(900, 0, 0), FVector(0, 900, 0), FVector(-900, 0, 0), FVector(0, -900, 0) };
+	const FVector FarBall(2500, 0, 0);
+	TestEqual(TEXT("Stick up the pitch"), Choose(FVector(1, 0, 0), FarBall, false, Around), 0);
+	TestEqual(TEXT("Stick to the right"), Choose(FVector(0, 1, 0), FarBall, false, Around), 1);
+	TestEqual(TEXT("Stick back"), Choose(FVector(-1, 0.2f, 0), FarBall, false, Around), 2);
+	TestEqual(TEXT("Stick to the left"), Choose(FVector(0, -0.3f, 0), FarBall, false, Around), 3);
+	TestEqual(TEXT("Two in line: the closer one"), Choose(FVector(1, 0, 0), FVector(0, 1500, 0), false, { FVector(2000, 50, 0), FVector(800, 0, 0) }), 1);
+	TestEqual(TEXT("Nobody that way: as if the stick were at rest"), Choose(FVector(0, 1, 0), FVector(-1000, 0, 0), false, { FVector(1000, 0, 0), FVector(-1200, 0, 0) }), 1);
+
+	// Stick at rest.
+	TestEqual(TEXT("Defending: goal-side of the ball beats a closer man it has gone past"), Choose(None, FVector(0, 1000, 0), false, { FVector(300, 1000, 0), FVector(-600, 1000, 0) }), 1);
+	TestEqual(TEXT("Attacking: the man ahead of the ball"), Choose(None, Me, true, { FVector(-900, 0, 0), FVector(900, 0, 0) }), 1);
+	TestEqual(TEXT("Nobody to switch to"), Choose(None, Me, false, {}), INDEX_NONE);
+	TestEqual(TEXT("The shown man stays shown when another is as good"),
+		ASoccerPlayerController::ChooseSwitch(Me, None, FVector(500, 0, 0), OwnGoal, false, { FVector(0, 400, 0), FVector(0, -390, 0) }, {}, 0), 0);
+
+	// Repeated presses, as SwitchPlayer does them: all five men come up before anyone does twice.
+	const FVector Ball(-300, 200, 0);
+	TArray<FVector> Men = Around;
+	Men.Add(Me);
+	int32 Mine = 4;
+	TSet<int32> Walk = { Mine };
+	for (int32 Press = 0; Press < 4; ++Press)
+	{
+		TArray<FVector> Mates;
+		TArray<bool> Visited;
+		TArray<int32> Who;
+		for (int32 i = 0; i < Men.Num(); ++i)
+		{
+			if (i != Mine) { Mates.Add(Men[i]); Visited.Add(Walk.Contains(i)); Who.Add(i); }
+		}
+		Mine = Who[ASoccerPlayerController::ChooseSwitch(Men[Mine], None, Ball, OwnGoal, false, Mates, Visited, INDEX_NONE)];
+		TestFalse(FString::Printf(TEXT("Press %d goes to a new man"), Press + 1), Walk.Contains(Mine));
+		Walk.Add(Mine);
+	}
+	TestTrue(TEXT("All visited: still somebody"), Choose(None, Ball, false, Around, { true, true, true, true }) != INDEX_NONE);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerAutoSwitchTest, "SoccerGame.Controls.AutoSwitch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerAutoSwitchTest::RunTest(const FString& Parameters)
+{
+	using FView = ASoccerPlayerController::FSwitchView;
+	auto Wants = [](TFunctionRef<void(FView&)> Set)
+	{
+		FView V;
+		V.MyDistance = 1200.f; // out of the play, and a team-mate is on the spot
+		V.MateDistance = 300.f;
+		Set(V);
+		return ASoccerPlayerController::WantsAutoSwitch(V, 0.65f, 2.f, 4.f);
+	};
+	TestTrue(TEXT("Your man is out of the play"), Wants([](FView&) {}));
+	TestFalse(TEXT("Your man has the ball, is winning it or is tackling"), Wants([](FView& V) { V.bBusy = true; }));
+	TestFalse(TEXT("...even when a pass is on"), Wants([](FView& V) { V.bBusy = V.bPassedToMate = true; }));
+	TestFalse(TEXT("Within 2 s of the last switch"), Wants([](FView& V) { V.SinceSwitch = 1.9f; }));
+	TestFalse(TEXT("...a pass too"), Wants([](FView& V) { V.SinceSwitch = 1.9f; V.bPassedToMate = true; }));
+	TestFalse(TEXT("Your man is near enough to help"), Wants([](FView& V) { V.MyDistance = 600.f; V.MateDistance = 100.f; }));
+	TestFalse(TEXT("The team-mate is hardly closer"), Wants([](FView& V) { V.MateDistance = 1000.f; }));
+	TestFalse(TEXT("You are steering at the ball"), Wants([](FView& V) { V.bRunningAtBall = true; }));
+	TestTrue(TEXT("Steering at it from the other end of the pitch"), Wants([](FView& V) { V.bRunningAtBall = true; V.MyDistance = 2500.f; }));
+	TestFalse(TEXT("The opponents pass it round: no hopping after every ball"), Wants([](FView& V) { V.bJustLost = false; V.SinceSwitch = 3.f; }));
+	TestTrue(TEXT("...but not left behind for good"), Wants([](FView& V) { V.bJustLost = false; V.SinceSwitch = 6.f; }));
+	TestFalse(TEXT("Your man is goal-side of the ball, or running back"), Wants([](FView& V) { V.bGoalSide = true; }));
+	TestTrue(TEXT("A team-mate wins the ball"), Wants([](FView& V) { V.bOurBall = V.bMateHasBall = true; V.MyDistance = 500.f; }));
+	TestFalse(TEXT("You switched away from him, or he has it from another team-mate"), Wants([](FView& V) { V.bOurBall = V.bMateHasBall = true; V.bFollowBall = false; }));
+	TestFalse(TEXT("...and being far from the ball is no reason either"), Wants([](FView& V) { V.bOurBall = V.bMateHasBall = true; V.bFollowBall = false; V.MyDistance = 3000.f; }));
+	TestFalse(TEXT("A pass between team-mates, or the keeper has it"), Wants([](FView& V) { V.bOurBall = true; }));
+	TestFalse(TEXT("Just after a kickoff control stays put"), Wants([](FView& V) { V.SinceKickoff = 2.f; }));
+	TestFalse(TEXT("...whoever has the ball"), Wants([](FView& V) { V.SinceKickoff = 2.f; V.bOurBall = V.bMateHasBall = true; }));
+	TestTrue(TEXT("...unless you pass from it"), Wants([](FView& V) { V.SinceKickoff = 2.f; V.bPassedToMate = true; }));
 	return true;
 }
 

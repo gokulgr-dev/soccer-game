@@ -81,6 +81,15 @@ public:
 	/** The last goal scorer, for the camera cut onto the celebration (SEN-115). */
 	TWeakObjectPtr<ASoccerCharacter> LastScorer;
 
+	/** World time of the last kickoff whistle (s). The player's control stays put for a while after it. */
+	float LastKickoffTime = -1000.f;
+
+	/** The team that kicked off is still playing out from it: true until the other side touches the ball. */
+	bool bBuildUp = false;
+
+	/** Whoever takes this kickoff, until his first touch: a pass. */
+	TWeakObjectPtr<ASoccerCharacter> KickoffTaker;
+
 	/** Reloads the level: a fresh 0-0 match from kickoff. The full-time screen's Restart button calls this. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	void RestartMatch();
@@ -222,6 +231,10 @@ protected:
 	FDelegateHandle PerfFrameHandle;
 	TArray<float> PerfFrameMs, PerfGameMs, PerfRenderMs, PerfGpuMs;
 	TMap<TWeakObjectPtr<ASoccerCharacter>, FSoccerJitterProbe> JitterProbes;
+	/** What open play looks like, for SoccerDebugPerf. Seconds; Carrying and OpenPasses are the man on the ball's, the rest all outfield players'. */
+	struct FPlayStats { double Carrying = 0.0, OpenPasses = 0.0, Played = 0.0, Sprinting = 0.0, Running = 0.0, Sideways = 0.0; } PlayStats;
+	void SamplePlay();
+	TWeakObjectPtr<ASoccerCharacter> LoggedToucher;
 	void SamplePerfFrame();
 	void FinishPerf();
 
@@ -259,8 +272,10 @@ protected:
 	void EndHalf();
 	UFUNCTION()
 	void StartSecondHalf();
-	/** Puts everyone on their formation spot, facing their attack direction, and stops them. */
+	/** Puts everyone on their formation spot, facing the ball, and stops them. */
 	void ResetPositions();
+	/** The nearest forward on the ball and the next one beside it, both in their own half. If the player's team kicks off, the player takes it. */
+	void PlaceKickoffPair(ETeam KickingTeam, const FVector& Attack);
 	/** Freezes (or releases) every character's movement while the match is not being played. */
 	void SetCharactersFrozen(bool bFrozen);
 	/** Swaps (or restores) the ends: mirrors the formation spots and flips which goal each team scores in. */

@@ -9,12 +9,16 @@ struct FSoccerJitterCounts
 	int32 SprintToggles = 0;   // max walk speed changed
 	int32 PositionJumps = 0;   // moved in a way the velocity does not explain
 	int32 DirectionJerks = 0;  // the travel direction snapped between two frames
+	int32 LongStands = 0;      // stood still for longer than MaxStandSeconds
+	float LongestStand = 0.f;  // s
+	double StandSeconds = 0.0; // all the time spent standing still
 	double Seconds = 0.0;
 
 	FSoccerJitterCounts& operator+=(const FSoccerJitterCounts& O)
 	{
 		HeadingFlips += O.HeadingFlips; SprintToggles += O.SprintToggles;
-		PositionJumps += O.PositionJumps; DirectionJerks += O.DirectionJerks; Seconds += O.Seconds;
+		PositionJumps += O.PositionJumps; DirectionJerks += O.DirectionJerks;
+		LongStands += O.LongStands; LongestStand = FMath::Max(LongestStand, O.LongestStand); StandSeconds += O.StandSeconds; Seconds += O.Seconds;
 		return *this;
 	}
 };
@@ -28,12 +32,15 @@ struct SOCCERGAME_API FSoccerJitterProbe
 	static constexpr float JerkDegrees = 45.f;        // between two frames
 	static constexpr float JerkMinSpeed = 200.f;      // below this (cm/s) a sharp turn is not visible as a jerk
 
+	static constexpr float StandSpeed = 30.f;         // slower than this (cm/s) is standing still
+	static constexpr float MaxStandSeconds = 4.f;
+
 	FSoccerJitterCounts Counts;
 
 	void Sample(const FVector& Location, const FVector& Velocity, float YawDegrees, float MaxSpeed, float DeltaSeconds);
 
 	/** Forgets the last frame but keeps the counts: call it across teleports (kickoff, half time). */
-	void Break() { bHasLast = false; }
+	void Break() { bHasLast = false; StandSeconds = 0.f; }
 
 private:
 	bool HasFlipped() const;
@@ -43,6 +50,7 @@ private:
 	FVector LastVelocity = FVector::ZeroVector;
 	float LastYaw = 0.f;
 	float Heading = 0.f;                              // unwrapped, so 179 to -179 is a 2 degree turn
+	float StandSeconds = 0.f;                         // how long it has been standing now
 	double Clock = 0.0;
 	TArray<TPair<double, float>> RecentHeadings;      // the last MaxFlipSeconds, oldest first
 	float LastMaxSpeed = 0.f;

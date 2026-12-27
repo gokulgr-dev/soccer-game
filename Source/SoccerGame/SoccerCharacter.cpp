@@ -365,7 +365,11 @@ float ASoccerCharacter::QueueKick(TFunction<FVector()> Velocity, UAnimMontage* M
 	if (Length <= 0.f)
 	{
 		// No montage to wait for: the ball goes now.
-		if (ASoccerBall* Ball = GetBall()) { Ball->Kick(Velocity(), this); }
+		if (ASoccerBall* Ball = GetBall())
+		{
+			Ball->Kick(Velocity(), this);
+			Ball->PassTarget = KickTarget;
+		}
 		return 0.f;
 	}
 	// The ball stays on the foot (dribble-attached) until the montage's KickContact notify, so the swing and the ball agree.
@@ -447,6 +451,7 @@ void ASoccerCharacter::ReleaseKick()
 	if (Ball && CanKick(Ball))
 	{
 		Ball->Kick(PendingKickVelocity(), this);
+		Ball->PassTarget = KickTarget;
 		UE_LOG(LogSoccerPlayer, Display, TEXT("KickContact: %s released the ball %.2fs after the press"), *GetName(), GetWorld()->GetTimeSeconds() - KickPressTime);
 	}
 }
@@ -477,6 +482,7 @@ bool ASoccerCharacter::Pass(FVector AimDir)
 	const FVector PressFrom = Ball->GetActorLocation();
 	const int32 Pick = ChoosePassTarget(PressFrom, AimDir, MateLocations, PassAssistMinDot);
 	const TWeakObjectPtr<ASoccerCharacter> Mate = Mates.IsValidIndex(Pick) ? Mates[Pick] : nullptr;
+	KickTarget = Mate;
 	const float Length = QueueKick([this, Mate, AimDir]()
 	{
 		const FVector From = GetBall()->GetActorLocation();
@@ -509,6 +515,7 @@ bool ASoccerCharacter::Shoot(float Charge, FVector AimDir)
 	{
 		AimDir = GetActorForwardVector();
 	}
+	KickTarget = nullptr;
 	const float Length = QueueKick([this, GoalLocation = Goal->GetActorLocation(), AimDir, Charge]()
 	{
 		const FVector Velocity = ComputeShotVelocity(GetBall()->GetActorLocation(), GoalLocation, AimDir, Charge,

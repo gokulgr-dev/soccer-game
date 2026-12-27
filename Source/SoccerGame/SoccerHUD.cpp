@@ -325,9 +325,9 @@ void ASoccerHUD::DrawMinimap()
 		const bool bMe = *It == Mine;
 		Disc(P, bMe ? 7.5f : 6.f, FLinearColor(0.f, 0.f, 0.f, 0.85f));
 		Disc(P, bMe ? 5.8f : 4.4f, TeamColor(It->Team));
-		if (bMe)
+		if (bMe || (PC && *It == PC->GetSwitchTarget()))
 		{
-			Ring(P, 9.5f, White, 2.f);
+			Ring(P, 9.5f, WithAlpha(White, bMe ? 1.f : 0.45f), bMe ? 2.f : 1.f);
 		}
 	}
 	if (const TActorIterator<ASoccerBall> Ball(GetWorld()); Ball)
@@ -348,7 +348,20 @@ void ASoccerHUD::DrawControlledMarker(float Now)
 	{
 		return;
 	}
-	const FVector Screen = Canvas->Project(Me->GetActorLocation() + FVector(0.f, 0.f, 190.f));
+	// A small open chevron over the man the switch button would give you.
+	if (const ASoccerCharacter* Next = PC->GetSwitchTarget())
+	{
+		const FVector At = Canvas->Project(Next->GetActorLocation() + FVector(0.f, 0.f, 125.f));
+		if (At.Z > 0.f)
+		{
+			const float NX = (At.X - OffX) / S, NY = At.Y / S;
+			const FLinearColor Dark(0.f, 0.f, 0.f, 0.55f), Light = WithAlpha(White, 0.9f);
+			Quad(FVector2D(NX - 17.f, NY - 25.f), FVector2D(NX + 17.f, NY - 25.f), FVector2D(NX, NY + 3.f), FVector2D(NX, NY + 3.f), Dark, Dark, Dark, Dark);
+			Quad(FVector2D(NX - 13.f, NY - 22.f), FVector2D(NX, NY - 12.f), FVector2D(NX, NY - 2.f), FVector2D(NX, NY - 2.f), Light, Light, Light, Light);
+			Quad(FVector2D(NX + 13.f, NY - 22.f), FVector2D(NX, NY - 12.f), FVector2D(NX, NY - 2.f), FVector2D(NX, NY - 2.f), Light, Light, Light, Light);
+		}
+	}
+	const FVector Screen = Canvas->Project(Me->GetActorLocation() + FVector(0.f, 0.f, 135.f));
 	if (Screen.Z <= 0.f)
 	{
 		return;

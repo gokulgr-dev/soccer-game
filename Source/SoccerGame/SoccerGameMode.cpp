@@ -366,10 +366,12 @@ void ASoccerGameMode::StartKickoff(ETeam KickingTeam)
 	if (ASoccerBall* Ball = GetBall())
 	{
 		const FVector Attack(GS->GetAttackSign(KickingTeam), 0.f, 0.f);
+		PlaceKickoffPair(KickingTeam, Attack);
 		if (!GiveBall(KickingTeam, SoccerPitch::CentreSpot, Attack))
 		{
 			Ball->SetActorLocation(SoccerPitch::CentreSpot, false, nullptr, ETeleportType::TeleportPhysics); // ResetPositions already put it there
 		}
+		KickoffTaker = Ball->Dribbler.Get();
 	}
 	GS->BroadcastMatchEvent(EMatchEvent::Kickoff, SoccerPitch::CentreSpot);
 	PendingKickoffTeam = KickingTeam;
@@ -381,6 +383,8 @@ void ASoccerGameMode::BeginPlaying()
 	if (ASoccerGameState* GS = GetSoccerState())
 	{
 		SetCharactersFrozen(false);
+		LastKickoffTime = GetWorld()->GetTimeSeconds();
+		bBuildUp = true;
 		GS->BroadcastMatchEvent(EMatchEvent::Whistle, SoccerPitch::CentreSpot);
 		GS->SetMatchPhase(EMatchPhase::Playing);
 	}
@@ -575,9 +579,38 @@ void ASoccerGameMode::ResetPositions()
 		{
 			Anim->Montage_Stop(0.1f); // the scorer's celebration
 		}
-		const float Yaw = GS->GetAttackSign(It->Team) > 0.f ? 0.f : 180.f;
+		const float Yaw = (SoccerPitch::CentreSpot - It->HomeLocation).Rotation().Yaw;
 		It->SetActorLocationAndRotation(It->HomeLocation, FRotator(0.f, Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
 		It->GetCharacterMovement()->StopMovementImmediately();
+	}
+}
+
+void ASoccerGameMode::PlaceKickoffPair(ETeam KickingTeam, const FVector& Attack)
+{
+	TArray<ASoccerCharacter*> Men;
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		if (!It->bIsReferee && It->Team == KickingTeam && It->FormationRole != EFormationRole::Keeper)
+		{
+			Men.Add(*It);
+		}
+	}
+	Men.StableSort([](const ASoccerCharacter& A, const ASoccerCharacter& B) { return A.HomeLocation.SizeSquared2D() < B.HomeLocation.SizeSquared2D(); });
+	ASoccerPlayerController* Player = Cast<ASoccerPlayerController>(GetWorld()->GetFirstPlayerController());
+	ASoccerCharacter* Mine = Player ? Cast<ASoccerCharacter>(Player->GetPawn()) : nullptr;
+	if (Men.Num() > 1 && Men[1] == Mine)
+	{
+		Men.Swap(0, 1); // the player already has a forward: he keeps him
+	}
+	for (int32 i = 0; i < FMath::Min(Men.Num(), 2); ++i)
+	{
+		// The taker stands on the ball (GiveBall sets his feet), his partner a short pass to the side and a step back, on the partner's own side.
+		const FVector Spot = i == 0 ? -Attack * 60.f : -Attack * 160.f + FVector(0.f, Men[1]->HomeLocation.Y >= 0.f ? 520.f : -520.f, 0.f);
+		Men[i]->SetActorLocationAndRotation(FVector(Spot.X, Spot.Y, Men[i]->HomeLocation.Z), FRotator(0.f, (-Spot).Rotation().Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+	}
+	if (Men.Num() && Mine && Mine->Team == KickingTeam)
+	{
+		Player->SwitchTo(Men[0]); // a no-op when he already is the taker
 	}
 }
 
@@ -675,6 +708,10 @@ void ASoccerGameMode::Tick(float DeltaSeconds)
 		UGameplayStatics::SetGlobalTimeDilation(this, ComputeSlowMotion(Confrontation->GetCelebrationTime(), GoalSlowMotionSeconds, GoalSlowMotion));
 	}
 	ASoccerBall* Ball = GS && GS->MatchPhase == EMatchPhase::Playing ? GetBall() : nullptr;
+	if (Ball && Ball->LastToucher.IsValid() && Ball->LastToucher->Team != PendingKickoffTeam) // StartKickoff set it to the team kicking off
+	{
+		bBuildUp = false;
+	}
 	if (!Ball)
 	{
 		OutUntil = -1.f;
@@ -804,6 +841,7 @@ void ASoccerGameMode::SoccerDebugPerf(const FString& Seconds)
 	FCoreDelegates::OnEndFrame.Remove(PerfFrameHandle); // a second call must not leave the first sampler registered
 	PerfFrameMs.Reset(); PerfGameMs.Reset(); PerfRenderMs.Reset(); PerfGpuMs.Reset();
 	JitterProbes.Reset();
+	PlayStats = FPlayStats();
 	// One GPU pass breakdown into the log, taken before sampling starts so its hitch stays out of the numbers.
 	FTimerHandle ProfileTimer;
 	GetWorldTimerManager().SetTimer(ProfileTimer, FTimerDelegate::CreateWeakLambda(this, [this]() { GEngine->Exec(GetWorld(), TEXT("ProfileGPU")); }), WarmUp - 3.f, false);
@@ -841,6 +879,7 @@ void ASoccerGameMode::SamplePerfFrame()
 
 	const ASoccerGameState* GS = GetSoccerState();
 	const bool bPlaying = GS && GS->MatchPhase == EMatchPhase::Playing;
+	if (bPlaying) { SamplePlay(); }
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
 		if (It->bIsReferee) { continue; }
@@ -850,8 +889,52 @@ void ASoccerGameMode::SamplePerfFrame()
 			Probe.Break(); // kickoffs and restarts teleport the players
 			continue;
 		}
+		const int32 Stands = Probe.Counts.LongStands;
 		Probe.Sample(It->GetActorLocation(), It->GetVelocity(), It->GetActorRotation().Yaw, It->GetCharacterMovement()->MaxWalkSpeed,
 			GetWorld()->GetDeltaSeconds() * It->CustomTimeDilation); // hit-stop slows the player, not the world
+		if (Probe.Counts.LongStands > Stands)
+		{
+			const ASoccerAIController* AI = Cast<ASoccerAIController>(It->GetController());
+			UE_LOG(LogTemp, Display, TEXT("AIMatch: %s has stood still for %.0f s at (%.0f, %.0f), state %s%s"), *It->GetName(), FSoccerJitterProbe::MaxStandSeconds,
+				It->GetActorLocation().X, It->GetActorLocation().Y, AI ? *UEnum::GetValueAsString(AI->State) : TEXT("human"), It->IsDowned() ? TEXT(", knocked down") : TEXT(""));
+		}
+	}
+}
+
+void ASoccerGameMode::SamplePlay()
+{
+	const double Dt = GetWorld()->GetDeltaSeconds();
+	const ASoccerBall* Ball = GetBall();
+	if (Ball && Ball->LastToucher.IsValid() && Ball->LastToucher != LoggedToucher)
+	{
+		LoggedToucher = Ball->LastToucher; // after a Shot line this tells a save from a block
+		UE_LOG(LogTemp, Display, TEXT("AIMatch: touch %s%s"), *LoggedToucher->GetName(), LoggedToucher->FormationRole == EFormationRole::Keeper ? TEXT(" (keeper)") : TEXT(""));
+	}
+	const ASoccerCharacter* Carrier = Ball && Ball->Dribbler && Ball->Dribbler->FormationRole != EFormationRole::Keeper ? Ball->Dribbler.Get() : nullptr;
+	TArray<FVector> Mates, Foes;
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		if (It->bIsReferee || It->IsDowned() || It->FormationRole == EFormationRole::Keeper)
+		{
+			continue;
+		}
+		if (Carrier && *It != Carrier)
+		{
+			(It->Team == Carrier->Team ? Mates : Foes).Add(It->GetActorLocation());
+		}
+		const FVector Run = It->GetVelocity();
+		PlayStats.Played += Dt;
+		PlayStats.Sprinting += It->IsSprinting() ? Dt : 0.0;
+		if (Run.Size2D() > 300.f)
+		{
+			PlayStats.Running += Dt;
+			PlayStats.Sideways += FVector::DotProduct(Run.GetSafeNormal2D(), It->GetActorForwardVector()) < UE_INV_SQRT_2 ? Dt : 0.0; // more than 45 degrees off
+		}
+	}
+	PlayStats.Carrying += Carrier ? Dt : 0.0;
+	for (const FVector& Mate : Mates)
+	{
+		PlayStats.OpenPasses += ASoccerAIController::IsOpen(Carrier->GetActorLocation(), Mate, Foes) ? Dt : 0.0;
 	}
 }
 
@@ -890,10 +973,18 @@ void ASoccerGameMode::FinishPerf()
 		for (float V : PerfFrameMs) { Sum += V; }
 		UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf avg fps %.1f"), 1000.0 * PerfFrameMs.Num() / Sum);
 	}
-	FSoccerJitterCounts Jitter;
-	for (const auto& Pair : JitterProbes) { Jitter += Pair.Value.Counts; }
+	FSoccerJitterCounts Jitter, Outfield;
+	for (const auto& Pair : JitterProbes)
+	{
+		Jitter += Pair.Value.Counts;
+		if (Pair.Key.IsValid() && Pair.Key->FormationRole != EFormationRole::Keeper) { Outfield += Pair.Value.Counts; }
+	}
 	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf jitter over %.0f player-seconds: flips %d  toggles %d  jumps %d  jerks %d"),
 		Jitter.Seconds, Jitter.HeadingFlips, Jitter.SprintToggles, Jitter.PositionJumps, Jitter.DirectionJerks);
+	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf standing (outfield): %d stands over %.0f s, longest %.1f s, %.0f%% of the time"),
+		Outfield.LongStands, FSoccerJitterProbe::MaxStandSeconds, Outfield.LongestStand, 100.0 * Outfield.StandSeconds / FMath::Max(Outfield.Seconds, 1.0));
+	UE_LOG(LogTemp, Display, TEXT("SoccerDebugPerf play: %.2f open passes for the man on the ball, sprinting %.0f%% of the time, %.1f%% of the running is sideways"),
+		PlayStats.OpenPasses / FMath::Max(PlayStats.Carrying, 1.0), 100.0 * PlayStats.Sprinting / FMath::Max(PlayStats.Played, 1.0), 100.0 * PlayStats.Sideways / FMath::Max(PlayStats.Running, 1.0));
 	FPlatformMisc::RequestExit(false);
 }
 
@@ -926,6 +1017,11 @@ void ASoccerGameMode::OnAITime(float SecondsLeft)
 
 void ASoccerGameMode::ReportAIMatch()
 {
+	const ASoccerGameState* GS = GetSoccerState();
+	if (!GS || GS->MatchPhase != EMatchPhase::Playing)
+	{
+		return; // everyone is frozen: a sample that says nothing, so it neither adds to a clump nor ends one
+	}
 	TArray<FVector> Spots;
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
@@ -970,7 +1066,6 @@ void ASoccerGameMode::ReportAIMatch()
 	UE_LOG(LogTemp, Display, TEXT("AIMatch shape: %d of %d team-mate pairs within 4 m"), Near, Pairs);
 	const TActorIterator<ASoccerBall> Ball(GetWorld());
 	const float BallX = Ball ? Ball->GetActorLocation().X : 0.f;
-	const ASoccerGameState* GS = GetSoccerState();
 	UE_LOG(LogTemp, Display, TEXT("AIMatch t=%.0fs score %d-%d firstGoal=%.1fs ballX=%.0f carrier=%s clumped=%d%s"),
 		GetWorld()->GetTimeSeconds() - AIMatchStart, GS ? GS->CatsScore : 0, GS ? GS->DucksScore : 0, FirstGoalTime, BallX, Ball && Ball->Dribbler ? *Ball->Dribbler->GetName() : TEXT("-"),
 		ClumpedSamples, ClumpedSamples >= 2 ? TEXT(" STUCK CLUMP") : TEXT(""));

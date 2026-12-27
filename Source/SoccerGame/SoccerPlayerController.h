@@ -27,7 +27,7 @@ enum class EConfrontationChoice : uint8;
  *   Shoot       Space / B (hold to charge, 0-1 s)
  *   Tackle      Q / X
  *   Aggressive  F / Y                   slide tackle (SEN-112): longer reach, slower recovery
- *   Switch      Tab / LB                to the teammate nearest the ball
+ *   Switch      Tab / LB                to the team-mate the stick points at; stick at rest: the best placed one, then the next best
  *
  * shortcut: the camera is a stand-in for SEN-115's broadcast camera; replace FollowCamera there.
  */
@@ -178,9 +178,48 @@ public:
 	/** Forgets a held Shoot press: letting go of it does nothing. */
 	void DropShootCharge() { ShootPressTime = -1.f; }
 
-	/** Possesses the teammate nearest the ball (not the current player). False if there is none. */
+	/** Possesses the team-mate GetSwitchTarget names. False if there is none. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	bool SwitchPlayer();
+
+	/** Hands control to Target, and his AI to the man you leave. False if he is already yours. */
+	bool SwitchTo(ASoccerCharacter* Target);
+
+	/** The team-mate the switch button would pick right now (refreshed every frame), for the HUD marker. Null if none. */
+	ASoccerCharacter* GetSwitchTarget() const { return SwitchTarget.Get(); }
+
+	/**
+	 * The best placed team-mate, or null. Never a downed player or the referee, and a keeper only while he holds the ball.
+	 * bAuto = nobody asked for it: the stick and the last presses don't count, and never the keeper.
+	 */
+	ASoccerCharacter* PickSwitchTarget(const ASoccerCharacter* Current, bool bAuto) const;
+
+	/** What the switch rules know about the moment, so they can be tested without a world. */
+	struct FSwitchView
+	{
+		float SinceSwitch = 100.f;   // s
+		float SinceKickoff = 100.f;  // s since the kickoff whistle
+		bool bBusy = false;          // your man has the ball, is about to get it, or is in a tackle
+		bool bPassedToMate = false;  // your own pass is on its way to a team-mate
+		bool bOurBall = false;       // a team-mate has it, or a pass between team-mates is under way
+		bool bMateHasBall = false;   // an outfield team-mate has it
+		bool bFollowBall = true;     // ...and he won it: since your last press the opponents have had the ball or your own man has played it
+		bool bJustLost = true;       // your team had the ball since the last switch: this is a turnover, not the opponents passing it round
+		bool bGoalSide = false;      // your man is between the ball and your goal, or running back to be
+		bool bRunningAtBall = false; // the stick points at the ball
+		float MyDistance = 0.f;      // cm to the ball, and the best placed team-mate's
+		float MateDistance = 0.f;
+	};
+	/** Should control move by itself? Only to the receiver of your pass or a team-mate who won the ball, or when your man is clearly out of the play. */
+	static bool WantsAutoSwitch(const FSwitchView& View, float Closer, float Cooldown, float KickoffHold);
+
+	/**
+	 * The team-mate the switch button picks. Stick held (world direction): the one best in line with it, of equals the closer to you and the ball.
+	 * At rest, or nobody that way: the best defender (near the ball and goal-side of it), or the best receiver when your team has the ball;
+	 * Visited men (the last few presses) come after all the others. Shown gets a small head start, so the marker holds still.
+	 */
+	static int32 ChooseSwitch(const FVector& Me, const FVector& Stick, const FVector& Ball, const FVector& OwnGoal, bool bTeamHasBall,
+		const TArray<FVector>& Mates, const TArray<bool>& Visited, int32 Shown);
 
 	/** Stick direction in world space (camera relative), or the player's facing when the stick is idle. */
 	UFUNCTION(BlueprintPure, Category = "Soccer")
@@ -265,7 +304,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "0"))
 	float ScorerFStop = 2.8f;
 
-	/** Auto-switch: the player nearest the ball becomes yours when you are not the one on the ball (like every football game). */
+	/** Auto-switch: control follows your pass, and leaves a man who is out of the play (like every football game). */
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	bool bAutoSwitch = true;
 
@@ -275,7 +314,15 @@ public:
 
 	/** Minimum seconds between two switches, manual or automatic, so control doesn't flicker. */
 	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0"))
-	float AutoSwitchCooldown = 1.2f;
+	float AutoSwitchCooldown = 2.f;
+
+	/** After a kickoff whistle control stays put for this long (s), unless you pass. */
+	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0"))
+	float AutoSwitchKickoffHold = 4.f;
+
+	/** Presses of the switch button closer together than this (s) walk on to the next man instead of starting again with the best one. */
+	UPROPERTY(EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0"))
+	float SwitchWalkSeconds = 2.5f;
 
 	/** Pure rule for the test: should control move from a player at CurrentDist to one at CandidateDist (both from the ball)? */
 	static bool ShouldAutoSwitch(float CurrentDist, float CandidateDist, float Closer);
@@ -292,6 +339,10 @@ public:
 	 */
 	UFUNCTION(Exec)
 	void SoccerDebugCuts(const FString& Count = TEXT("20"), const FString& Option = TEXT(""), const FString& First = TEXT("0"));
+
+	/** QA: presses the switch button eight times, 0.7 s apart (four with the stick at rest, four with it held right), with a screenshot (SWITCH_n) before each. */
+	UFUNCTION(Exec)
+	void SoccerDebugSwitch(float Delay = 6.f);
 
 	/** QA: holds W and moves the mouse right for 2 s through the real key mappings, then logs whether the run turned with the view. */
 	UFUNCTION(Exec)
@@ -417,13 +468,18 @@ private:
 	bool bDebugCutFilm = false;
 	mutable int32 DebugCutChecks = 0;
 	mutable int32 DebugCutBad = 0;
-	/** The teammate control should go to, or null. Never the keeper, a downed player or the referee. */
-	ASoccerCharacter* PickSwitchTarget(const ASoccerCharacter* Current, bool bAuto) const;
-	bool SwitchTo(ASoccerCharacter* Target);
 	void TickAutoSwitch();
+	TWeakObjectPtr<ASoccerCharacter> SwitchTarget;
+	/** The men the last presses went through. */
+	TArray<TWeakObjectPtr<ASoccerCharacter>> SwitchWalk;
+	float SwitchWalkUntil = 0.f;
+	float LastSwitchTime = -100.f;
+	float LastOurBallTime = 0.f;
+	TWeakObjectPtr<ASoccerCharacter> LastHolder; // on the ball now, or the last one who was
+	bool bFollowBall = true;                     // see FSwitchView
+	FTimerHandle DebugSwitchTimer;
+	int32 DebugSwitchPress = 0;
 	void OnRematch();
-	float NextSwitchTime = 0.f;
-	float NextAutoCheck = 0.f;
 
 	FVector2D MoveInput = FVector2D::ZeroVector;
 	bool bSprintHeld = false;

@@ -207,27 +207,14 @@ void USoccerConfrontationComponent::SendOff()
 	AController* Controller = O->GetController();
 	if (ASoccerPlayerController* PC = Cast<ASoccerPlayerController>(Controller))
 	{
-		TArray<ASoccerCharacter*> Mates;
-		TArray<FVector> Locations;
-		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+		ASoccerCharacter* Next = PC->PickSwitchTarget(O, true);
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); !Next && It; ++It)
 		{
-			if (*It != O && It->Team == O->Team && !It->bIsReferee)
-			{
-				Mates.Add(*It);
-				Locations.Add(It->GetActorLocation());
-			}
+			Next = *It != O && It->Team == O->Team && !It->bIsReferee ? *It : nullptr; // everyone else is on the ground: still somebody
 		}
-		const ASoccerBall* Ball = O->GetBall();
-		const int32 Pick = ASoccerPlayerController::ChooseNearest(Ball ? Ball->GetActorLocation() : O->GetActorLocation(), Locations, INDEX_NONE);
-		if (Mates.IsValidIndex(Pick))
+		if (PC->SwitchTo(Next)) // O takes over the AI controller, which goes with him below
 		{
-			UE_LOG(LogSoccerConfront, Display, TEXT("Confrontation: control passes to %s"), *Mates[Pick]->GetName());
-			AController* Freed = Mates[Pick]->GetController(); // its AI controller: unpossessed by Possess, then not needed
-			PC->Possess(Mates[Pick]);
-			if (Freed)
-			{
-				Freed->Destroy();
-			}
+			UE_LOG(LogSoccerConfront, Display, TEXT("Confrontation: control passes to %s"), *Next->GetName());
 		}
 		else
 		{
