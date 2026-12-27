@@ -34,6 +34,7 @@ bool FSoccerLook::Apply(UWorld* World) const
 	UDirectionalLightComponent* SunLight = SunActor->GetComponent();
 	SunLight->SetIntensity(Sun);
 	SunLight->SetTemperature(SunKelvin);
+	SunLight->SetForwardShadingPriority(1); // it is the one for grass blades, glass and fog, not the fill light
 	SunLight->ContactShadowLength = Contact;
 	SunLight->MarkRenderStateDirty();
 	if (ASkyLight* SkyActor = FindActor<ASkyLight>(World, false))
@@ -46,7 +47,7 @@ bool FSoccerLook::Apply(UWorld* World) const
 		Light->SetMobility(EComponentMobility::Movable);
 		Light->SetAtmosphereSunLight(false);
 		Light->SetCastShadows(false);
-		Light->SetForwardShadingPriority(-1); // the sun is the one for grass blades, glass and fog
+		Light->SetForwardShadingPriority(0);
 		Light->SetSpecularScale(0.3f);
 		Light->SetIntensity(Fill);
 		Light->SetLightColor(FLinearColor(0.72f, 0.85f, 1.f));
