@@ -5,6 +5,8 @@
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
 #include "SoccerCharacter.h"
+#include "SoccerGameMode.h"
+#include "SoccerGameState.h"
 
 ASoccerBall::ASoccerBall()
 {
@@ -71,6 +73,10 @@ bool ASoccerBall::IsLockedOut(const ASoccerCharacter* Player) const
 	{
 		return !MayPlayDead(Player, DeadBallTaker.Get());
 	}
+	if (const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); GM && GM->IsWaitingForRestart())
+	{
+		return true;
+	}
 	return Player == IgnoredKicker.Get() && GetWorld()->GetTimeSeconds() < IgnoreKickerUntil;
 }
 
@@ -112,6 +118,11 @@ void ASoccerBall::Tick(float DeltaSeconds)
 		return; // it lies still until the free kick is struck; not even the taker dribbles it
 	}
 
+	// After a goal the ball lies in the net: nobody walking past picks it up.
+	if (const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>(); GS && GS->MatchPhase == EMatchPhase::Kickoff)
+	{
+		return;
+	}
 	// Free ball: the nearest running player within reach takes it, unless it's travelling too fast to control.
 	if (Mesh->GetPhysicsLinearVelocity().Size2D() > PickupMaxBallSpeed)
 	{
