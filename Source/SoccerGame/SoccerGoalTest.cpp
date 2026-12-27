@@ -372,7 +372,7 @@ bool FSoccerNetWorldTest::RunTest(const FString& Parameters)
 						for (const float Speed : { 900.f, 1500.f, 3000.f })
 						{
 							++Good;
-							if (!Scores(FVector(700.f, Side * StartY, 40.f), FVector(-5.f, Side * Y, Z), Speed, 2.5f))
+							if (!Scores(FVector(700.f, Side * StartY, 40.f), FVector(-5.f, Side * Y, Z), Speed, 5.f)) // under 30 fps the ball is slower than the clock (physics steps are at most 1/30 s)
 							{
 								++Lost;
 								AddInfo(FString::Printf(TEXT("lost goal%s: from y %.0f to (%.0f, %.0f) at %.0f cm/s"), *At, Side * StartY, Side * Y, Z, Speed));

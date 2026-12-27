@@ -19,6 +19,8 @@ DEFINE_LOG_CATEGORY_STATIC(LogSoccerConfront, Log, All);
 
 namespace
 {
+	const FName HeadDownSlot(TEXT("UpperBody"));
+
 	void Face(ASoccerCharacter* Who, const FVector& Target)
 	{
 		const FVector To = Target - Who->GetActorLocation();
@@ -176,10 +178,21 @@ void USoccerConfrontationComponent::StartWalkOff()
 		O->RunSpeed = WalkOffSpeed; // it is destroyed at the tunnel, so the change never has to be undone
 		O->SetSprinting(false);
 		O->GetCharacterMovement()->SetDefaultMovementMode();
+		O->GetCharacterMovement()->bOrientRotationToMovement = true; // off since he turned to face the referee for the card
 		if (UAnimInstance* Anim = (!O->IsDowned() && O->GetBodyMesh()) ? O->GetBodyMesh()->GetAnimInstance() : nullptr) // leave a get-up playing
 		{
 			Anim->Montage_Stop(0.2f);
 		}
+	}
+}
+
+void USoccerConfrontationComponent::PlayHeadDown(ASoccerCharacter& Who)
+{
+	UAnimInstance* Anim = Who.GetBodyMesh() ? Who.GetBodyMesh()->GetAnimInstance() : nullptr;
+	const UAnimMontage* Montage = Who.WalkOffMontage;
+	if (Anim && Montage && Montage->SlotAnimTracks.Num() && Montage->SlotAnimTracks[0].AnimTrack.AnimSegments.Num() && !Anim->IsSlotActive(HeadDownSlot))
+	{
+		Anim->PlaySlotAnimationAsDynamicMontage(Montage->SlotAnimTracks[0].AnimTrack.AnimSegments[0].GetAnimReference(), HeadDownSlot, 0.25f, 0.25f, 1.f, 20);
 	}
 }
 
@@ -319,12 +332,7 @@ void USoccerConfrontationComponent::TickComponent(float DeltaTime, ELevelTick Ti
 			break; // wait for the get-up; the timeout still covers it
 		}
 		O->AddMovementInput((Target - O->GetActorLocation()).GetSafeNormal2D(), 1.f);
-		const USkeletalMeshComponent* Body = O->GetBodyMesh();
-		const UAnimInstance* Anim = Body ? Body->GetAnimInstance() : nullptr;
-		if (O->WalkOffMontage && Anim && !Anim->Montage_IsPlaying(O->WalkOffMontage))
-		{
-			O->PlaySoccerMontage(O->WalkOffMontage); // the sad walk loops until the tunnel
-		}
+		PlayHeadDown(*O);
 		break;
 	}
 	default:
@@ -551,7 +559,7 @@ void USoccerConfrontationComponent::TickLoser(int32 Index, const ASoccerCharacte
 	{
 		return;
 	}
-	const bool bHeadDown = Me->WalkOffMontage && Anim->Montage_IsPlaying(Me->WalkOffMontage);
+	const bool bHeadDown = Anim->IsSlotActive(HeadDownSlot);
 	if (!bHeadDown && Anim->IsAnyMontagePlaying())
 	{
 		return; // a dive or a tackle to finish first
@@ -559,7 +567,7 @@ void USoccerConfrontationComponent::TickLoser(int32 Index, const ASoccerCharacte
 	const FVector To = (Me->HomeLocation - Me->GetActorLocation()) * FVector(1.f, 1.f, 0.f);
 	if (To.Size() < 120.f)
 	{
-		if (bHeadDown) { Anim->Montage_Stop(0.3f, Me->WalkOffMontage); }
+		if (bHeadDown) { Anim->StopSlotAnimation(0.3f, HeadDownSlot); }
 		return;
 	}
 	FVector Dir = To.GetSafeNormal();
@@ -578,16 +586,16 @@ void USoccerConfrontationComponent::TickLoser(int32 Index, const ASoccerCharacte
 			Dir -= Out * In;
 			if (Dir.Size() < 0.25f)
 			{
-				if (bHeadDown) { Anim->Montage_Stop(0.3f, Me->WalkOffMontage); }
+				if (bHeadDown) { Anim->StopSlotAnimation(0.3f, HeadDownSlot); }
 				return; // his place is on the far side of it: he waits
 			}
 			Dir = Dir.GetSafeNormal();
 		}
 	}
 	Me->AddMovementInput(Dir, WalkOffSpeed / FMath::Max(Me->RunSpeed, 1.f));
-	if (!bHeadDown && Me->WalkOffMontage && Me->GetVelocity().Size2D() > 60.f && FVector::DotProduct(Me->GetActorForwardVector(), Dir) > 0.85f)
+	if (!bHeadDown && Me->GetVelocity().Size2D() > 60.f && FVector::DotProduct(Me->GetActorForwardVector(), Dir) > 0.85f)
 	{
-		Me->PlaySoccerMontage(Me->WalkOffMontage); // turned for home: heads go down
+		PlayHeadDown(*Me); // turned for home: heads go down
 	}
 }
 

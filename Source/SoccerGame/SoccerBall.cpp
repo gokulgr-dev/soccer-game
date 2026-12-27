@@ -40,13 +40,22 @@ ASoccerBall::ASoccerBall()
 
 void ASoccerBall::AttachToDribbler(ASoccerCharacter* Character)
 {
+	bDead = false;
 	Dribbler = Character;
 	LastToucher = Character;
 }
 
 void ASoccerBall::Release()
 {
+	bDead = false;
 	Dribbler = nullptr;
+}
+
+void ASoccerBall::SetDead(ASoccerCharacter* Taker)
+{
+	Release();
+	bDead = true;
+	DeadBallTaker = Taker;
 }
 
 void ASoccerBall::Kick(FVector Velocity, ASoccerCharacter* Kicker)
@@ -60,6 +69,10 @@ void ASoccerBall::Kick(FVector Velocity, ASoccerCharacter* Kicker)
 
 bool ASoccerBall::IsLockedOut(const ASoccerCharacter* Player) const
 {
+	if (bDead)
+	{
+		return !MayPlayDead(Player, DeadBallTaker.Get());
+	}
 	if (const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); GM && GM->IsWaitingForRestart())
 	{
 		return true;
@@ -98,6 +111,11 @@ void ASoccerBall::Tick(float DeltaSeconds)
 		Velocity.Z = Mesh->GetPhysicsLinearVelocity().Z; // gravity and bounces stay physical
 		Mesh->SetPhysicsLinearVelocity(Velocity);
 		return;
+	}
+
+	if (bDead)
+	{
+		return; // it lies still until the free kick is struck; not even the taker dribbles it
 	}
 
 	// After a goal the ball lies in the net: nobody walking past picks it up.

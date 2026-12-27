@@ -69,11 +69,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Referee")
 	FVector2f RefereeDistance = FVector2f(1500.f, 2000.f);
 
-	/** Play stays stopped this long after a foul with no card (s). */
+	/** After a foul with no card the camera cuts to the free kick no sooner than this (s), even if everyone is in place. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow", meta = (ClampMin = "0"))
 	float NoCardPauseSeconds = 1.5f;
 
-	/** Opponents are moved this far (cm) from the free-kick spot before play restarts. */
+	/** The wall, and every other opponent, stands this far (cm) from the free-kick spot until the kick; beside a line, where the wall shifts inside, up to 60 cm less. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow", meta = (ClampMin = "0"))
 	float FreeKickWallDistance = 400.f;
 
@@ -85,8 +85,8 @@ public:
 	bool bAIPlainContactIsFoul = false;
 
 	/**
-	 * After a free kick, a plain tackle that hits the player without the ball is not called for this long (s), so the taker can get
-	 * the ball away. Without it, opponents standing 4 m off lunge at once and the match loops foul, free kick, foul.
+	 * After a free kick, a plain tackle that hits the player without the ball is not called for this long (s), so play can
+	 * open up again. Without it, opponents standing 4 m off lunge at once and the match loops foul, free kick, foul.
 	 * Aggressive tackles and stomps are always called.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow", meta = (ClampMin = "0"))
@@ -94,7 +94,7 @@ public:
 
 	/** A foul stoppage that has not ended after this long (s) is ended anyway, so a stuck referee cannot hang the match. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow", meta = (ClampMin = "1"))
-	float MaxStoppageSeconds = 20.f; // run-in timeout 8 + card montage ~3 + hold 2.5, with room to spare
+	float MaxStoppageSeconds = 20.f; // run-in timeout 9 + card montage ~3 + hold 2.5, with room to spare
 
 	/** Foul and card for a tackle. PriorCard is the offender's card before this tackle. Pure, so the tests can run it without a world. */
 	FFoulVerdict Judge(const FTackleReport& Report, ECardType PriorCard) const;
