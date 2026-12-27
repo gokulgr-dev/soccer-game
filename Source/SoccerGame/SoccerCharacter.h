@@ -163,7 +163,7 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<USoccerCombatComponent> Combat;
 
-	/** Warp target "AttackTarget" is set on this for the flying kick; the montage's MotionWarping window uses it. */
+	/** No warp target is set any more (see BeginFlyingKick); the flying-kick montages still have a MotionWarping window that looks for this. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UMotionWarpingComponent> MotionWarping;
 

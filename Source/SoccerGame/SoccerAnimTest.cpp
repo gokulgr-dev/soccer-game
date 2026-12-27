@@ -2,6 +2,7 @@
 #include "SoccerAnimNotifies.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimNotifies/AnimNotify.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMeshActor.h"
@@ -153,6 +154,39 @@ bool FSoccerRootMotionTest::RunTest(const FString& Parameters)
 			TestTrue(*FString::Printf(TEXT("%s %s: pelvis stays within 20 cm of the capsule (%.1f)"), Side, Move.Key, Apart), Length > 0.f && Apart <= 20.f);
 			TestTrue(*FString::Printf(TEXT("%s %s: the capsule makes the clip's travel (%.0f of %.0f cm)"), Side, Move.Key, Travel, Wanted.Size2D()), FMath::Abs(Travel - Wanted.Size2D()) < 25.f);
 			TestTrue(*FString::Printf(TEXT("%s %s: no snap at the end (%.1f cm in a frame)"), Side, Move.Key, Snap), Snap <= 6.f);
+		}
+
+		// The same through the game's own calls: a slide of the set length, and a flying kick that ends at its man instead of in him or past him.
+		for (const bool bFlying : { false, true })
+		{
+			const FString Name = FString::Printf(TEXT("%s %s: "), Side, bFlying ? TEXT("flying kick at a man") : TEXT("slide tackle"));
+			Player->SetActorLocationAndRotation(FVector(0.f, 0.f, 92.f), FRotator::ZeroRotator);
+			ASoccerCharacter* Victim = bFlying ? World.GetTestWorld()->SpawnActor<ASoccerCharacter>(Class, FTransform(FVector(280.f, 0.f, 92.f))) : nullptr;
+			if (Victim) { Victim->Team = Player->Team == ETeam::Cat ? ETeam::Duck : ETeam::Cat; }
+			for (const ASoccerCharacter* Who : { Player, Victim }) { if (Who && Who->GetController()) { Who->GetController()->SetActorTickEnabled(false); } } // the clip moves them, not the AI
+			Player->GetBodyMesh()->bEnableUpdateRateOptimizations = false; // unseen, he poses every fourth frame, and the first step holds the travel of four
+			for (int32 i = 0; i < 30; ++i) { World.TickTestWorld(Step); }
+			const FVector Start = Player->GetActorLocation();
+			const FVector VictimAt = Victim ? Victim->GetActorLocation() : FVector::ZeroVector;
+			TestTrue(Name + TEXT("starts"), Player->Tackle(bFlying));
+			float Closest = 10000.f, Fastest = 0.f, HitAt = -1.f;
+			for (int32 i = 0; i < 240; ++i)
+			{
+				const FVector Before = Player->GetActorLocation();
+				World.TickTestWorld(Step);
+				Fastest = FMath::Max(Fastest, float(FVector::Dist2D(Before, Player->GetActorLocation())) / Step);
+				if (Victim && HitAt < 0.f && Victim->IsDowned()) { HitAt = (Player->GetActorLocation() - Start).X; } // after the hit he follows through beside the man on the ground
+				if (Victim) { Closest = FMath::Min(Closest, float(FVector::Dist2D(Player->GetActorLocation(), Victim->GetActorLocation()))); }
+			}
+			const float Travel = (Player->GetActorLocation() - Start).X;
+			TestTrue(FString::Printf(TEXT("%snever faster than a body can go (%.0f cm/s)"), *Name, Fastest), Fastest < 1600.f);
+			if (bFlying)
+			{
+				const float Touching = Player->GetCapsuleComponent()->GetScaledCapsuleRadius() + Victim->GetCapsuleComponent()->GetScaledCapsuleRadius();
+				TestTrue(FString::Printf(TEXT("%she gets there (%.0f cm apart) and not past him (hits after %.0f cm of %.0f)"), *Name, Closest, HitAt, (VictimAt - Start).X), Closest < Touching + 15.f && Closest > Touching - 5.f && HitAt > 0.f && HitAt < (VictimAt - Start).X);
+				Victim->Destroy();
+			}
+			else { TestTrue(FString::Printf(TEXT("%sgoes %.0f of %.0f cm"), *Name, Travel, Player->SlideDistance), FMath::Abs(Travel - Player->SlideDistance) < 30.f); }
 		}
 	}
 	return true;

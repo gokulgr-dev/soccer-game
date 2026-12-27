@@ -348,7 +348,7 @@ bool USoccerConfrontationComponent::TryTaunt(ASoccerCharacter* Player)
 		return false;
 	}
 	NextTauntTime = Now + TauntCooldown;
-	Player->PlaySoccerMontage(Player->TauntMontage);
+	Player->PlaySoccerMontage(Player->TauntMontage, 1.f, NAME_None, 0.f, 0.f); // in place: he may stand at the line
 	GS->BroadcastMatchEvent(EMatchEvent::Taunt, Player->GetActorLocation());
 	return true;
 }
@@ -382,7 +382,7 @@ void USoccerConfrontationComponent::PlayCelebration(ASoccerCharacter* Who)
 	{
 		Last = Index;
 		LastOwn.Add(Who, Index);
-		const float Length = Who->PlaySoccerMontage(Clips[Index]);
+		const float Length = Who->PlaySoccerMontage(Clips[Index], 1.f, NAME_None, 0.f, 0.f); // in place: some of these clips run for metres, out of the picture or off the pitch
 		UE_LOG(LogSoccerConfront, Display, TEXT("Celebration: %s plays %s, %.1fs"), *Who->GetName(), *Clips[Index]->GetName(), Length);
 	}
 }

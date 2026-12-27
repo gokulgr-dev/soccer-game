@@ -76,7 +76,7 @@ public:
 	/** The flying kick's victim: the opponent in front, preferring the ball carrier. Null if nobody is there. */
 	ASoccerCharacter* FindKickVictim() const;
 
-	/** Faces the victim, sets the Motion Warping target and plays the flying-kick montage. Returns its length, 0 if there is none. */
+	/** Turns the flying-kick montage's leap towards the victim, scales it to end at him, and plays it. Returns its length, 0 if there is none. */
 	float BeginFlyingKick(ASoccerCharacter* Victim);
 
 	/** The same button near a downed opponent: stomp or head kick, reported to the foul judge. False if nobody can be stomped. */

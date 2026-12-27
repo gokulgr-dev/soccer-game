@@ -8,6 +8,7 @@
 #include "AI/SoccerFormation.h"
 #include "SoccerGoal.h"
 #include "Camera/SoccerCrowdManager.h"
+#include "Combat/SoccerCombatComponent.h"
 #include "Referee/SoccerReferee.h"
 #include "Rules/SoccerFoulComponent.h"
 #include "Rules/SoccerSetPieceComponent.h"
@@ -656,6 +657,9 @@ bool ASoccerGameMode::GiveBall(ETeam Team, const FVector& BallSpot, const FVecto
 		return false;
 	}
 	const FVector Dir = Facing.GetSafeNormal2D();
+	// A slide or a fall ends here: its clip would carry him on, with the ball at his feet.
+	Taker->Combat->StandUp();
+	if (UAnimInstance* Anim = Taker->GetBodyMesh()->GetAnimInstance()) { Anim->Montage_Stop(0.f); }
 	Ball->Release();
 	Ball->SetActorLocation(BallSpot, false, nullptr, ETeleportType::TeleportPhysics);
 	Ball->Mesh->SetPhysicsLinearVelocity(FVector::ZeroVector);

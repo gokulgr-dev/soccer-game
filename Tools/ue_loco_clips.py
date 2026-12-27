@@ -137,5 +137,7 @@ def import_loops():
         log("BS_%s_Locomotion: %d samples" % (ch, len(samples)))
 
 
-dump() if os.environ.get("LOCO") == "dump" else import_loops()
+JOBS = {"dump": dump, "import": import_loops}  # import overwrites clips and Blueprints, so it has to be asked for
+assert os.environ.get("LOCO") in JOBS, "set LOCO to dump or import"
+JOBS[os.environ["LOCO"]]()
 log("done")

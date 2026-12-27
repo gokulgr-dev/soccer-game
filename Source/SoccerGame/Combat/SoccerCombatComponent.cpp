@@ -8,7 +8,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
-#include "MotionWarpingComponent.h"
+#include "SoccerAnimNotifies.h"
 #include "SoccerCharacter.h"
 #include "SoccerGameMode.h"
 #include "SoccerGameState.h"
@@ -80,16 +80,22 @@ float USoccerCombatComponent::BeginFlyingKick(ASoccerCharacter* Victim)
 	GetWorld()->GetTimerManager().ClearTimer(StompTimer); // a stomp still waiting for its hit must not consume this kick's victim
 	bStompPending = false;
 	PendingVictim = Victim;
-	Me->MotionWarping->RemoveWarpTarget(TEXT("AttackTarget")); // no victim: the clip's own leap, not a warp to the last kick's target
+	UAnimMontage* Clip = Me->FlyingKickMontage;
+	const FAnimNotifyEvent* Impact = Clip ? Clip->Notifies.FindByPredicate([](const FAnimNotifyEvent& Event) { return Cast<USoccerImpactNotify>(Event.Notify) != nullptr; }) : nullptr;
+	const FVector Leap = Me->GetMontageTravel(Clip) - (Impact ? Me->GetMontageTravel(Clip, Impact->GetTriggerTime()) : FVector::ZeroVector); // until the foot lands
+	float Scale = 1.f;
 	if (Victim)
 	{
 		FaceTowards(Victim->GetActorLocation());
-		// Land facing the victim with the two capsules just touching, not inside it.
+		// Land with the two capsules just touching. Not with a Motion Warping target: blocked by the victim, it makes up for the missing way at any speed.
 		const float Touching = Me->GetCapsuleComponent()->GetScaledCapsuleRadius() + Victim->GetCapsuleComponent()->GetScaledCapsuleRadius();
-		Me->MotionWarping->AddOrUpdateWarpTargetFromLocationAndRotation(TEXT("AttackTarget"),
-			Victim->GetActorLocation() - Me->GetActorForwardVector() * Touching, Me->GetActorRotation());
+		Scale = FMath::Clamp((FVector::Dist2D(Me->GetActorLocation(), Victim->GetActorLocation()) - Touching) / FMath::Max(Leap.Size2D(), 1.f), 0.f, 1.5f);
 	}
-	return Me->PlaySoccerMontage(Me->FlyingKickMontage);
+	if (Leap.Size2D() > 30.f)
+	{
+		Me->AddActorWorldRotation(FRotator(0.f, -Leap.Rotation().Yaw, 0.f)); // the Cat's clip leaps 42 degrees to the side of its first pose
+	}
+	return Me->PlaySoccerMontage(Clip, 1.f, NAME_None, 0.f, Scale);
 }
 
 bool USoccerCombatComponent::TryStomp()
