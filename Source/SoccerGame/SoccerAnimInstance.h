@@ -31,6 +31,7 @@ struct FSoccerAnimInstanceProxy : public FAnimInstanceProxy
 	bool bRightFoot = true;
 	FVector FootPoint = FVector::ZeroVector; // component space
 	float UnitsPerCm = 1.f; // the Cat's mesh is drawn 2.2 times its size
+	TArray<FTransform> ReplayPose; // USoccerAnimInstance::ReplayPose
 
 	virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;
 	virtual bool Evaluate(FPoseContext& Output) override;
@@ -129,6 +130,9 @@ public:
 	float Foot = 0.f;
 	bool bRightFoot = true;
 	FVector FootPoint = FVector::ZeroVector; // world
+
+	/** A replay shows this pose (local, by mesh bone) and nothing else. Empty = play on. */
+	TArray<FTransform> ReplayPose;
 
 	/** Most the body banks into a turn, deg. */
 	UPROPERTY(EditDefaultsOnly, Category = "Soccer", meta = (ClampMin = "0"))

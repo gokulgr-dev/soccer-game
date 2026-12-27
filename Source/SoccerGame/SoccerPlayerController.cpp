@@ -1552,7 +1552,7 @@ void ASoccerPlayerController::ComputeCardShot(const FVector& Referee, const FVec
 	if (bReverse)
 	{
 		// Past the referee's shoulder to the offender's face.
-		OutPosition = Referee + Across * 95.f - Along * (170.f - 45.f * Push);
+		OutPosition = Referee + Across * 125.f - Along * (110.f - 30.f * Push);
 		OutPosition.Z = Ground + 165.f;
 		OutLookAt = FVector(Offender.X, Offender.Y, Ground + 135.f);
 		return;
@@ -1717,7 +1717,7 @@ void ASoccerPlayerController::TickGoalShots(float DeltaTime)
 {
 	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
 	const ASoccerCharacter* Scorer = GM ? GM->LastScorer.Get() : nullptr;
-	if (GoalShot == EGoalShot::None || !CutCamera || !GM || !GM->IsCelebrating() || !Scorer)
+	if (GoalShot == EGoalShot::None || !CutCamera || !GM || !GM->Confrontation->IsCelebrating() || !Scorer)
 	{
 		return; // no scorer found: stay on the goal
 	}
@@ -1835,16 +1835,16 @@ void ASoccerPlayerController::ShootDebugGoal()
 	}
 	Field.Sort([](const ASoccerCharacter& A, const ASoccerCharacter& B) { return A.GetName() < B.GetName(); });
 	ASoccerCharacter* Scorer = Field[(DebugCut / 2) % Field.Num()];
-	const FVector From(End * Random.FRandRange(900.f, 2700.f), Random.FRandRange(-1300.f, 1300.f), Scorer->HomeLocation.Z);
 	const FVector Goal(End * SoccerPitch::HalfLength, 0.f, 0.f);
+	FVector From(End * Random.FRandRange(900.f, 2200.f), Random.FRandRange(-1100.f, 1100.f), Scorer->HomeLocation.Z);
+	From -= (Goal - From).GetSafeNormal2D() * 650.f; // the run with the ball before the shot
 	Scorer->SetActorLocationAndRotation(From, FRotator(0.f, (Goal - From).Rotation().Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
-	Scorer->PlaySoccerMontage(Scorer->ShotMontage);
 	const FVector At = From + (Goal - From).GetSafeNormal2D() * 90.f;
 	Ball->Release();
 	Ball->SetActorLocation(FVector(At.X, At.Y, 30.f), false, nullptr, ETeleportType::TeleportPhysics);
-	const FVector Aim = (Goal + FVector(0.f, Random.FRandRange(-1.f, 1.f) * 300.f, 0.f) - At).GetSafeNormal2D();
-	Ball->Kick(ASoccerCharacter::ComputeShotVelocity(Ball->GetActorLocation(), Goal, Aim, Random.FRandRange(0.35f, 1.f), Random.FRandRange(40.f, 300.f),
-		Scorer->ShotSpeedRange, Scorer->ShotHeightRange, -GetWorld()->GetGravityZ()), Scorer);
+	Ball->AttachToDribbler(Scorer);
+	DebugCutRunner = Scorer;
+	DebugCutAim = (Goal + FVector(0.f, Random.FRandRange(-1.f, 1.f) * 300.f, 0.f) - At).GetSafeNormal2D();
 	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts goal %02d: %s shoots at the %s goal from (%.0f, %.0f)"), DebugCut, *Scorer->GetName(), End > 0.f ? TEXT("+X") : TEXT("-X"), From.X, From.Y);
 }
 
@@ -1945,7 +1945,16 @@ void ASoccerPlayerController::TickDebugCuts()
 		return;
 	}
 	SetDebugAIEnabled(false); // nobody saves or clears it
-	if (DebugCutTime < 0.f || Now - DebugCutTime > 4.f)
+	if (ASoccerCharacter* Runner = DebugCutRunner.Get())
+	{
+		Runner->AddMovementInput(DebugCutAim, 1.f);
+		if (Now - DebugCutTime > 1.6f)
+		{
+			Runner->Shoot(0.45f + 0.1f * (DebugCut % 5), DebugCutAim);
+			DebugCutRunner = nullptr;
+		}
+	}
+	if (DebugCutTime < 0.f || Now - DebugCutTime > 6.f)
 	{
 		if (DebugCutTime >= 0.f)
 		{

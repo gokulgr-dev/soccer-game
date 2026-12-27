@@ -302,7 +302,7 @@ public:
 
 	/** Extra exposure (stops) for the net of the goal that has its back to the sun: it stands in its own shade, and that of the seats behind it. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal")
-	float NetShadeExposure = 2.f;
+	float NetShadeExposure = 1.2f;
 
 	/** Blur behind the scorer: lower = shallower focus, 0 = off. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "0"))
@@ -351,6 +351,10 @@ public:
 	/** QA: holds W and moves the mouse right for 2 s through the real key mappings, then logs whether the run turned with the view. */
 	UFUNCTION(Exec)
 	void SoccerDebugLook();
+
+	/** The goal moment's cameras are on (not on a test map, nor with a parked QA camera). */
+	bool IsGoalViewOn() const { return GoalShot != EGoalShot::None; }
+	bool IsCardViewOn() const { return CardReferee.IsValid(); }
 
 	/** QA: ten shots at a keeper, one every 4.5 s, seen from beside his goal: SoccerDebugKeeper cat | duck. */
 	UFUNCTION(Exec)
@@ -493,6 +497,8 @@ private:
 	int32 DebugCutsLeft = 0;
 	int32 DebugCut = 0;
 	int32 DebugCutTries = 0;
+	TWeakObjectPtr<ASoccerCharacter> DebugCutRunner; // on his way to the shot
+	FVector DebugCutAim = FVector::ForwardVector;
 	int32 DebugCutStage = 0;
 	int32 DebugCutFrame = -1;
 	float DebugCutTime = 0.f;

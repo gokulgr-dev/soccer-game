@@ -102,6 +102,7 @@ void FSoccerAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float De
 	ArmRight = Anim->ArmRight;
 	Foot = Anim->Foot;
 	bRightFoot = Anim->bRightFoot;
+	ReplayPose = Anim->ReplayPose;
 	if (const USkeletalMeshComponent* Body = Anim->GetSkelMeshComponent())
 	{
 		HandPoint = Body->GetComponentTransform().InverseTransformPosition(Anim->HandPoint);
@@ -113,6 +114,16 @@ void FSoccerAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float De
 bool FSoccerAnimInstanceProxy::Evaluate(FPoseContext& Output)
 {
 	EvaluateAnimationNode(Output);
+	if (ReplayPose.Num())
+	{
+		const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+		for (const FCompactPoseBoneIndex Bone : Output.Pose.ForEachBoneIndex())
+		{
+			const int32 Index = Bones.MakeMeshPoseIndex(Bone).GetInt();
+			if (ReplayPose.IsValidIndex(Index)) { Output.Pose[Bone] = ReplayPose[Index]; }
+		}
+		return true;
+	}
 	if (Lift > 0.5f)
 	{
 		if (const FCompactPoseBoneIndex Hips = FindPoseBone(Output, TEXT("pelvis")); Hips.GetInt() != INDEX_NONE)
