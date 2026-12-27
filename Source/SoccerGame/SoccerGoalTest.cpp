@@ -496,8 +496,53 @@ bool FSoccerGoalViewTest::RunTest(const FString& Parameters)
 			TestTrue(*(Name + TEXT("in plain view")), SoccerGoalShots::SeesPlayer(Lens, Scorer->GetActorLocation(), Others));
 			TestFalse(FString::Printf(TEXT("%sand he is out on the pitch (%s)"), *Name, *Scorer->GetActorLocation().ToCompactString()), FMath::Abs(Scorer->GetActorLocation().X) > SoccerPitch::HalfLength);
 			if (bSkip) { TestTrue(*(Name + TEXT("skipped")), GM->SkipGoalMoment()); }
-			for (int32 i = 0; i < 400 && GM->IsCelebrating(); ++i) { Run(0.03f); }
+			// They celebrate where they stopped: a clip that carries them off ends outside the picture, or outside the pitch.
+			TMap<const ASoccerCharacter*, FVector> Stood;
+			float Drift = 0.f;
+			for (int32 i = 0; i < 400 && GM->IsCelebrating(); ++i)
+			{
+				TArray<const ASoccerCharacter*> Party;
+				GM->Confrontation->GetArrivedMates(Party);
+				if (GM->Confrontation->HasRunOff()) { Party.Add(Scorer); }
+				for (const ASoccerCharacter* Who : Party)
+				{
+					if (Who->GetVelocity().Size2D() < 5.f || Stood.Contains(Who)) { Drift = FMath::Max(Drift, float(FVector::Dist2D(Stood.FindOrAdd(Who, Who->GetActorLocation()), Who->GetActorLocation()))); }
+				}
+				Run(0.03f);
+			}
+			if (!bSkip) { TestTrue(FString::Printf(TEXT("%s%d of them celebrate on the spot (moved %.0f cm at most)"), *Name, Stood.Num(), Drift), Stood.Num() > 1 && Drift < 30.f); }
 			TestTrue(*(Name + (bSkip ? TEXT("the view is back after a skip") : TEXT("the view is back"))), !GM->IsCelebrating() && PC->GetViewTarget() == Play);
+		}
+
+		for (int32 i = 0; i < 200 && GS->MatchPhase != EMatchPhase::Playing; ++i) { Run(0.03f); }
+
+		// A taunt with the stick held: he stands still for it instead of gliding along the line in the pose.
+		ASoccerCharacter* Me = PC->GetPawn<ASoccerCharacter>();
+		Me->SetActorLocation(FVector(-1000.f, 100.f - SoccerPitch::HalfWidth, Me->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+		TestTrue(*(Name + TEXT("he taunts")), GM->Confrontation->TryTaunt(Me));
+		const FVector TauntSpot = Me->GetActorLocation();
+		for (int32 i = 0; i < 15; ++i) { Me->AddMovementInput(FVector::ForwardVector); Run(0.03f); }
+		TestTrue(FString::Printf(TEXT("%she taunts on the spot (moved %.0f cm)"), *Name, FVector::Dist2D(TauntSpot, Me->GetActorLocation())),
+			Me->GetBodyMesh()->GetAnimInstance()->IsAnyMontagePlaying() && FVector::Dist2D(TauntSpot, Me->GetActorLocation()) < 30.f);
+
+		// A restart ends whatever the taker is doing: a slide or a fall would carry him on, with the ball at his feet.
+		for (const bool bDowned : { false, true })
+		{
+			ASoccerBall* Ball = *TActorIterator<ASoccerBall>(World);
+			ASoccerCharacter* Taker = nullptr;
+			for (TActorIterator<ASoccerCharacter> It(World); It && !Taker; ++It) { if (It->Team == ETeam::Duck && It->FormationRole != EFormationRole::Keeper && !It->IsDowned()) { Taker = *It; } }
+			Taker->SetActorLocation(FVector(1000.f, 100.f - SoccerPitch::HalfWidth, Taker->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+			if (bDowned) { Taker->Combat->ReceiveHit(nullptr); } else { TestTrue(*(Name + TEXT("he slides")), Taker->Tackle(false)); }
+			Run(0.1f);
+			TestTrue(*(Name + TEXT("his clip carries him")), Taker->IsPlayingRootMotion());
+			Ball->Release(); // a Cat puts it over the touchline next to him
+			Ball->LastToucher = Scorer;
+			Ball->SetActorLocation(FVector(1000.f, -40.f - SoccerPitch::HalfWidth, 25.f), false, nullptr, ETeleportType::TeleportPhysics);
+			Ball->Mesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
+			Run(0.03f);
+			TestTrue(*(Name + (bDowned ? TEXT("restart: the man on the ground is up with the ball, and nothing carries him") : TEXT("restart: the slide is over, he has the ball"))),
+				Taker->HasBall() && !Taker->IsDowned() && !Taker->IsTackling() && !Taker->GetBodyMesh()->GetAnimInstance()->GetCurrentActiveMontage());
+			Run(3.f); // before the next tackle
 		}
 	}
 	return true;

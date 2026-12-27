@@ -131,6 +131,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
 	float DiveSpeed = 800.f;
 
+	/** Keeper: a dive clip's own travel is stretched up to this much to reach a wide ball. More looks like sliding on ice. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0.7"))
+	float MaxDiveStretch = 1.8f;
+
 	/** Keeper: play rate of the dive clip (the Mixamo clip is 3.4 s with a slow get-up). The keeper stays put until it ends. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0.1"))
 	float DiveMontageRate = 1.8f;

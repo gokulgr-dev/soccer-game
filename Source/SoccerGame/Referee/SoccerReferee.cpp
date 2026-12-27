@@ -276,7 +276,7 @@ void ASoccerReferee::ArriveAndShow()
 {
 	State = EState::Showing;
 	const float Now = GetWorld()->GetTimeSeconds();
-	const float Length = PlaySoccerMontage(CardMontage);
+	const float Length = PlaySoccerMontage(CardMontage, 1.f, NAME_None, 0.f, 0.f);
 	UE_LOG(LogSoccerReferee, Display, TEXT("Referee: arrived after %.1fs, card montage %.2fs"), Now - RunInStart, Length);
 	// No notify in the clip (or no clip): raise the card at 40% of it, or almost at once, so the sequence always ends.
 	RaiseDeadline = Now + (Length > 0.f ? Length * 0.4f : 0.3f);

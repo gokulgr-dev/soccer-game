@@ -163,7 +163,7 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<USoccerCombatComponent> Combat;
 
-	/** Warp target "AttackTarget" is set on this for the flying kick; the montage's MotionWarping window uses it. */
+	/** No warp target is set any more (see BeginFlyingKick); the flying-kick montages still have a MotionWarping window that looks for this. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UMotionWarpingComponent> MotionWarping;
 
@@ -226,6 +226,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float TackleLungeSpeed = 1100.f;
+
+	/** How far (cm) the slide tackle carries the player. The same for both teams, whatever their clips travel. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float SlideDistance = 260.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float TackleCooldown = 1.f;
@@ -300,6 +304,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0", ClampMax = "1"))
 	float KickMoveScale = 0.55f;
 
+	/** Seconds to slow into the swing, and to get going again after it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0.01"))
+	float KickMoveEase = 0.25f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "1"))
 	float MaxKickPlayRate = 1.25f;
 
@@ -313,6 +321,9 @@ public:
 	/** True while a tackle's winning window is open (for the AI and the HUD). */
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	bool IsTackling() const;
+
+	/** The tackle or stomp under way hits nobody any more (a restart). */
+	void EndTackle();
 
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	bool HasBall() const;
@@ -338,9 +349,17 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	USkeletalMeshComponent* GetBodyMesh() const;
 
-	/** Plays a montage on the body mesh from StartPosition (s); the other parts follow through Leader Pose. Returns the full length at rate 1, 0 on failure. */
+	static constexpr float HoldStill = 0.01f; // travel scale: root motion too small to see still holds the capsule
+
+	/**
+	 * Plays a montage on the body mesh from StartPosition (s); the other parts follow through Leader Pose. Returns the full length at rate 1, 0 on failure.
+	 * The clip's root motion moves the capsule, with collision, times TravelScale. 0 = the clip plays in place and the player keeps running under it; HoldStill = in place, and he cannot run or turn.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
-	float PlaySoccerMontage(UAnimMontage* Montage, float PlayRate = 1.f, FName Section = NAME_None, float StartPosition = 0.f);
+	float PlaySoccerMontage(UAnimMontage* Montage, float PlayRate = 1.f, FName Section = NAME_None, float StartPosition = 0.f, float TravelScale = 1.f);
+
+	/** How far a montage's root motion carries this character from StartPosition (s) on, in its own frame (X forward, Y right), cm. Zero for a clip that plays in place. */
+	FVector GetMontageTravel(const UAnimMontage* Montage, float StartPosition = 0.f) const;
 
 	/**
 	 * Debug only, so locomotion can be checked before SEN-106 input exists. SoccerDebugRun: runs in a circle,
@@ -350,6 +369,7 @@ public:
 	bool IsDebugRunning() const { return bDebugRun; }
 
 	virtual void OnConstruction(const FTransform& Transform) override;
+	virtual void PostInitializeComponents() override;
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void PossessedBy(AController* NewController) override;
@@ -392,6 +412,7 @@ private:
 	void UpdatePendingKick();
 	void ReleaseKick();
 	bool bKickPending = false;
+	float KickPace = 1.f; // eases between 1 and KickMoveScale
 	bool bKickOverdue = false; // the notify was due by the last tick
 	int32 KickMontageID = INDEX_NONE; // the montage instance swinging for the queued kick
 	float KickContactTime = -1.f; // montage position of its KickContact notify, -1 = none
