@@ -9,6 +9,7 @@
 class ACameraActor;
 class ASoccerCharacter;
 class UInputAction;
+class ASoccerReferee;
 class UInputMappingContext;
 class USoccerSetPieceComponent;
 class UUserWidget;
@@ -301,7 +302,7 @@ public:
 
 	/** Extra exposure (stops) for the net of the goal that has its back to the sun: it stands in its own shade, and that of the seats behind it. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal")
-	float NetShadeExposure = 2.f;
+	float NetShadeExposure = 1.2f;
 
 	/** Blur behind the scorer: lower = shallower focus, 0 = off. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera|Goal", meta = (ClampMin = "0"))
@@ -351,6 +352,18 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugLook();
 
+	/** The goal moment's cameras are on (not on a test map, nor with a parked QA camera). */
+	bool IsGoalViewOn() const { return GoalShot != EGoalShot::None; }
+	bool IsCardViewOn() const { return CardReferee.IsValid(); }
+
+	/** QA: ten shots at a keeper, one every 4.5 s, seen from beside his goal: SoccerDebugKeeper cat | duck. */
+	UFUNCTION(Exec)
+	void SoccerDebugKeeper(const FString& Side = TEXT("duck"));
+
+	/** QA: a player runs with the ball and does each skill move both ways, seen from the side: SoccerDebugSkills cat | duck. */
+	UFUNCTION(Exec)
+	void SoccerDebugSkills(const FString& Side = TEXT("cat"));
+
 	/** Cuts to a camera at Position looking at LookAt, holds Hold seconds, then blends back to the broadcast camera. */
 	UFUNCTION(BlueprintCallable, Category = "Camera")
 	void PlayCinematic(FVector Position, FVector LookAt, float Hold = 2.5f);
@@ -359,6 +372,11 @@ public:
 	static inline const FVector CardCutOffset = FVector(300.f, -450.f, 170.f);
 
 	/** Where the cut camera goes for an event (card: close on the player). False if the event has no cut; a goal has its own shots (SoccerGoalShots). Pure, for the test. */
+	/** The card moment: over the offender's shoulder as the referee reaches for the card and raises it, then the other way round for the offender's face. */
+	void StartCardShots(ASoccerReferee* Referee, ASoccerCharacter* Offender);
+	/** One of those two shots. Side = which side of the line between them (+1 / -1), Push = 0..1, how far the slow move in has come. */
+	static void ComputeCardShot(const FVector& Referee, const FVector& Offender, bool bReverse, float Side, float Push, FVector& OutPosition, FVector& OutLookAt);
+
 	static bool ComputeCut(EMatchEvent Event, const FVector& Location, FVector& OutPosition, FVector& OutLookAt);
 
 	/** The candidate nearest Target, skipping Exclude. INDEX_NONE if none. Static for the automation test. */
@@ -440,8 +458,23 @@ private:
 	// ---- The goal moment: net, scorer, group, then a cut to the kickoff ----
 	void StartGoalShots(const FVector& Location);
 	void TickGoalShots(float DeltaTime);
+	void TickCardShots();
+	TWeakObjectPtr<ASoccerReferee> CardReferee; // set while the card shots run
+	TWeakObjectPtr<ASoccerCharacter> CardOffender;
+	float CardShotStart = 0.f, CardShotSide = 1.f;
+	bool bCardReverse = false;
+	TArray<TWeakObjectPtr<ASoccerCharacter>> CardHidden; // out of the way of the lens
+	UPROPERTY(Transient)
+	TObjectPtr<UUserWidget> CardWidget;
+	// QA stages
+	void TickDebugStage(float DeltaTime);
+	int32 StageKind = 0, StageStep = -1; // 1 = keeper, 2 = skills
+	float StageTime = 0.f;
+	TWeakObjectPtr<ASoccerCharacter> StageActor;
 	/** Straight back to the camera behind the player, already in place: no blend, so it never flies through a body. */
 	void EndGoalShots();
+	/** The tackle buttons do skill moves while his player has the ball; the stick picks which. True if the press was used up. */
+	bool TrySkill(bool bSecondButton);
 	/** Any main button during the goal moment skips it. True if the press was used up. */
 	bool TrySkipGoal();
 	/** Everyone who can get between the camera and Subject. */
@@ -464,6 +497,8 @@ private:
 	int32 DebugCutsLeft = 0;
 	int32 DebugCut = 0;
 	int32 DebugCutTries = 0;
+	TWeakObjectPtr<ASoccerCharacter> DebugCutRunner; // on his way to the shot
+	FVector DebugCutAim = FVector::ForwardVector;
 	int32 DebugCutStage = 0;
 	int32 DebugCutFrame = -1;
 	float DebugCutTime = 0.f;

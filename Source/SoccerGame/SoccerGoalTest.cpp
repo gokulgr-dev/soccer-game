@@ -4,6 +4,8 @@
 #include "Camera/SoccerGoalShots.h"
 #include "Combat/SoccerCombatComponent.h"
 #include "Confrontation/SoccerConfrontationComponent.h"
+#include "Replay/SoccerReplay.h"
+#include "SoccerAnimInstance.h"
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
 #include "SoccerGameMode.h"
@@ -438,6 +440,137 @@ bool FSoccerNetWorldTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerReplayRulesTest, "SoccerGame.Replay.Rules",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerReplayRulesTest::RunTest(const FString& Parameters)
+{
+	const float Times[] = { 1.f, 2.f, 3.f, 4.f, 5.f };
+	const bool Carried[] = { true, true, false, false, true };
+	TestEqual(TEXT("the shot is when the ball last left a foot"), SoccerReplay::FindShot(Times, Carried, 3.5f), 2.f);
+	TestEqual(TEXT("a ball that rolled for ever"), SoccerReplay::FindShot(Times, Carried, 4.5f), 2.5f);
+	TestEqual(TEXT("a ball nobody had"), SoccerReplay::FindShot(Times, MakeArrayView(Carried).Slice(2, 2), 4.f), 2.8f);
+	float Blend = 0.f;
+	TestEqual(TEXT("before the first picture"), SoccerReplay::FindFrame(Times, 0.f, Blend), 0);
+	TestEqual(TEXT("nothing to blend"), Blend, 0.f);
+	TestEqual(TEXT("between two"), SoccerReplay::FindFrame(Times, 2.25f, Blend), 1);
+	TestEqual(TEXT("a quarter on"), Blend, 0.25f);
+	TestEqual(TEXT("after the last"), SoccerReplay::FindFrame(Times, 9.f, Blend), 4);
+	for (const float Flight : { 0.1f, 0.5f, 1.2f, 2.f })
+	{
+		const SoccerReplay::FPass Side = SoccerReplay::GetPass(0, 10.f - Flight, 10.f, 6.f, 10.65f), Net = SoccerReplay::GetPass(1, 10.f - Flight, 10.f, 6.f, 10.65f);
+		const FString At = FString::Printf(TEXT(" (%.1f s in the air)"), Flight);
+		TestTrue(TEXT("both show the shot and the goal") + At, Side.From < 10.f - Flight && Net.From < 10.f - Flight && Side.To > 10.f && Net.To > Side.To);
+		TestTrue(TEXT("the second is slower") + At, Net.Rate < Side.Rate);
+		TestTrue(TEXT("neither outstays its welcome") + At, Side.Length() <= 3.01f && Net.Length() <= 2.81f);
+	}
+	for (const float End : { 1.f, -1.f })
+	{
+		for (const float Y : { -1500.f, 0.f, 1500.f })
+		{
+			for (const float Touchline : { 1.f, -1.f })
+			{
+				const FVector Shot(End * 1900.f, Y, 25.f), Net(End * 3120.f, 200.f, 80.f);
+				const FVector Lens = SoccerReplay::PlaceCamera(0, Shot, Net, Touchline);
+				TestTrue(TEXT("the first camera is inside the ground"), SoccerGoalShots::IsInsideGround(Lens));
+				TestFalse(TEXT("and sees the man past the goal"), SoccerGoalShots::CrossesGoal(Lens, Shot));
+				TestTrue(TEXT("the second one too"), SoccerGoalShots::IsInsideGround(SoccerReplay::PlaceCamera(1, Shot, Net, Touchline)));
+			}
+		}
+	}
+	return true;
+}
+
+// A goal in a match world, watched and skipped: the replay puts people where they were, then hands over a clean kickoff.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerReplayWorldTest, "SoccerGame.Replay.World",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerReplayWorldTest::RunTest(const FString& Parameters)
+{
+	FTestWorldWrapper Wrapper;
+	ASoccerGameMode* GM = MakeGoalWorld(*this, Wrapper);
+	if (!GM)
+	{
+		return false;
+	}
+	UWorld* World = Wrapper.GetTestWorld();
+	const ASoccerGameState* GS = World->GetGameState<ASoccerGameState>();
+	ASoccerCharacter* Scorer = nullptr;
+	for (TActorIterator<ASoccerCharacter> It(World); It && !Scorer; ++It) { if (It->Team == ETeam::Cat && It->FormationRole == EFormationRole::Forward) { Scorer = *It; } }
+	ASoccerPlayerController* PC = World->SpawnActor<ASoccerPlayerController>();
+	PC->SetAsLocalPlayerController();
+	PC->PlayerCameraManager->bUseClientSideCameraUpdates = false;
+	PC->Possess(Scorer);
+	const TActorIterator<ASoccerBall> Ball(World);
+	// The world parks every brain; the far keeper's is on here, to see that he gets it back.
+	const ASoccerCharacter* Thinker = nullptr;
+	for (TActorIterator<ASoccerCharacter> It(World); It; ++It) { if (It->Team == ETeam::Cat && It->FormationRole == EFormationRole::Keeper) { Thinker = *It; } }
+	if (!TestTrue(TEXT("the far keeper has a brain"), Thinker && Thinker->GetController())) { return false; }
+	Thinker->GetController()->SetActorTickEnabled(true);
+	auto Tick = [&Wrapper]() { Wrapper.TickTestWorld(1.f / 30.f); };
+	for (const bool bSkip : { false, true })
+	{
+		const FString Name = bSkip ? TEXT("skipped: ") : TEXT("watched: ");
+		for (int32 i = 0; i < 300 && GS->MatchPhase != EMatchPhase::Playing; ++i) { Tick(); }
+		const AActor* Play = PC->GetViewTarget();
+		for (int32 i = 0; i < 90; ++i) { Tick(); }
+		const FVector Shot(1500.f, 300.f, Scorer->GetActorLocation().Z);
+		Scorer->SetActorLocation(Shot, false, nullptr, ETeleportType::TeleportPhysics);
+		Ball->AttachToDribbler(Scorer);
+		Tick(); Tick();
+		Ball->Release();
+		Ball->LastToucher = Scorer;
+		Ball->SetActorLocation(FVector(SoccerPitch::HalfLength + 30.f, 0.f, 50.f), false, nullptr, ETeleportType::TeleportPhysics);
+		GM->OnGoalScored(ETeam::Cat, FVector(SoccerPitch::HalfLength + 30.f, 0.f, 50.f));
+		for (int32 i = 0; i < 450 && !GM->Replay->IsShowing() && GM->IsCelebrating(); ++i) { Tick(); }
+		if (!TestTrue(Name + TEXT("there is a replay"), GM->Replay->IsShowing())) { return false; }
+		float Nearest = TNumericLimits<float>::Max();
+		bool bPosed = false;
+		int32 Frames = 0;
+		for (; Frames < 400 && GM->IsCelebrating(); ++Frames)
+		{
+			Tick();
+			Nearest = FMath::Min(Nearest, float(FVector::Dist2D(Scorer->GetActorLocation(), Shot)));
+			const USoccerAnimInstance* Anim = Cast<USoccerAnimInstance>(Scorer->GetBodyMesh()->GetAnimInstance());
+			bPosed |= Anim && Anim->ReplayPose.Num() > 0;
+			if (bSkip && Frames == 20) { TestTrue(Name + TEXT("a press ends it"), GM->SkipGoalMoment()); }
+		}
+		TestTrue(FString::Printf(TEXT("%sthe scorer is back where he shot (%.0f cm off)"), *Name, Nearest), bSkip || Nearest < 60.f);
+		TestTrue(Name + TEXT("in the pose he had"), bPosed);
+		TestTrue(FString::Printf(TEXT("%sit is over after %.1f s"), *Name, Frames / 30.f), bSkip ? Frames < 40 : Frames > 60 && Frames < 200);
+		TestTrue(Name + TEXT("the match has its ball and its view back"), Ball->Mesh->IsSimulatingPhysics() && Ball->IsActorTickEnabled() && PC->GetViewTarget() == Play);
+		for (TActorIterator<ASoccerCharacter> It(World); It; ++It)
+		{
+			const USoccerAnimInstance* Anim = Cast<USoccerAnimInstance>(It->GetBodyMesh()->GetAnimInstance());
+			TestTrue(Name + It->GetName() + TEXT(" moves by himself again"), It->IsActorTickEnabled() && (!Anim || Anim->ReplayPose.IsEmpty()));
+			if (!It->bIsReferee)
+			{
+				const float Off = FVector::Dist2D(It->GetActorLocation(), It->HomeLocation), Centre = It->GetActorLocation().Size2D();
+				TestTrue(FString::Printf(TEXT("%s%s is on his spot (%.0f cm off) or at the ball"), *Name, *It->GetName(), Off), Off < 5.f || Centre < 600.f); // the taker's partner stands 544 out
+			}
+		}
+		TestTrue(Name + TEXT("the countdown runs"), GM->GetKickoffCountdown() > GM->KickoffDelaySeconds - 0.2f);
+		for (int32 i = 0; i < 300 && GS->MatchPhase != EMatchPhase::Playing; ++i) { Tick(); }
+		for (TActorIterator<ASoccerCharacter> It(World); It; ++It)
+		{
+			TestTrue(Name + It->GetName() + TEXT(" can walk"), It->GetCharacterMovement()->MovementMode != MOVE_None);
+		}
+		TestTrue(Name + TEXT("the far keeper thinks again"), Thinker->GetController()->IsActorTickEnabled());
+	}
+
+	// A new match in the middle of a replay.
+	for (int32 i = 0; i < 90; ++i) { Tick(); }
+	Ball->LastToucher = Scorer;
+	GM->OnGoalScored(ETeam::Cat, FVector(SoccerPitch::HalfLength + 30.f, 0.f, 50.f));
+	for (int32 i = 0; i < 450 && !GM->Replay->IsShowing() && GM->IsCelebrating(); ++i) { Tick(); }
+	TestTrue(TEXT("restarted: the replay is on"), GM->Replay->IsShowing());
+	GM->SoccerDebugMatch(TEXT("180"));
+	for (int32 i = 0; i < 30; ++i) { Tick(); }
+	TestFalse(TEXT("restarted: the replay is over"), GM->Replay->IsPlaying());
+	TestTrue(TEXT("restarted: the ball is back"), Ball->Mesh->IsSimulatingPhysics());
+	return true;
+}
+
 // The cameras of the goal moment in a match world: they come on, look at the scorer's chest and give the view back, watched or skipped.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerGoalViewTest, "SoccerGame.Goal.View",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -499,8 +632,10 @@ bool FSoccerGoalViewTest::RunTest(const FString& Parameters)
 			// They celebrate where they stopped: a clip that carries them off ends outside the picture, or outside the pitch.
 			TMap<const ASoccerCharacter*, FVector> Stood;
 			float Drift = 0.f;
+			bool bHuddled = false;
 			for (int32 i = 0; i < 400 && GM->IsCelebrating(); ++i)
 			{
+				bHuddled |= GM->Confrontation->IsHuddling();
 				TArray<const ASoccerCharacter*> Party;
 				GM->Confrontation->GetArrivedMates(Party);
 				if (GM->Confrontation->HasRunOff()) { Party.Add(Scorer); }
@@ -510,6 +645,7 @@ bool FSoccerGoalViewTest::RunTest(const FString& Parameters)
 				}
 				Run(0.03f);
 			}
+			TestEqual(*(Name + TEXT("they end up in each other's arms, unless it is skipped")), bHuddled, !bSkip);
 			if (!bSkip) { TestTrue(FString::Printf(TEXT("%s%d of them celebrate on the spot (moved %.0f cm at most)"), *Name, Stood.Num(), Drift), Stood.Num() > 1 && Drift < 30.f); }
 			TestTrue(*(Name + (bSkip ? TEXT("the view is back after a skip") : TEXT("the view is back"))), !GM->IsCelebrating() && PC->GetViewTarget() == Play);
 		}

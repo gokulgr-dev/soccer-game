@@ -1,11 +1,15 @@
 #include "SoccerAIController.h"
 #include "SoccerFormation.h"
+#include "SoccerKeeper.h"
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
 #include "SoccerGameMode.h"
 #include "SoccerGameState.h"
 #include "SoccerGoal.h"
 #include "Rules/SoccerSetPieceComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
@@ -217,7 +221,7 @@ void ASoccerAIController::ResetSteering()
 	SteerDir = FVector::ZeroVector;
 	TurnSpeed = 0.f;
 	SpotTime = SprintSince = -10.f;
-	bSprint = bArrived = bFaceBall = false;
+	bSprint = bArrived = bFaceBall = bSaving = bKeeperMoving = false;
 	SupportSpot = INDEX_NONE;
 	DecisionTimer = 0.f;
 }
@@ -250,6 +254,7 @@ void ASoccerAIController::Tick(float DeltaSeconds)
 	// Free kick: USoccerSetPieceComponent walks everyone to his place and keeps him there until the kick.
 	if (const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); Mode && Mode->SetPiece->Holds(*Me))
 	{
+		DropGuard();
 		ResetSteering();
 		return;
 	}
@@ -276,7 +281,7 @@ void ASoccerAIController::Tick(float DeltaSeconds)
 
 	// Stuck breaker: it wanted to move but stood still (pinned against a player, wedged at the ball). Sidestep for a moment.
 	const float Now = GetWorld()->GetTimeSeconds();
-	const bool bBusy = bDiveLocked || Me->IsTackling() || Me->GetVelocity().SizeSquared2D() > FMath::Square(40.f);
+	const bool bBusy = bSaving || Me->IsTackling() || Me->GetVelocity().SizeSquared2D() > FMath::Square(40.f);
 	StuckTime = bWantedMove && !bBusy ? StuckTime + DeltaSeconds : 0.f;
 	if (StuckTime > 0.6f)
 	{
@@ -350,10 +355,11 @@ void ASoccerAIController::Decide(ASoccerCharacter& Me)
 	C.bHasBall = Carrier.Get() == &Me;
 	C.bTeamHasBall = Lead.IsValid();
 	C.bReceiving = !Carrier.IsValid() && Lead.Get() == &Me;
-	C.bFoeCarrierInTackleRange = Carrier.IsValid() && Carrier->Team != Me.Team
+	const bool bInHands = Ball.IsValid() && Ball->IsHeld(); // nobody to press: they fall back and wait for the throw
+	C.bFoeCarrierInTackleRange = !bInHands && Carrier.IsValid() && Carrier->Team != Me.Team
 		&& FVector::Dist2D(Carrier->GetActorLocation(), Me.GetActorLocation()) <= TackleRange * (State == EAIState::Tackle ? 1.3f : 1.f); // a gap here too: no flicker at the edge
 
-	if (bPlaying && Me.FormationRole != EFormationRole::Keeper)
+	if (bPlaying && !bInHands && Me.FormationRole != EFormationRole::Keeper)
 	{
 		FVector BallLoc = Ball->GetActorLocation();
 		if (Carrier.IsValid() && Carrier->Team != Me.Team)
@@ -588,12 +594,18 @@ void ASoccerAIController::ChaseBall(ASoccerCharacter& Me)
 
 void ASoccerAIController::Act(ASoccerCharacter& Me)
 {
-	if (bDiveLocked && GetWorld()->GetTimeSeconds() >= DiveBusyUntil)
+	bSaving &= GetWorld()->GetTimeSeconds() < SaveEnds; // here and not in ActKeeper, so a keeper who left the Keeper state in mid-dive is free again too
+	// Only between plays does he turn with his movement: the keeper watches the ball (FaceTo), and TurnBody sees to everyone else.
+	Me.GetCharacterMovement()->bOrientRotationToMovement = State != EAIState::Keeper && !bSaving;
+	if (State != EAIState::Keeper && ReadyMontage.IsValid())
 	{
-		bDiveLocked = false; // here and not in ActKeeper, so a keeper that left the Keeper state mid-dive still turns freely again
+		SetReady(Me, false);
 	}
-	// The keeper turns with his movement; TurnBody takes over for everyone else. Never both, or they fight over it every frame.
-	Me.GetCharacterMovement()->bOrientRotationToMovement = !bDiveLocked;
+	if (const FVector Wrong = Me.GetWrongWay(); !Wrong.IsZero() && State != EAIState::Keeper && !Me.HasBall())
+	{
+		SteerTo(Me, Me.GetActorLocation() + Wrong * 250.f, false, 0.f); // sold a dummy
+		return;
+	}
 	bFaceBall &= State == EAIState::ReturnToPosition || State == EAIState::Support || State == EAIState::Mark || State == EAIState::Cover;
 	switch (State)
 	{
@@ -687,6 +699,27 @@ void ASoccerAIController::ActCarry(ASoccerCharacter& Me)
 		return;
 	}
 
+	// A man in front of him: now and then he takes him on.
+	if (!bBuildUp && Now >= NextSkill && !Me.IsKickPending())
+	{
+		for (const FVector& Foe : FoesAt)
+		{
+			if (SoccerSkill::Fools(At, Me.GetActorForwardVector(), Foe) && FVector::Dist2D(Foe, At) < 300.f)
+			{
+				NextSkill = Now + FMath::FRandRange(3.f, 7.f);
+				if (FMath::FRand() < SkillChance)
+				{
+					// Past him on the side he is not on; with no room that way, back out of it.
+					const float Side = FVector::CrossProduct(Me.GetActorForwardVector(), Foe - At).Z > 0.f ? -1.f : 1.f;
+					const FVector End = At + Me.GetActorForwardVector().RotateAngleAxis(42.f * Side, FVector::UpVector) * 500.f;
+					const bool bRoom = FMath::Abs(End.Y) < SoccerPitch::HalfWidth - 120.f && FMath::Abs(End.X) < SoccerPitch::HalfLength - 60.f;
+					if (Me.TrySkill(!bRoom ? ESoccerSkill::DragBack : (FMath::RandBool() ? ESoccerSkill::StepOver : ESoccerSkill::BallRoll), Side)) { return; }
+				}
+				break;
+			}
+		}
+	}
+
 	// Closed down: any open man, a little behind if need be. Free but on the ball for a while: only a pass that gains ground.
 	const bool bPressed = FoeDist <= PressRadius;
 	if (bPressed || Now - CarrySince > MaxCarrySeconds)
@@ -766,76 +799,269 @@ void ASoccerAIController::ActTackle(ASoccerCharacter& Me)
 
 void ASoccerAIController::ActKeeper(ASoccerCharacter& Me)
 {
-	if (Me.HasBall())
-	{
-		Me.Pass(FVector(AttackSign(Me), 0.f, 0.f)); // clear it upfield; Pass looks for a team-mate in the way
-		return;
-	}
 	if (!Ball.IsValid())
 	{
 		return;
 	}
 	const float Now = GetWorld()->GetTimeSeconds();
-	const float Side = -AttackSign(Me); // +1 when the goal I defend is at +X
-	const float LineX = Side * (SoccerPitch::HalfLength - 150.f);
-	const FVector BallLoc = Ball->GetActorLocation();
-	const FVector BallVel = Ball->Mesh ? Ball->Mesh->GetPhysicsLinearVelocity() : FVector::ZeroVector;
+	const float GoalX = -AttackSign(Me) * SoccerPitch::HalfLength;
+	const FVector At = Me.GetActorLocation(), BallLoc = Ball->GetActorLocation();
+	const FVector BallVel = Ball->IsHeld() ? FVector::ZeroVector : Ball->Mesh->GetPhysicsLinearVelocity();
+	const FVector BallFrom = FVector::Dist(LastBall, BallLoc) < 300.f ? LastBall : BallLoc; // further is a restart, not a flight
+	LastBall = BallLoc;
 
-	// A free ball heading for my goal, and the Y where it will cross my line.
-	float TargetY = FMath::Clamp(BallLoc.Y, -300.f, 300.f);
-	bool bShot = !Ball->Dribbler && BallVel.X * Side > 300.f;
-	if (bShot)
+	if (bSaving)
 	{
-		const float T = (LineX - BallLoc.X) / BallVel.X;
-		const float CrossY = BallLoc.Y + BallVel.Y * T;
-		bShot = T > 0.f && T < 2.f && FMath::Abs(CrossY) < 500.f;
-		TargetY = bShot ? FMath::Clamp(CrossY, -330.f, 330.f) : TargetY;
+		ReachForSave(Me, BallFrom, BallLoc, BallVel);
+		return; // the clip carries him: no steps and no turn until he is back on his feet
+	}
+	if (Me.HasBall())
+	{
+		KeeperOnBall(Me, GoalX);
+		return;
+	}
+	HoldUntil = -1.f;
+
+	const bool bFree = !Ball->Dribbler && !Ball->IsLockedOut(&Me);
+	const float Damping = Ball->Mesh->GetLinearDamping(), Gravity = -GetWorld()->GetGravityZ();
+	const FVector Facing = (BallLoc - At).GetSafeNormal2D(UE_SMALL_NUMBER, Me.GetActorForwardVector());
+	const bool bShot = bFree && SoccerKeeper::IsShotOnGoal(BallLoc, BallVel, GoalX, Damping, Gravity);
+	if (!bShot)
+	{
+		ShotSince = -1.f;
+	}
+	else if (ShotSince < 0.f)
+	{
+		ShotSince = Now;
 	}
 
-	const float Gap = TargetY - Me.GetActorLocation().Y;
-	if (bDiveLocked)
+	// 1. A shot, once he has seen it: get across while there is time, then the save.
+	if (bShot && Now - ShotSince >= ReactionTime)
 	{
-		// Mid-dive: the clip's root motion carries the keeper, so don't walk off while it is on the ground.
+		const SoccerKeeper::FCrossing Pass = SoccerKeeper::PredictCrossing(BallLoc, BallVel, At, Facing, Damping, Gravity, 2.5f);
+		if (Pass.bCrosses)
+		{
+			const FVector Aside = (Pass.Point - At) * FVector(1.f, 1.f, 0.f);
+			if (!StartSave(Me, Pass.Point, Pass.Time) && Aside.Size() > 15.f)
+			{
+				SetReady(Me, false);
+				SteerTo(Me, At + Aside, true, 10.f, 60.f);
+			}
+			FaceTo(Me, Facing);
+			return;
+		}
 	}
-	else if (bShot && FMath::Abs(Gap) > 120.f && Now >= DiveReadyTime)
+
+	// 2. A loose ball that is his: out, and on to it.
+	const bool bInBox = SoccerKeeper::IsInBox(BallLoc, GoalX);
+	if (bFree && !bShot && bInBox)
 	{
-		const FVector DiveDir(0.f, FMath::Sign(Gap), 0.f);
-		// The keeper turns to face its movement, so "left/right of the body" is only defined once it faces the pitch. Face it, and stay that way until the clip ends.
-		Me.SetActorRotation(FRotator(0.f, AttackSign(Me) > 0.f ? 0.f : 180.f, 0.f));
-		const bool bRight = DiveDir.Y * AttackSign(Me) > 0.f; // facing +X, right is +Y; facing -X, right is -Y
-		// The clip's own travel carries the keeper, stretched or shortened to land where the ball crosses. A clip with no travel is launched.
-		UAnimMontage* Dive = bRight ? Me.DiveRightMontage : Me.DiveLeftMontage;
-		const float Reach = FMath::Abs(Me.GetMontageTravel(Dive).Y);
-		if (Reach < 30.f)
+		const FVector Meet = InterceptPoint(BallLoc, BallVel, Damping, At, Me.SprintSpeed);
+		if (FVector::Dist2D(Meet, At) < NearestDist(Meet, Places(Foes, false)) * 0.9f + 60.f && SoccerKeeper::IsInBox(Meet, GoalX))
 		{
-			Me.LaunchCharacter(DiveDir * DiveSpeed, true, false);
+			SetReady(Me, false);
+			const float Gap = FVector::Dist2D(BallLoc, At);
+			if (Gap < 190.f && BallLoc.Z < 200.f && StartSave(Me, BallLoc + BallVel * 0.25f, 0.3f))
+			{
+				return;
+			}
+			SteerTo(Me, Meet, true, 30.f, 40.f);
+			FaceTo(Me, Gap > 500.f ? SteerDir : Facing);
+			return;
 		}
-		const float Length = Me.PlaySoccerMontage(Dive, DiveMontageRate, NAME_None, 0.f, FMath::Clamp(FMath::Abs(Gap) / FMath::Max(Reach, 1.f), 0.7f, MaxDiveStretch)) / DiveMontageRate; // Montage_Play returns the unscaled length
-		DiveReadyTime = Now + FMath::Max(Length, 1.5f); // no montage set: the old 1.5 s cooldown
-		if (Length > 0.f)
+	}
+
+	// 3. A man through on goal with the ball a step ahead of him: down at his feet.
+	const bool bTheirs = Carrier.IsValid() && Carrier->Team != Me.Team && Ball->Dribbler == Carrier.Get();
+	if (bTheirs && bInBox && Now >= NextSmother && FVector::Dist2D(BallLoc, At) < 170.f)
+	{
+		NextSmother = Now + 2.f;
+		if (StartSave(Me, BallLoc + Carrier->GetVelocity() * 0.25f, 0.3f))
 		{
-			bDiveLocked = true;
-			DiveBusyUntil = Now + Length;
-			Me.GetCharacterMovement()->bOrientRotationToMovement = false;
+			return;
 		}
-		UE_LOG(LogTemp, Display, TEXT("AIMatch: %s dives %s, clip %.2fs"), *Me.GetName(), bRight ? TEXT("right") : TEXT("left"), Length);
+	}
+
+	// 4. Otherwise he keeps his angle: on the line from the ball to the goal, set when they can shoot, easy when the ball is far away.
+	FVector Spot = SoccerKeeper::Spot(BallLoc, GoalX);
+	const float BallDist = FVector::Dist2D(BallLoc, FVector(GoalX, 0.f, 0.f));
+	if (bTheirs && BallDist < 1300.f && NearestDist(BallLoc, Places(Mates, false)) > 350.f)
+	{
+		Spot += (BallLoc - Spot) * FVector(0.35f, 0.35f, 0.f); // nobody but him: come out and make the goal small
+	}
+	const bool bDanger = BallDist < DangerRange && !Lead.IsValid();
+	const float Off = FVector::Dist2D(Spot, At);
+	bKeeperMoving = Off > (bKeeperMoving ? 25.f : (bDanger ? 45.f : 140.f)); // with the ball far off he does not follow every touch
+	SetReady(Me, bDanger && !bKeeperMoving);
+	if (bKeeperMoving)
+	{
+		SteerTo(Me, Spot, bTheirs && Off > 400.f, 15.f, 60.f);
+	}
+	FaceTo(Me, bKeeperMoving && Off > 600.f && BallDist > 2500.f ? SteerDir : Facing); // a long way back up the pitch: turn and run
+}
+
+void ASoccerAIController::FaceTo(ASoccerCharacter& Me, const FVector& Look)
+{
+	const float Yaw = Me.GetActorRotation().Yaw;
+	const float Delta = Look.IsNearlyZero() ? 0.f : FMath::FindDeltaAngleDegrees(Yaw, Look.Rotation().Yaw);
+	Me.SetActorRotation(FRotator(0.f, Yaw + EaseTurn(Delta, TurnSpeed, TurnRate, TurnEase, GetWorld()->GetDeltaSeconds()), 0.f));
+}
+
+void ASoccerAIController::SetReady(ASoccerCharacter& Me, bool bWanted)
+{
+	static const FName Slot(TEXT("DefaultSlot")); // under every full-body clip, over the legs of the walk
+	UAnimInstance* Anim = Me.GetBodyMesh()->GetAnimInstance();
+	if (!Anim || !Me.KeeperReadyAnim)
+	{
+		return;
+	}
+	const UAnimMontage* Active = ReadyMontage.Get();
+	const bool bOn = Active && Anim->Montage_IsPlaying(Active);
+	if (bWanted && !bOn && !Anim->IsAnyMontagePlaying())
+	{
+		ReadyMontage = Anim->PlaySlotAnimationAsDynamicMontage(Me.KeeperReadyAnim, Slot, 0.25f, 0.25f, 1.f, 50);
+	}
+	else if (!bWanted && bOn)
+	{
+		Anim->Montage_Stop(0.25f, Active);
+	}
+}
+
+void ASoccerAIController::DropGuard()
+{
+	if (ASoccerCharacter* Me = ReadyMontage.IsValid() ? Cast<ASoccerCharacter>(GetPawn()) : nullptr)
+	{
+		SetReady(*Me, false);
+	}
+}
+
+bool ASoccerAIController::StartSave(ASoccerCharacter& Me, const FVector& Point, float Time)
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	const FVector Off = Point - Me.GetActorLocation();
+	const float Lateral = FVector::DotProduct(Off, Me.GetActorRightVector());
+	const SoccerKeeper::ESave Save = SoccerKeeper::ChooseSave(Lateral, Point.Z);
+	const bool bDive = Save == SoccerKeeper::ESave::DiveLeft || Save == SoccerKeeper::ESave::DiveRight;
+	UAnimMontage* Clip = bDive ? (Save == SoccerKeeper::ESave::DiveRight ? Me.DiveRightMontage : Me.DiveLeftMontage)
+		: (Save == SoccerKeeper::ESave::Scoop ? Me.ScoopMontage : Me.CatchMontage);
+	const float Contact = ASoccerCharacter::GetContactTime(Clip);
+	if (Contact <= 0.f || Time > Contact + 0.05f)
+	{
+		return false; // no clip, or too early: he can still move
+	}
+	float Rate = 1.f, Start = 0.f;
+	ASoccerCharacter::ComputeKickTiming(Contact, FMath::Max(Time, 0.12f), MaxSaveRate, Rate, Start);
+	float Travel = ASoccerCharacter::HoldStill;
+	if (bDive)
+	{
+		// The clip's own travel takes his hands to the ball: stretched or shortened, but no faster than a body can go.
+		const float Reach = FMath::Max(FMath::Abs(Me.GetMontageTravel(Clip, Start).Y - Me.GetMontageTravel(Clip, Contact).Y), 1.f);
+		const float Need = FMath::Clamp(FMath::Abs(Lateral) - ArmReach, 0.f, MaxDivePace * FMath::Max(Time, 0.12f));
+		Travel = FMath::Clamp(Need / Reach, 0.2f, MaxDiveStretch);
+	}
+	SetReady(Me, false);
+	const float Length = Me.PlaySoccerMontage(Clip, Rate, NAME_None, Start, Travel);
+	if (Length <= 0.f)
+	{
+		return false;
+	}
+	bSaving = true;
+	bTouched = false;
+	SavePoint = Point;
+	SaveContact = Now + Time;
+	SaveEnds = Now + (Length - Start) / Rate;
+	SaveLift = FMath::Clamp(Point.Z - (bDive ? 120.f : 175.f), 0.f, 70.f); // up off his feet for a high one
+	TurnSpeed = 0.f;
+	UE_LOG(LogTemp, Display, TEXT("Keeper: %s goes for it with %s, %.0f cm aside, %.0f high, in %.2fs (rate %.2f, travel x%.2f)"), *Me.GetName(), *Clip->GetName(), Lateral, Point.Z, Time, Rate, Travel);
+	return true;
+}
+
+void ASoccerAIController::ReachForSave(ASoccerCharacter& Me, const FVector& BallFrom, const FVector& BallLoc, const FVector& BallVel)
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (bTouched || Ball->IsHeld() || Ball->IsLockedOut(&Me) || Now > SaveContact + 0.3f)
+	{
+		return;
+	}
+	// The ball itself once it is near, the place it will come to before that.
+	const float Left = SaveContact - Now;
+	if (Left > 0.05f && !Ball->Dribbler)
+	{
+		const SoccerKeeper::FCrossing Pass = SoccerKeeper::PredictCrossing(BallLoc, BallVel, Me.GetActorLocation(), BallLoc - Me.GetActorLocation(), Ball->Mesh->GetLinearDamping(), -GetWorld()->GetGravityZ(), 1.5f);
+		if (Pass.bCrosses)
+		{
+			SavePoint = Pass.Point;
+		}
+	}
+	const float In = 1.f - FMath::SmoothStep(0.f, 0.3f, Left);
+	Me.ReachFor(Left > 0.05f ? SavePoint : BallLoc, In, SaveLift * In);
+
+	// No dice: he has it if the ball comes past his hands, and it bounces off him if it hits his body.
+	const USkeletalMeshComponent* Body = Me.GetBodyMesh();
+	auto Touches = [&](std::initializer_list<const TCHAR*> Bones, float Size)
+	{
+		for (const TCHAR* Bone : Bones)
+		{
+			if (SoccerKeeper::DistanceToPath(Body->GetBoneLocation(Bone), BallFrom, BallLoc) < SoccerPitch::BallRestZ + Size) { return true; }
+		}
+		return false;
+	};
+	// A ball he can hold only has to come between his hands; to push one away he must touch it.
+	const float Aside = FVector::DotProduct(BallLoc - Me.GetActorLocation(), Me.GetActorRightVector());
+	const bool bCanHold = SoccerKeeper::CanHold(BallVel.Size(), Aside);
+	bool bHands = Touches({ TEXT("hand_l"), TEXT("hand_r") }, bCanHold ? 38.f : 20.f);
+	if (!bHands)
+	{
+		if (!Touches({ TEXT("head"), TEXT("spine_03"), TEXT("pelvis"), TEXT("calf_l"), TEXT("calf_r"), TEXT("foot_l"), TEXT("foot_r") }, 14.f))
+		{
+			return;
+		}
+		bHands = bCanHold && FMath::Abs(Aside) < 60.f; // straight into his body, with both arms coming round it: he gathers it
+	}
+	bTouched = true;
+	const float GoalX = -AttackSign(Me) * SoccerPitch::HalfLength;
+	const float Lateral = FVector::DotProduct(BallLoc - Me.GetActorLocation(), Me.GetActorRightVector());
+	const bool bHeld = bHands && SoccerKeeper::IsInBox(BallLoc, GoalX) && SoccerKeeper::CanHold(BallVel.Size(), Lateral);
+	UE_LOG(LogTemp, Display, TEXT("Keeper: %s %s it, %.0f cm/s, %.0f cm aside, %.0f high"), *Me.GetName(), bHeld ? TEXT("holds") : (bHands ? TEXT("parries") : TEXT("blocks")), BallVel.Size(), Lateral, BallLoc.Z);
+	if (bHeld)
+	{
+		Ball->HoldBy(&Me);
 	}
 	else
 	{
-		SteerTo(Me, FVector(LineX, TargetY, 0.f), bShot, 20.f);
+		Ball->Kick(SoccerKeeper::ParryVelocity(BallVel, BallLoc, GoalX), &Me);
 	}
+}
 
-	// The ball ignores the Pawn channel, so a save is a code deflection: one roll per shot.
-	if (!bShot)
+void ASoccerAIController::KeeperOnBall(ASoccerCharacter& Me, float GoalX)
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	const float Sign = AttackSign(Me);
+	const FVector At = Me.GetActorLocation(), Upfield(Sign, 0.f, 0.f);
+	SetReady(Me, false);
+	if (Me.IsKickPending())
 	{
-		bSaveRolled = false;
+		return;
 	}
-	else if (!bSaveRolled && FVector::Dist2D(Me.GetActorLocation(), BallLoc) <= SaveReach && BallLoc.Z < 260.f)
+	if (!Ball->IsHeld())
 	{
-		bSaveRolled = true;
-		if (FMath::FRand() < SaveChance)
-		{
-			Ball->Kick(FVector(-Side, FMath::FRandRange(-0.6f, 0.6f), 0.f).GetSafeNormal() * 1400.f, &Me);
-		}
+		Me.Pass(Upfield); // at his feet, outside the box: clear it; Pass looks for a team-mate in the way
+		return;
 	}
+	if (HoldUntil < 0.f)
+	{
+		HoldUntil = Now + FMath::FRandRange(1.3f, 2.2f);
+	}
+	// Up, a few steps out with his head up, then to a free man.
+	const TArray<FVector> MatesAt = Places(Mates, false), FoesAt = Places(Foes, false);
+	const int32 Free = ChoosePass(At, Sign, MatesAt, FoesAt, 150.f);
+	const FVector Look = MatesAt.IsValidIndex(Free) ? (MatesAt[Free] - At).GetSafeNormal2D() : Upfield;
+	if (Now < HoldUntil || (Free == INDEX_NONE && Now < HoldUntil + 2.f))
+	{
+		const FVector Walk(GoalX + Sign * 480.f, FMath::Clamp(At.Y, -250.f, 250.f), 0.f);
+		SteerTo(Me, Walk, false, 60.f);
+		FaceTo(Me, Look);
+		return;
+	}
+	Me.Pass(Look);
 }

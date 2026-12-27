@@ -14,6 +14,9 @@ namespace SoccerPitch
 	constexpr float GoalHalfWidth = 366.f;
 	constexpr float GoalHeight = 244.f;
 	constexpr float BallRestZ = 25.f;
+	/** The painted penalty area: from the goal line, and either side of the middle (Tools/ue_build_match_art.py). */
+	constexpr float BoxDepth = 1000.f;
+	constexpr float BoxHalfWidth = 1150.f;
 	/** The centre spot is the world origin (the pitch is centred on it). */
 	inline const FVector CentreSpot = FVector(0.f, 0.f, BallRestZ);
 }

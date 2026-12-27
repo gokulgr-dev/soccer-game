@@ -1,4 +1,6 @@
 #include "SoccerGameMode.h"
+#include "SoccerLighting.h"
+#include "Replay/SoccerReplay.h"
 #include "SoccerGameState.h"
 #include "SoccerCharacter.h"
 #include "SoccerBall.h"
@@ -48,6 +50,7 @@ ASoccerGameMode::ASoccerGameMode()
 	RefereeClass = Ref.Class;
 	Fouls = CreateDefaultSubobject<USoccerFoulComponent>(TEXT("Fouls"));
 	Confrontation = CreateDefaultSubobject<USoccerConfrontationComponent>(TEXT("Confrontation"));
+	Replay = CreateDefaultSubobject<USoccerReplayComponent>(TEXT("Replay"));
 	SetPiece = CreateDefaultSubobject<USoccerSetPieceComponent>(TEXT("SetPiece"));
 }
 
@@ -197,6 +200,7 @@ void ASoccerGameMode::EndFoulStoppage()
 		UE_LOG(LogTemp, Warning, TEXT("SoccerGameMode: the free kick hung, play goes on without it"));
 		SetPiece->Stop();
 	}
+	Replay->Reset(); // everybody has been put in place for it: a replay must not run across that
 	FoulGraceUntil = GetWorld()->GetTimeSeconds() + Fouls->GetRules().RestartGraceSeconds;
 	GS->SetMatchPhase(EMatchPhase::Playing);
 	int32 Cats = 0, Ducks = 0; // after a send-off a side is a player short
@@ -321,6 +325,7 @@ ASoccerGameState* ASoccerGameMode::GetSoccerState() const
 void ASoccerGameMode::StartPlay()
 {
 	SpawnTeams(); // no-op when the first player already triggered it
+	FSoccerLook().Apply(GetWorld());
 	Super::StartPlay();
 	GetWorld()->SpawnActor<ASoccerCrowdManager>(); // before StartMatch so it hears the first Kickoff event
 	StartMatch();
@@ -344,6 +349,7 @@ void ASoccerGameMode::StartMatch()
 		return;
 	}
 	GetWorldTimerManager().ClearTimer(PhaseTimer);
+	Replay->Stop();
 	EndGoalMoment();
 	SetSidesSwapped(false);
 	GS->CatsScore = 0;
@@ -438,6 +444,7 @@ void ASoccerGameMode::OnGoalScored(ETeam Team, FVector Location)
 		return; // ignore the ball rolling around in the net after a goal, during a restart, after the whistle or once it is out
 	}
 	GS->AddGoal(Team);
+	Replay->MarkGoal();
 	GS->BroadcastMatchEvent(EMatchEvent::Goal, Location);
 	GS->SetMatchPhase(EMatchPhase::Kickoff); // no play until the kickoff after the celebration
 
@@ -481,15 +488,19 @@ void ASoccerGameMode::OnGoalScored(ETeam Team, FVector Location)
 
 void ASoccerGameMode::KickoffAfterGoal()
 {
-	// Replay goes here (SEN-182): the celebration is over, nobody has moved to the kickoff yet, and both ways out (time up and
-	// SkipGoalMoment) come through this function. Play it, then run the two lines below.
+	// The celebration is over (watched or skipped): the replay, which comes back here when it is over itself.
+	if (Replay->Start(LastScorer.Get()))
+	{
+		return;
+	}
+	Replay->Stop();
 	EndGoalMoment();
 	StartKickoff(PendingKickoffTeam);
 }
 
 void ASoccerGameMode::EndGoalMoment()
 {
-	if (IsCelebrating())
+	if (Confrontation->IsCelebrating())
 	{
 		Confrontation->EndCelebration();
 		UGameplayStatics::SetGlobalTimeDilation(this, 1.f);
@@ -498,12 +509,12 @@ void ASoccerGameMode::EndGoalMoment()
 
 bool ASoccerGameMode::IsCelebrating() const
 {
-	return Confrontation && Confrontation->IsCelebrating();
+	return (Confrontation && Confrontation->IsCelebrating()) || (Replay && Replay->IsPlaying());
 }
 
 bool ASoccerGameMode::CanSkipGoalMoment() const
 {
-	return IsCelebrating() && GetWorld()->GetRealTimeSeconds() - GoalRealTime >= GoalSkipAfterSeconds;
+	return Replay->IsShowing() || (Confrontation->IsCelebrating() && !Replay->IsPlaying() && GetWorld()->GetRealTimeSeconds() - GoalRealTime >= GoalSkipAfterSeconds);
 }
 
 bool ASoccerGameMode::SkipGoalMoment()
@@ -511,6 +522,11 @@ bool ASoccerGameMode::SkipGoalMoment()
 	if (!CanSkipGoalMoment())
 	{
 		return false;
+	}
+	if (Replay->IsPlaying())
+	{
+		Replay->Finish();
+		return true;
 	}
 	GetWorldTimerManager().ClearTimer(PhaseTimer);
 	KickoffAfterGoal();
@@ -566,6 +582,7 @@ void ASoccerGameMode::ResetPositions()
 		return; // test maps keep their hand-placed characters
 	}
 	const ASoccerGameState* GS = GetSoccerState();
+	Replay->Reset();
 	Ball->Release();
 	Ball->SetActorLocation(SoccerPitch::CentreSpot, false, nullptr, ETeleportType::TeleportPhysics);
 	Ball->Mesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
@@ -708,7 +725,7 @@ void ASoccerGameMode::Tick(float DeltaSeconds)
 			bDebugShots = GetWorld()->GetTimeSeconds() < DebugShotsEndTime;
 		}
 	}
-	if (IsCelebrating())
+	if (Confrontation->IsCelebrating())
 	{
 		UGameplayStatics::SetGlobalTimeDilation(this, ComputeSlowMotion(Confrontation->GetCelebrationTime(), GoalSlowMotionSeconds, GoalSlowMotion));
 	}

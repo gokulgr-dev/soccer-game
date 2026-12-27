@@ -48,6 +48,7 @@ private:
 	void DrawControlledMarker(float Now);
 	void DrawBars();
 	void DrawGoalBanner(float Now);
+	void DrawReplay();
 	void DrawKickoff(float Now);
 	void DrawIntro(float Now);
 	void DrawHalfTime();

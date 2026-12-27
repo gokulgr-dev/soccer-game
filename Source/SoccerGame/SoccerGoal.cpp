@@ -7,6 +7,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Replay/SoccerReplay.h"
 #include "SoccerBall.h"
 #include "SoccerGameMode.h"
 #include "TimerManager.h"
@@ -209,6 +210,30 @@ void ASoccerGoal::Tick(float DeltaSeconds)
 	const bool bNear = Now.Size() < 900.f;
 	// A longer jump than any shot makes in a frame is a restart putting the ball elsewhere.
 	const bool bTeleported = bHasLastBall && FVector::Dist(Now, LastBall) > FMath::Max(6000.f * DeltaSeconds, 150.f);
+	const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	if (Mode && Mode->Replay && Mode->Replay->IsShowing())
+	{
+		// The ball goes where it went: the net only shows how deep it lies in it.
+		for (FSoccerNetContact& Contact : Contacts) { Contact = FSoccerNetContact(); }
+		float Deepest = 0.f;
+		for (int32 i = 0; bNear && Now.X < BallRadius && i < NumPanels; ++i)
+		{
+			const float Depth = Panels[i].Out * (Now[Panels[i].Axis] - Panels[i].Plane) + BallRadius;
+			if (Depth > Deepest && Depth < 150.f)
+			{
+				Deepest = Depth;
+				FVector Centre = Now;
+				Centre[Panels[i].Axis] = Panels[i].Plane;
+				Bulge = { Centre, PanelOut(i), Depth, 0.f };
+			}
+		}
+		if (Deepest <= 0.f) { Bulge.Step(NetSwayRate * 1.4f, 0.35f, DeltaSeconds); }
+		LastBall = Now;
+		bHasLastBall = Ball.IsValid();
+		Sway.Step(NetSwayRate, NetSwayDamping, DeltaSeconds);
+		UpdateNetMaterial();
+		return;
+	}
 	if (!bNear || !bHasLastBall || bTeleported)
 	{
 		for (FSoccerNetContact& Contact : Contacts) { Contact = FSoccerNetContact(); }

@@ -68,6 +68,14 @@ bool FSoccerCutCameraTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("A goal has its own shots (SoccerGame.Goal.Cameras), not this cut"), ASoccerPlayerController::ComputeCut(EMatchEvent::Goal, FVector(SoccerPitch::HalfLength, 100.f, 50.f), Pos, Look));
 
 	const FVector Player(500.f, 200.f, 0.f);
+	for (const float Side : { 1.f, -1.f })
+	{
+		const FVector Ref(500.f, 300.f, 92.f), Off(690.f, 300.f, 92.f);
+		ASoccerPlayerController::ComputeCardShot(Ref, Off, false, Side, 0.f, Pos, Look);
+		TestTrue(TEXT("The card shot is behind the offender, lower than the face it looks up at"), Pos.X > Off.X + 100.f && Pos.Z < Look.Z && FMath::Sign(Pos.Y - Ref.Y) == Side);
+		ASoccerPlayerController::ComputeCardShot(Ref, Off, true, Side, 1.f, Pos, Look);
+		TestTrue(TEXT("The second one looks the other way, from the same side"), Pos.X < Off.X - 100.f && FMath::Sign(Pos.Y - Ref.Y) == Side && FVector::Dist2D(Look, Off) < 1.f);
+	}
 	TestTrue(TEXT("A card has a cut"), ASoccerPlayerController::ComputeCut(EMatchEvent::Card, Player, Pos, Look));
 	TestTrue(TEXT("Card camera is within 6 m of the player"), FVector::Dist(Pos, Player) < 600.f);
 

@@ -45,7 +45,7 @@ public:
 
 	/** The referee stops this far from the offender (cm). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee", meta = (ClampMin = "0"))
-	float ApproachDistance = 150.f;
+	float ApproachDistance = 190.f;
 
 	/** Gaits (cm/s): he walks for small moves, jogs for middling ones and sprints only when play has left him behind. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee|Movement")
@@ -76,6 +76,8 @@ public:
 	void OnCardRaised();
 
 	bool IsCarding() const { return State != EState::Following; }
+	/** Seconds since the card went up; -1 while it is not up. */
+	float GetCardUpSeconds() const;
 
 	/** Free kick: he goes to Spot and watches Look, until FollowPlay. A card he is still showing comes first. */
 	void StandAt(const FVector& Spot, const FVector& Look);
@@ -130,6 +132,8 @@ private:
 	float ShowEnd = 0.f;
 	float MontageEnd = 0.f;
 	bool bRaised = false;
+	float RaisedAt = 0.f;
+	bool bReacted = false; // the carded player has answered
 	float Speed = 0.f;            // what he is doing now; ramps, never jumps
 	bool bMoving = false;
 	bool bFacingRun = false;      // a long run: he turns and runs; short of that he keeps facing the ball

@@ -11,6 +11,7 @@ class ASoccerCharacter;
 class ASoccerReferee;
 class USoccerFoulComponent;
 class USoccerConfrontationComponent;
+class USoccerReplayComponent;
 class USoccerSetPieceComponent;
 class ASoccerBall;
 class ASoccerGameState;
@@ -124,6 +125,10 @@ public:
 	/** Red-card confrontation, goal celebrations and the taunt (SEN-114). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Rules")
 	TObjectPtr<USoccerConfrontationComponent> Confrontation;
+
+	/** Records play and shows a goal again after the celebration. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer")
+	TObjectPtr<USoccerReplayComponent> Replay;
 
 	/** Walks everyone to his place after a foul and runs the free kick. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Rules")
@@ -259,7 +264,10 @@ protected:
 	void StartKickoff(ETeam KickingTeam);
 	UFUNCTION()
 	void BeginPlaying();
+	// The replay ends the celebration behind its wipe, and comes back for the kickoff.
+	friend class USoccerReplayComponent;
 	UFUNCTION()
+
 	void KickoffAfterGoal();
 	/** Gives the players and the clock back after a goal moment. Safe to call when there is none. */
 	void EndGoalMoment();

@@ -2,6 +2,8 @@
 #include "SoccerPlayerController.h"
 #include "SoccerCharacter.h"
 #include "SoccerBall.h"
+#include "Confrontation/SoccerConfrontationComponent.h"
+#include "Replay/SoccerReplay.h"
 #include "SoccerGameState.h"
 #include "SoccerGameMode.h"
 #include "AI/SoccerFormation.h"
@@ -191,7 +193,8 @@ void ASoccerHUD::DrawHUD()
 		return;
 	}
 	const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
-	if (!Mode || !Mode->IsCelebrating()) // a goal is watched, not played
+	const ASoccerPlayerController* Viewer = Cast<ASoccerPlayerController>(GetOwningPlayerController());
+	if ((!Mode || !Mode->IsCelebrating()) && !(Viewer && Viewer->IsCardViewOn())) // a goal and a card are watched, not played
 	{
 		DrawMinimap();
 		DrawControlledMarker(Now);
@@ -211,6 +214,7 @@ void ASoccerHUD::DrawHUD()
 	DrawIntro(Now);
 	DrawKickoff(Now);
 	DrawGoalBanner(Now);
+	DrawReplay();
 }
 
 // ---------------------------------------------------------------- scoreboard
@@ -521,7 +525,7 @@ void ASoccerHUD::DrawGoalBanner(float Now)
 {
 	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
 	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
-	if (!GM || !GM->IsCelebrating())
+	if (!GM || !GM->Confrontation->IsCelebrating())
 	{
 		return;
 	}
@@ -543,6 +547,39 @@ void ASoccerHUD::DrawGoalBanner(float Now)
 		Label(FString::Printf(TEXT("%s / %s   SKIP"), *ASoccerPlayerController::GetPromptLabel(PC->MappingContext, PC->PassAction, false).ToString(),
 			*ASoccerPlayerController::GetPromptLabel(PC->MappingContext, PC->PassAction, true).ToString()), 1860.f, DH - 90.f, 24.f, Muted, 2);
 	}
+}
+
+void ASoccerHUD::DrawReplay()
+{
+	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	if (!GM || !GM->Replay)
+	{
+		return;
+	}
+	const FLinearColor Col = TeamColor(GoalTeam);
+	const float DH = Canvas->ClipY / S;
+	if (GM->Replay->IsShowing())
+	{
+		Slab(60.f, 150.f, 220.f, 50.f, 14.f, WithAlpha(Scaled(Col, 1.05f), 0.95f), WithAlpha(Scaled(Col, 0.55f), 0.95f));
+		Label(TEXT("REPLAY"), 172.f, 159.f, 32.f, White, 1);
+		if (const ASoccerPlayerController* PC = Cast<ASoccerPlayerController>(GetOwningPlayerController()))
+		{
+			Label(FString::Printf(TEXT("%s / %s   SKIP"), *ASoccerPlayerController::GetPromptLabel(PC->MappingContext, PC->PassAction, false).ToString(),
+				*ASoccerPlayerController::GetPromptLabel(PC->MappingContext, PC->PassAction, true).ToString()), 1860.f, DH - 90.f, 24.f, Muted, 2);
+		}
+	}
+	const float Wipe = GM->Replay->GetWipe();
+	if (Wipe <= 0.f)
+	{
+		return;
+	}
+	// A slanting panel in the scorers' colour crosses the screen from left to right; behind it the picture changes.
+	const float Wide = 1920.f + 2.f * OffX / S, Slant = 420.f, Panel = Wide + 2.f * Slant;
+	const float X = -OffX / S - Slant + (Wipe - 1.f) * (Panel + Slant + 160.f);
+	Slab(X - 70.f, 0.f, 90.f, DH, Slant, White, Muted);
+	Slab(X, 0.f, Panel, DH, Slant, WithAlpha(Scaled(Col, 1.f), 1.f), WithAlpha(Scaled(Col, 0.35f), 1.f));
+	Slab(X + Panel - 10.f, 0.f, 70.f, DH, Slant, White, Muted);
+	Label(GoalTeam == ETeam::Cat ? TEXT("CATSTANBUL") : TEXT("DUBLIN DUCKS"), X + Panel * 0.5f, DH * 0.5f - 80.f, 150.f, White, 1);
 }
 
 void ASoccerHUD::DrawHalfTime()

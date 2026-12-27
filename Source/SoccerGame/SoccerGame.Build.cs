@@ -9,7 +9,7 @@ public class SoccerGame : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new[] { "RenderCore", "RHI" }); // SoccerDebugPerf frame/GPU timings
 		PublicDependencyModuleNames.AddRange(new[] {
 			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput",
-			"AnimGraphRuntime", "AIModule", "GameplayTasks", "StateTreeModule", "GameplayStateTreeModule", "MotionWarping", "UMG"
+			"AnimGraphRuntime", "AnimationCore", "AIModule", "GameplayTasks", "StateTreeModule", "GameplayStateTreeModule", "MotionWarping", "UMG"
 		});
 	}
 }
