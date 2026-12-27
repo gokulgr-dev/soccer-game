@@ -13,6 +13,7 @@ Units: mesh units inside, game cm and cm/s in the tables (the Cat is shown at 2.
 import json
 import os
 import sys
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 
@@ -25,10 +26,10 @@ SPEED = {"Walk": 150, "Run": 380, "Sprint": 600}
 CYCLE = {"Cat": {"Walk": .60, "Run": .46, "Sprint": .40}, "Duck": {"Walk": .84, "Run": .56, "Sprint": .45}}  # s per two steps
 # shot, frames its travel is measured over, first frame and length of the cycle, style
 FORWARD = {
-    ("Cat", "Walk"): ("AS_Cat_Walk", None, 0, None, dict(hop=1.2, arms=1.5, lean=3, roll=2.5, sway=1.0)),
-    ("Cat", "Run"): ("AS_Cat_SH14_Cat_r1", (12, 38), 26, 12, dict(bob=1.5, hop=2.5, arms=1.35, lean=-6, look=6)),
-    ("Cat", "Sprint"): ("AS_Cat_SH01_Cat_r0", (287, 332), 287, 22, dict(reach=1.1, hop=2., lean=-10, look=4)),
-    ("Duck", "Walk"): ("AS_Duck_SH38_Duck", (28, 58), 30, 28, dict(roll=8, sway=6, armout=14, arms=1.3, hop=1., width=3)),
+    ("Cat", "Walk"): ("AS_Cat_Walk", None, 0, None, dict(hop=1.8, arms=1.5, lean=-3, roll=3.5, sway=1.6, pump=20, twist=9, high=1.35, armout=5, look=3)),
+    ("Cat", "Run"): ("AS_Cat_SH14_Cat_r1", (12, 38), 26, 12, dict(bob=1.5, hop=4, arms=1.35, lean=-15, look=2, pump=16, twist=8, high=1.35, reach=1.1)),
+    ("Cat", "Sprint"): ("AS_Cat_SH01_Cat_r0", (287, 332), 287, 22, dict(reach=1.1, hop=3., lean=-14, look=4, pump=10, twist=6, high=1.15)),
+    ("Duck", "Walk"): ("AS_Duck_SH38_Duck", (28, 58), 30, 28, dict(roll=8, sway=6, armout=16, arms=1.3, hop=1.6, width=3, pump=20, twist=8, high=1.25, elbow=12)),
     ("Duck", "Run"): ("AS_Duck_SH18_Duck", (21, 90), 45, 11.5, dict(roll=6, sway=4, armout=-6, arms=.55, elbow=45, hop=1.5, width=2)),
     ("Duck", "Sprint"): ("AS_Duck_SH18_Duck", (21, 90), 57, 11.3, dict(reach=1.05, lean=5, look=12, roll=4.5, sway=2.5, armout=-4, arms=.65, elbow=40, hop=2, width=1)),
 }
@@ -172,9 +173,11 @@ def face_ahead(shot, lt, lq, keep):
 
 
 def build(shot, start, length, speed, secs, head=0., turn=False, duty=.3, drop=0., reach=1., bob=1., hop=0., roll=0., sway=0.,
-          width=0., lean=0., look=0., arms=1., armout=0., elbow=0., aside=.2):
+          width=0., lean=0., look=0., arms=1., armout=0., elbow=0., aside=.2,
+          pump=0., twist=0., high=1.):
     """One loop. head: travel direction, deg, + = right. turn: the hips face the travel and the chest stays forward.
-    duty: part of the cycle a foot is down. drop, hop, sway, width: cm. roll, lean, look (head up), armout, elbow (more bend): deg. reach, bob, arms, aside (looking sideways): times the shot's own."""
+    duty: part of the cycle a foot is down. drop, hop, sway, width: cm. roll, lean, look (head up), armout, elbow (more bend): deg. reach, bob, arms, aside (looking sideways): times the shot's own.
+    pump: the arms swing this many deg more from the shoulder, against the legs. twist: the shoulders turn with them, the hips the other way, deg. high: times the shot's own foot lift."""
     k, ix, par, n = shot.k, shot.ix, shot.par, 2 * int(round(secs * FPS / 2))  # even: the engine resamples to 30 fps
     pt, pq, lt, lq = shot.cycle(start, length or shot.last, n)
     mean = pt[:-1].mean(0)  # the capsule moves steadily: keep only part of the shot's own surge and sway
@@ -215,6 +218,12 @@ def build(shot, start, length, speed, secs, head=0., turn=False, duty=.3, drop=0
         pq = qmul(qaxis(Y, left * roll), pq)
         for bone in ("spine_01", "spine_03", "spine_05"):
             turn_bone(bone, Y, -left * roll * .55)
+    swing = np.sin(step)  # 1 = the left arm is in front, and the right foot
+    if twist:
+        pq = qmul(qaxis(Z, -swing * twist * .5), pq)
+        for bone in ("spine_01", "spine_03", "spine_05"):
+            turn_bone(bone, Z, swing * twist * .5)
+        turn_bone("neck_01", Z, -swing * twist)
     if turn:
         for bone in ("spine_01", "spine_02", "spine_03", "spine_04"):
             turn_bone(bone, Z, -head / 4)
@@ -239,6 +248,11 @@ def build(shot, start, length, speed, secs, head=0., turn=False, duty=.3, drop=0
             axis = d[:, :3] / np.maximum(np.linalg.norm(d[:, :3], axis=1, keepdims=True), 1e-6)
             lq[:, ix[bone]] = qmul(m, np.concatenate([np.sin(angle * arms / 2)[:, None] * axis, np.cos(angle * arms / 2)[:, None]], 1))
 
+    if pump:  # the forearm follows on: it folds in front and hangs behind
+        for s, way in (("l", swing), ("r", -swing)):
+            turn_bone("upperarm_" + s, X, way * pump)
+            turn_bone("lowerarm_" + s, X, np.maximum(way, 0) * pump * .6)
+
     if elbow:  # the retarget to the Duck's longer arm straightens its elbow
         T = pose()[0]
         for s in "lr":
@@ -256,6 +270,7 @@ def build(shot, start, length, speed, secs, head=0., turn=False, duty=.3, drop=0
         ball = T[:, ba] - hips * np.array([1, 1, 0.])
         ball = ball + np.outer((ball @ ahead) * (reach - 1), ahead)
         ball[:, 0] += out * width / k
+        ball[:, 2] = floor + (ball[:, 2] - floor) * np.where(ball[:, 2] > floor, high, 1.)
         rel = (phase * secs - mid[s] / n * secs + secs / 2) % secs - secs / 2  # s from this foot's mid-stance
         w = 1 - smooth(np.abs(rel), half, half + (secs / 2 - half) * .75)
         under = ball[mid[s]]
@@ -347,14 +362,19 @@ def table():
             yield char, gait, suffix, "AS_%s_%s" % (char, clip), None, 0, None, secs, style
 
 
+def make(row):
+    char, gait, suffix, clip, span, start, length, secs, style = row
+    shot = Shot(clip, span)
+    return (shot,) + fit(shot, start, length, SPEED[gait], secs, gait == "Walk", **style)
+
+
 def main():
-    want, made, shots = sys.argv[1:], [], {}
-    for char, gait, suffix, clip, span, start, length, secs, style in table():
+    want, made = sys.argv[1:], []
+    rows = [r for r in table() if not want or any(w in "%s_%s%s" % r[:3] for w in want)]
+    with ProcessPoolExecutor(min(6, os.cpu_count() or 1)) as pool:
+        results = list(pool.map(make, rows))
+    for (char, gait, suffix, clip, span, start, length, secs, style), (shot, out, duty, drop) in zip(rows, results):
         name = "%s_%s%s" % (char, gait, suffix)
-        if want and not any(w in name for w in want):
-            continue
-        shot = shots.setdefault((clip, span), Shot(clip, span))
-        out, duty, drop = fit(shot, start, length, SPEED[gait], secs, gait == "Walk", **style)
         assert all(.85 < s < 1.1 for s in out["slip"]), (name, out["slip"])
         assert np.abs(out["hips"][:, :2]).max() < 15, (name, "hips leave the capsule", np.abs(out["hips"][:, :2]).max(0))
         print("%-16s %.2f s, foot down %.0f%%, crouch %d cm, planted foot at %.2f / %.2f of ground speed, hips %.0f..%.0f cm high" % (
