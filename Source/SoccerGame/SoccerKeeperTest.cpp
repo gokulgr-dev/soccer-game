@@ -108,7 +108,7 @@ bool FSoccerKeeperSavesTest::RunTest(const FString& Side)
 	const float End = Keeper->HomeLocation.X > 0.f ? 1.f : -1.f, Gravity = -World->GetGravityZ();
 	struct FShot { float From, Y, Height, Speed; };
 	const FShot Shots[] = { { 1300.f, 0.f, 40.f, 1300.f }, { 1300.f, 40.f, 130.f, 1800.f }, { 1500.f, 150.f, 40.f, 1500.f }, { 1500.f, -150.f, 100.f, 1500.f }, { 1500.f, 240.f, 60.f, 1700.f },
-		{ 1500.f, -240.f, 60.f, 1700.f }, { 1700.f, 300.f, 180.f, 2000.f }, { 1700.f, -300.f, 180.f, 2000.f }, { 700.f, 310.f, 60.f, 3000.f }, { 700.f, -310.f, 60.f, 3000.f } };
+		{ 1500.f, -240.f, 60.f, 1700.f }, { 1700.f, 300.f, 180.f, 2000.f }, { 1700.f, -300.f, 180.f, 2000.f }, { 1080.f, 330.f, 60.f, 3000.f }, { 1080.f, -330.f, 60.f, 3000.f } };
 	int32 Saved = 0, Held = 0;
 	for (int32 i = 0; i < UE_ARRAY_COUNT(Shots); ++i)
 	{

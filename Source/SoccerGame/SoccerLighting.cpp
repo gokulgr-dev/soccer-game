@@ -46,6 +46,7 @@ bool FSoccerLook::Apply(UWorld* World) const
 		Light->SetMobility(EComponentMobility::Movable);
 		Light->SetAtmosphereSunLight(false);
 		Light->SetCastShadows(false);
+		Light->SetForwardShadingPriority(-1); // the sun is the one for grass blades, glass and fog
 		Light->SetSpecularScale(0.3f);
 		Light->SetIntensity(Fill);
 		Light->SetLightColor(FLinearColor(0.72f, 0.85f, 1.f));

@@ -91,7 +91,7 @@ def contact(rows, how):
     if how == "close":  # the hands come together in front of him
         return min(early, key=lambda r: dist(r[1], r[2]) - 0.5 * (mid(r)[0] - r[3][0]))[0]
     speed = [(dist([p - h for p, h in zip(b[2], b[3])], [p - h for p, h in zip(a[2], a[3])]), b[0]) for a, b in zip(early, early[1:])]
-    return max(speed)[1]
+    return max(speed)[1] - 0.1  # it leaves the hand on the way up to that, not after
 
 
 for ch, (mesh_path, scale) in MESH.items():

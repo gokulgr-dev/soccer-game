@@ -147,6 +147,10 @@ void ASoccerPlayerController::BeginPlay()
 				PromptsWidget = Widget;
 				FillConfrontationLabels();
 			}
+			else
+			{
+				CardWidget = Widget;
+			}
 		}
 	}
 
@@ -914,6 +918,7 @@ void ASoccerPlayerController::PlayerTick(float DeltaTime)
 	TickAutoSwitch();
 	TickGoalShots(DeltaTime);
 	TickCardShots();
+	TickDebugStage(DeltaTime);
 	TickDebugCuts();
 	TickFreeKick(DeltaTime);
 	UpdateCamera(DeltaTime, false);
@@ -975,6 +980,90 @@ void ASoccerPlayerController::SoccerDebugLook()
 {
 	DebugLookTime = 0.f;
 	SetDebugAIEnabled(false);
+}
+
+void ASoccerPlayerController::SoccerDebugKeeper(const FString& Side)
+{
+	StageKind = Side.ToLower() == TEXT("cat") ? -1 : 1; // the sign is only which team
+	StageStep = -1;
+	StageTime = 0.f;
+}
+
+void ASoccerPlayerController::SoccerDebugSkills(const FString& Side)
+{
+	StageKind = Side.ToLower() == TEXT("cat") ? -2 : 2;
+	StageStep = -1;
+	StageTime = 0.f;
+}
+
+void ASoccerPlayerController::TickDebugStage(float DeltaTime)
+{
+	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
+	if (!StageKind || !GS || GS->MatchPhase != EMatchPhase::Playing)
+	{
+		return;
+	}
+	TActorIterator<ASoccerBall> Ball(GetWorld());
+	const ETeam Team = StageKind < 0 ? ETeam::Cat : ETeam::Duck;
+	const bool bKeeper = FMath::Abs(StageKind) == 1;
+	if (!StageActor.IsValid())
+	{
+		// Everybody else stands still, out of the picture.
+		int32 Row = 0;
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+		{
+			if (It->bIsReferee) { continue; }
+			if (!StageActor.IsValid() && It->Team == Team && (It->FormationRole == EFormationRole::Keeper) == bKeeper && !It->IsPlayerControlled())
+			{
+				StageActor = *It;
+				if (!bKeeper && It->GetController()) { It->GetController()->SetActorTickEnabled(false); }
+				continue;
+			}
+			if (It->GetController() && !It->IsPlayerControlled()) { It->GetController()->SetActorTickEnabled(false); }
+			It->SetActorLocation(FVector(-1200.f + 300.f * Row++, 1700.f, It->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+		}
+	}
+	ASoccerCharacter* Me = StageActor.Get();
+	if (!Me || !Ball) { return; }
+	StageTime += DeltaTime;
+	bCameraParked = true;
+	if (bKeeper)
+	{
+		const float End = Me->HomeLocation.X > 0.f ? 1.f : -1.f, GoalX = End * SoccerPitch::HalfLength;
+		const FVector Lens(GoalX - End * 800.f, -560.f, 190.f), Aim(GoalX - End * 170.f, 0.f, 95.f);
+		ParkedCamera = FTransform((Aim - Lens).Rotation(), Lens);
+		static const FVector Shots[] = { { 0.f, 40.f, 1300.f }, { 60.f, 130.f, 1700.f }, { 170.f, 40.f, 1500.f }, { -170.f, 110.f, 1500.f }, { 250.f, 60.f, 1700.f },
+			{ -250.f, 60.f, 1700.f }, { 290.f, 180.f, 1900.f }, { -290.f, 180.f, 1900.f }, { 30.f, 190.f, 1700.f }, { -40.f, 25.f, 900.f } }; // aside, high, cm/s
+		constexpr float Gap = 4.5f;
+		const int32 Step = FMath::FloorToInt(StageTime / Gap);
+		if (Step == StageStep || Step >= UE_ARRAY_COUNT(Shots)) { return; }
+		StageStep = Step;
+		const FVector From(GoalX - End * 1600.f, 150.f, SoccerPitch::BallRestZ), To(GoalX, Shots[Step].X, Shots[Step].Y);
+		const float Flight = FVector::Dist2D(From, To) / Shots[Step].Z, Gravity = -GetWorld()->GetGravityZ();
+		Ball->Release();
+		Ball->SetActorLocation(From, false, nullptr, ETeleportType::TeleportPhysics);
+		Ball->Kick((To - From).GetSafeNormal2D() * Shots[Step].Z + FVector(0.f, 0.f, (To.Z - From.Z) / Flight + 0.5f * Gravity * Flight), nullptr);
+		UE_LOG(LogSoccerInput, Display, TEXT("Stage: shot %d, %.0f aside, %.0f high"), Step, Shots[Step].X, Shots[Step].Y);
+		return;
+	}
+	const FVector Lens = Me->GetActorLocation() + FVector(60.f, -430.f, 25.f);
+	ParkedCamera = FTransform(FRotator(-7.f, 90.f, 0.f), Lens);
+	constexpr float Gap = 2.6f;
+	const int32 Step = FMath::FloorToInt(StageTime / Gap);
+	if (Step != StageStep)
+	{
+		StageStep = Step;
+		Me->SetActorLocationAndRotation(FVector(-600.f, 0.f, Me->GetActorLocation().Z), FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+		Ball->Release();
+		Ball->SetActorLocation(Me->GetActorLocation() * FVector(1.f, 1.f, 0.f) + FVector(80.f, 0.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+		Ball->AttachToDribbler(Me);
+	}
+	const float In = FMath::Fmod(StageTime, Gap);
+	static const ESoccerSkill Moves[] = { ESoccerSkill::StepOver, ESoccerSkill::DragBack, ESoccerSkill::BallRoll };
+	const ESoccerSkill Skill = Moves[Step / 2 % 3];
+	const float Side = Step % 2 ? -1.f : 1.f;
+	if (In > 1.1f && In - DeltaTime <= 1.1f) { Me->TrySkill(Skill, Side); }
+	Me->AddMovementInput(In < 1.1f ? FVector::ForwardVector : SoccerSkill::Exit(Skill, Side), 1.f);
 }
 
 void ASoccerPlayerController::TickDebugLook(float DeltaTime)
@@ -1462,14 +1551,14 @@ void ASoccerPlayerController::ComputeCardShot(const FVector& Referee, const FVec
 	const float Ground = Referee.Z - 92.f; // capsule centre to grass
 	if (bReverse)
 	{
-		// Past the referee's side to the offender's face.
-		OutPosition = Referee + Across * 105.f - Along * (30.f - 45.f * Push);
-		OutPosition.Z = Ground + 150.f;
-		OutLookAt = FVector(Offender.X, Offender.Y, Ground + 140.f);
+		// Past the referee's shoulder to the offender's face.
+		OutPosition = Referee + Across * 95.f - Along * (170.f - 45.f * Push);
+		OutPosition.Z = Ground + 165.f;
+		OutLookAt = FVector(Offender.X, Offender.Y, Ground + 135.f);
 		return;
 	}
 	// Low, behind the offender's shoulder, looking up: the arm and the card go up against the sky.
-	OutPosition = Offender + Along * (165.f - 35.f * Push) + Across * 120.f;
+	OutPosition = Offender + Along * (235.f - 45.f * Push) + Across * 130.f;
 	OutPosition.Z = Ground + 105.f;
 	OutLookAt = FVector(Referee.X, Referee.Y, Ground + 190.f) + Across * 25.f;
 }
@@ -1487,6 +1576,8 @@ void ASoccerPlayerController::StartCardShots(ASoccerReferee* Referee, ASoccerCha
 	GoalShot = EGoalShot::None;
 	bCardReverse = false;
 	CardShotStart = -1.f;
+	if (PromptsWidget) { PromptsWidget->SetRenderOpacity(0.f); }
+	if (CardWidget) { CardWidget->SetRenderTranslation(FVector2D(0.f, 330.f)); } // below the card and the face, not over them
 	TickCardShots();
 }
 
@@ -1501,6 +1592,10 @@ void ASoccerPlayerController::TickCardShots()
 	if (!Offender || !Referee->IsCarding() || !CutCamera)
 	{
 		CardReferee = nullptr;
+		for (const TWeakObjectPtr<ASoccerCharacter>& Who : CardHidden) { if (Who.IsValid()) { Who->SetActorHiddenInGame(false); } }
+		CardHidden.Reset();
+		if (PromptsWidget) { PromptsWidget->SetRenderOpacity(1.f); }
+		if (CardWidget) { CardWidget->SetRenderTranslation(FVector2D::ZeroVector); }
 		EndCinematic();
 		return;
 	}
@@ -1534,6 +1629,14 @@ void ASoccerPlayerController::TickCardShots()
 	ComputeCardShot(R, O, bReverse, CardShotSide, FMath::SmoothStep(0.f, 3.f, Now - CardShotStart), Position, LookAt);
 	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation());
 	CutCamera->GetCameraComponent()->PostProcessSettings.DepthOfFieldFocalDistance = FVector::Dist2D(Position, bReverse ? O : R);
+	// The others are on their way to the free kick: whoever walks between the lens and the two of them is not in this picture.
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		if (*It == CardReferee.Get() || *It == CardOffender.Get()) { continue; }
+		const FVector At = It->GetActorLocation() * FVector(1.f, 1.f, 0.f), Lens = Position * FVector(1.f, 1.f, 0.f), Far = (bReverse ? O : R) * FVector(1.f, 1.f, 0.f);
+		const bool bHide = FMath::PointDistToSegment(At, Lens, Far) < 95.f;
+		if (bHide && !It->IsHidden()) { It->SetActorHiddenInGame(true); CardHidden.Add(*It); }
+	}
 }
 
 void ASoccerPlayerController::EndCinematic()

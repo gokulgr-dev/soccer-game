@@ -142,7 +142,7 @@ public:
 
 	/** Keeper: a dive clip's own travel is stretched up to this much to reach a wide ball. More looks like sliding on ice. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0.7"))
-	float MaxDiveStretch = 1.8f;
+	float MaxDiveStretch = 2.4f;
 
 	/** Keeper: a save clip runs at most this fast to have the hands there in time; what is still missing is cut from its start. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "1"))

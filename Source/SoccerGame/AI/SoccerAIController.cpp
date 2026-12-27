@@ -997,10 +997,17 @@ void ASoccerAIController::ReachForSave(ASoccerCharacter& Me, const FVector& Ball
 		}
 		return false;
 	};
-	const bool bHands = Touches({ TEXT("hand_l"), TEXT("hand_r") }, 20.f);
-	if (!bHands && !Touches({ TEXT("head"), TEXT("spine_03"), TEXT("pelvis"), TEXT("calf_l"), TEXT("calf_r"), TEXT("foot_l"), TEXT("foot_r") }, 14.f))
+	// A ball he can hold only has to come between his hands; to push one away he must touch it.
+	const float Aside = FVector::DotProduct(BallLoc - Me.GetActorLocation(), Me.GetActorRightVector());
+	const bool bCanHold = SoccerKeeper::CanHold(BallVel.Size(), Aside);
+	bool bHands = Touches({ TEXT("hand_l"), TEXT("hand_r") }, bCanHold ? 38.f : 20.f);
+	if (!bHands)
 	{
-		return;
+		if (!Touches({ TEXT("head"), TEXT("spine_03"), TEXT("pelvis"), TEXT("calf_l"), TEXT("calf_r"), TEXT("foot_l"), TEXT("foot_r") }, 14.f))
+		{
+			return;
+		}
+		bHands = bCanHold && FMath::Abs(Aside) < 60.f; // straight into his body, with both arms coming round it: he gathers it
 	}
 	bTouched = true;
 	const float GoalX = -AttackSign(Me) * SoccerPitch::HalfLength;

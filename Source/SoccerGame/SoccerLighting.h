@@ -17,9 +17,9 @@ struct FSoccerLook
 	float Sky = 1.7f;           // sky light: the captured sky alone leaves every back turned to the sun nearly black
 	float Fill = 1.3f;          // lux of a cool, shadowless light from opposite the sun, for shape on the shaded side
 	float Contact = 0.04f;      // contact shadow length (share of the screen): feet and ball sit on the grass
-	float Exposure = -0.25f;    // stops: the Cats' white suits were burnt out
+	float Exposure = 0.85f;     // stops; 1 is what the level had. The Cats' white suits were burnt out
 	float Shoulder = 0.32f;     // film curve: how softly highlights roll off
-	float Slope = 0.92f;        // film curve: contrast
+	float Slope = 0.88f;        // film curve: contrast
 	float Saturation = 1.12f;
 	float Occlusion = 0.6f;     // ambient occlusion in creases and under bodies
 	float Vignette = 0.3f;

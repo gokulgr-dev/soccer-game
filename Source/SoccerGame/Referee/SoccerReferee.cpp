@@ -307,7 +307,7 @@ void ASoccerReferee::OnCardRaised()
 	{
 		CardProp->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale, CardBone);
 	}
-	CardProp->SetRelativeLocationAndRotation(CardOffset, CardRotation);
+	CardProp->SetRelativeLocationAndRotation(CardOffset, CardRotation.Quaternion() * FQuat(FVector::UpVector, HALF_PI)); // CardRotation stands it up side-on to him; the player he shows it to must see its face
 	CardProp->SetRelativeScale3D(FVector(CardScale));
 	// SM_Card holds both colours in two slots; show the one asked for by putting its material on both.
 	UMaterialInterface* Mat = PendingCard == ECardType::Red ? RedCardMaterial.Get() : YellowCardMaterial.Get();

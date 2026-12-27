@@ -352,6 +352,14 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugLook();
 
+	/** QA: ten shots at a keeper, one every 4.5 s, seen from beside his goal: SoccerDebugKeeper cat | duck. */
+	UFUNCTION(Exec)
+	void SoccerDebugKeeper(const FString& Side = TEXT("duck"));
+
+	/** QA: a player runs with the ball and does each skill move both ways, seen from the side: SoccerDebugSkills cat | duck. */
+	UFUNCTION(Exec)
+	void SoccerDebugSkills(const FString& Side = TEXT("cat"));
+
 	/** Cuts to a camera at Position looking at LookAt, holds Hold seconds, then blends back to the broadcast camera. */
 	UFUNCTION(BlueprintCallable, Category = "Camera")
 	void PlayCinematic(FVector Position, FVector LookAt, float Hold = 2.5f);
@@ -451,6 +459,14 @@ private:
 	TWeakObjectPtr<ASoccerCharacter> CardOffender;
 	float CardShotStart = 0.f, CardShotSide = 1.f;
 	bool bCardReverse = false;
+	TArray<TWeakObjectPtr<ASoccerCharacter>> CardHidden; // out of the way of the lens
+	UPROPERTY(Transient)
+	TObjectPtr<UUserWidget> CardWidget;
+	// QA stages
+	void TickDebugStage(float DeltaTime);
+	int32 StageKind = 0, StageStep = -1; // 1 = keeper, 2 = skills
+	float StageTime = 0.f;
+	TWeakObjectPtr<ASoccerCharacter> StageActor;
 	/** Straight back to the camera behind the player, already in place: no blend, so it never flies through a body. */
 	void EndGoalShots();
 	/** The tackle buttons do skill moves while his player has the ball; the stick picks which. True if the press was used up. */
