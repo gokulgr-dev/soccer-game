@@ -192,6 +192,21 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 			const float Turned = Kicker ? FMath::Abs(FMath::FindDeltaAngleDegrees(Kicker->GetActorRotation().Yaw, Went.Rotation().Yaw)) : 180.f;
 			const FVector ToBall = Kicker ? (USoccerFoulRules::ComputeFreeKickSpot(Spot) - Kicker->GetActorLocation()).GetSafeNormal2D() : FVector::ZeroVector;
 			TestTrue(FString::Printf(TEXT("%she strikes it the way he faces (%.0f degrees off), from behind the ball"), *Name, Turned), Turned < 15.f && FVector::DotProduct(ToBall, Went) > 0.5f);
+			// With the wall and the keeper out of its way it goes straight in: the goal moment takes over from the free kick, and hands the view back.
+			int32 Ducks = 0;
+			for (TActorIterator<ASoccerCharacter> It(World); It; ++It)
+			{
+				if (!It->bIsReferee && It->Team == ETeam::Duck) { It->SetActorLocation(FVector(-300.f * ++Ducks, -1500.f, It->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics); }
+			}
+			const AActor* Behind = PC->GetViewTarget();
+			const bool bIn = RunUntil(5.f, [Mode]() { return Mode->IsCelebrating(); });
+			TestTrue(FString::Printf(TEXT("%sstraight in: the goal moment starts (ball at %s, with %s)"), *Name, *Ball->GetActorLocation().ToCompactString(), *GetNameSafe(Ball->Dribbler)), bIn);
+			TestTrue(Name + TEXT("he is the scorer"), Kicker && Mode->LastScorer.Get() == Kicker);
+			Wrapper.TickTestWorld(Dt);
+			TestTrue(Name + TEXT("the goal camera is on and the set piece is over"), PC->GetViewTarget() != Behind && !Mode->SetPiece->IsDriving());
+			TestTrue(Name + TEXT("the goal moment ends"), RunUntil(20.f, [Mode]() { return !Mode->IsCelebrating(); }));
+			Wrapper.TickTestWorld(Dt);
+			TestTrue(Name + TEXT("the view is back behind the player"), PC->GetViewTarget() == Behind);
 		}
 		if (Case.Key == EFreeKickCase::BodyOnCardSpot)
 		{

@@ -546,8 +546,9 @@ void USoccerConfrontationComponent::TickLoser(int32 Index, const ASoccerCharacte
 	{
 		return;
 	}
-	const bool bHeadDown = Anim->IsSlotActive(HeadDownSlot);
-	if (!bHeadDown && Anim->IsAnyMontagePlaying())
+	const UAnimMontage* Active = Anim->GetCurrentActiveMontage(); // not IsSlotActive: that lags for a body that poses every few frames, and he would stop dead meanwhile
+	const bool bHeadDown = Active && Active->IsValidSlot(HeadDownSlot);
+	if (Active && !bHeadDown)
 	{
 		return; // a dive or a tackle to finish first
 	}

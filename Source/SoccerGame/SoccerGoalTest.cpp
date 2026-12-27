@@ -372,7 +372,7 @@ bool FSoccerNetWorldTest::RunTest(const FString& Parameters)
 						for (const float Speed : { 900.f, 1500.f, 3000.f })
 						{
 							++Good;
-							if (!Scores(FVector(700.f, Side * StartY, 40.f), FVector(-5.f, Side * Y, Z), Speed, 5.f)) // under 30 fps the ball is slower than the clock (physics steps are at most 1/30 s)
+							if (!Scores(FVector(700.f, Side * StartY, 40.f), FVector(-5.f, Side * Y, Z), Speed, 2.5f * FMath::Max(1.f, 30.f / Fps))) // under 30 fps the ball is slower than the clock (physics steps are at most 1/30 s)
 							{
 								++Lost;
 								AddInfo(FString::Printf(TEXT("lost goal%s: from y %.0f to (%.0f, %.0f) at %.0f cm/s"), *At, Side * StartY, Side * Y, Z, Speed));
@@ -491,7 +491,9 @@ bool FSoccerGoalViewTest::RunTest(const FString& Parameters)
 			const FVector Lens = PC->GetViewTarget()->GetActorLocation(), Chest = Scorer->GetActorLocation() + FVector(0.f, 0.f, 25.f);
 			const float Off = FMath::RadiansToDegrees(FMath::Acos(FVector::DotProduct(PC->GetViewTarget()->GetActorForwardVector(), (Chest - Lens).GetSafeNormal())));
 			TestTrue(FString::Printf(TEXT("%sthen on the scorer's chest and face (%.0f degrees off, %.0f cm away)"), *Name, Off, FVector::Dist(Lens, Chest)), Off < 12.f && FVector::Dist(Lens, Chest) < 600.f);
-			TestTrue(*(Name + TEXT("in plain view")), SoccerGoalShots::SeesPlayer(Lens, Scorer->GetActorLocation(), TConstArrayView<FVector>()));
+			TArray<FVector> Others;
+			for (TActorIterator<ASoccerCharacter> It(World); It; ++It) { if (*It != Scorer) { Others.Add(It->GetActorLocation()); } }
+			TestTrue(*(Name + TEXT("in plain view")), SoccerGoalShots::SeesPlayer(Lens, Scorer->GetActorLocation(), Others));
 			TestFalse(FString::Printf(TEXT("%sand he is out on the pitch (%s)"), *Name, *Scorer->GetActorLocation().ToCompactString()), FMath::Abs(Scorer->GetActorLocation().X) > SoccerPitch::HalfLength);
 			if (bSkip) { TestTrue(*(Name + TEXT("skipped")), GM->SkipGoalMoment()); }
 			for (int32 i = 0; i < 400 && GM->IsCelebrating(); ++i) { Run(0.03f); }
@@ -561,10 +563,21 @@ bool FSoccerGoalSkipTest::RunTest(const FString& Parameters)
 		TestFalse(*(Name + TEXT("too early to skip")), GM->SkipGoalMoment());
 		World.TickTestWorld(1.f / 30.f);
 		TestTrue(*(Name + TEXT("slow motion")), W->GetWorldSettings()->GetEffectiveTimeDilation() < 0.5f);
-		int32 Frames = 1;
+		int32 Frames = 1, Clips = 0;
+		auto CountClips = [W]()
+		{
+			int32 Count = 0;
+			for (TActorIterator<ASoccerCharacter> It(W); It; ++It)
+			{
+				const UAnimInstance* Anim = It->bIsReferee ? nullptr : It->GetBodyMesh()->GetAnimInstance();
+				Count += Anim && Anim->GetCurrentActiveMontage();
+			}
+			return Count;
+		};
 		for (; Frames < 900 && GM->IsCelebrating(); ++Frames)
 		{
 			World.TickTestWorld(1.f / 30.f);
+			Clips = FMath::Max(Clips, CountClips());
 			if (bSkip && Frames == 45) { TestTrue(*(Name + TEXT("a press after 1.5 s skips")), GM->SkipGoalMoment()); }
 		}
 		TestTrue(FString::Printf(TEXT("%sthe goal moment ends (%.1f s)"), *Name, Frames / 30.f), bSkip ? Frames < 50 : (Frames > 330 && Frames < 420));
@@ -587,7 +600,10 @@ bool FSoccerGoalSkipTest::RunTest(const FString& Parameters)
 		Players.Sort();
 		State.Append(Players);
 
-		for (int32 i = 0; i < 200 && GS->MatchPhase != EMatchPhase::Playing; ++i) { World.TickTestWorld(1.f / 30.f); }
+		TestTrue(FString::Printf(TEXT("%sthere were celebrations and sad walks to stop (%d at once)"), *Name, Clips), Clips > 0);
+		int32 Left = -1;
+		for (int32 i = 0; i < 200 && GS->MatchPhase != EMatchPhase::Playing; ++i) { Left = CountClips(); World.TickTestWorld(1.f / 30.f); }
+		TestEqual(*(Name + TEXT("celebrations and sad walks still running when play starts")), Left, 0);
 		TestEqual(*(Name + TEXT("and play goes on")), GS->MatchPhase, EMatchPhase::Playing);
 	}
 	for (int32 i = 0; i < FMath::Max(Kickoffs[0].Num(), Kickoffs[1].Num()); ++i)
