@@ -136,6 +136,9 @@ bool FSoccerSwitchWorldTest::RunTest(const FString& Parameters)
 			Give(Me);
 			TestTrue(Name + TEXT("a pass"), Me->Pass(FVector(1.f, 0.f, 0.f)));
 			TestTrue(Name + TEXT("control follows it"), RunUntil(4.f, [PC, &Cats]() { return PC->GetPawn() == Cats[1]; }));
+			// Another team-mate steps in and takes that pass.
+			Give(Cats[2]);
+			TestTrue(Name + TEXT("a third man picks the pass up on its way: control goes to him"), RunUntil(4.f, [PC, &Cats]() { return PC->GetPawn() == Cats[2]; }));
 			// Later on his passer wins the ball back from a Duck: nobody has passed it this time.
 			PC->SwitchTo(Me);
 			Put(Me, 0.f, 0.f);

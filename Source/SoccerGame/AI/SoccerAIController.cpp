@@ -5,7 +5,6 @@
 #include "SoccerGameMode.h"
 #include "SoccerGameState.h"
 #include "SoccerGoal.h"
-#include "SoccerGameMode.h"
 #include "Rules/SoccerSetPieceComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
@@ -497,7 +496,7 @@ void ASoccerAIController::SteerTo(ASoccerCharacter& Me, FVector Target, bool bAs
 	const float Now = GetWorld()->GetTimeSeconds();
 	// Save some breath: a player who runs himself empty drops to a jog and back every few seconds.
 	const bool bUrgent = State == EAIState::ChaseBall; // going for the ball himself
-	bAskSprint &= Me.Stamina > Me.MaxStamina * (bSprint ? 0.1f : (bUrgent ? 0.3f : 0.7f));
+	bAskSprint &= Me.Stamina > Me.MaxStamina * (bSprint ? 0.1f : (bUrgent || State == EAIState::Keeper ? 0.3f : 0.7f)); // a keeper has to have it in him when the shot comes
 	// A shot does not wait for the keeper: he starts at once, and nearer, as his whole goal is shorter than the outfielders' sprint distance.
 	const bool bWants = (State == EAIState::Keeper && bAskSprint && Dist > 400.f) || WantsSprint(bSprint, bAskSprint, Dist, Now - SprintSince, bUrgent);
 	if (bWants != bSprint)

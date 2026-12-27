@@ -614,8 +614,8 @@ void ASoccerPlayerController::TickAutoSwitch()
 	}
 	ASoccerCharacter* Dribbler = Ball->Dribbler;
 	ASoccerCharacter* Toucher = Ball->LastToucher.Get();
-	// An opponent's touch counts even if he never had it under control; a team-mate has to pick it up.
-	if (ASoccerCharacter* Holder = Dribbler ? Dribbler : (Toucher && Toucher->Team != Current->Team ? Toucher : nullptr))
+	// An opponent's touch counts even if he never had it under control, and so does your own (a free kick is never dribbled); a team-mate has to pick it up.
+	if (ASoccerCharacter* Holder = Dribbler ? Dribbler : (Toucher && (Toucher == Current || Toucher->Team != Current->Team) ? Toucher : nullptr))
 	{
 		if (Holder == Current || Holder->Team != Current->Team)
 		{
@@ -663,6 +663,7 @@ void ASoccerPlayerController::TickAutoSwitch()
 	if (Best && WantsAutoSwitch(View, AutoSwitchCloser, AutoSwitchCooldown, AutoSwitchKickoffHold))
 	{
 		SwitchTo(Best);
+		LastHolder = nullptr; // whoever takes this ball next, it was not passed on by a team-mate you had left
 	}
 }
 

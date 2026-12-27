@@ -132,7 +132,7 @@ bool FSoccerAITurnTest::RunTest(const FString& Parameters)
 			Max = 0.f;
 			for (float T = 0.f; T < Seconds; T += Dt)
 			{
-				Yaw += ASoccerAIController::EaseTurn(Target(T) - Yaw, Rate, 540.f, 7.f, Dt);
+				Yaw += ASoccerAIController::EaseTurn(Target(T) - Yaw, Rate, GetDefault<ASoccerAIController>()->TurnRate, GetDefault<ASoccerAIController>()->TurnEase, Dt);
 				Max = FMath::Max(Max, FMath::Abs(Yaw));
 			}
 			return Yaw;
