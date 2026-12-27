@@ -304,7 +304,12 @@ bool USoccerSetPieceComponent::TurnAim(float Degrees)
 	}
 	const float GoalYaw = (Goal - Foul.Spot).Rotation().Yaw;
 	const float Off = FMath::Clamp(FMath::FindDeltaAngleDegrees(GoalYaw, float(AimDir.Rotation().Yaw)) + Degrees, -MaxAimOff, MaxAimOff);
+	const FVector Was = AimDir;
 	AimDir = FRotator(0.f, GoalYaw + Off, 0.f).Vector();
+	if (GetHuman()->GetShootCharge() > 0.f && IsAimOffGoal())
+	{
+		AimDir = Was; // TickAiming brings the aim to the corner while Shoot is held: pushing against it would shake the camera
+	}
 	return true;
 }
 
@@ -776,7 +781,7 @@ void USoccerSetPieceComponent::TickAiming(float DeltaTime)
 		OnKicked(); // the taker is gone: play goes on with a free ball
 		return;
 	}
-	const ASoccerPlayerController* PC = IsHumanAiming() ? GetHuman() : nullptr;
+	ASoccerPlayerController* PC = IsHumanAiming() ? GetHuman() : nullptr;
 	bool bFacesShot = false;
 	if (ShotWaits >= 0.f)
 	{
@@ -821,7 +826,8 @@ void USoccerSetPieceComponent::TickAiming(float DeltaTime)
 			UE_LOG(LogSoccerSetPiece, Display, TEXT("Free kick: the human waited %.0f s, the kick is taken for him"), HumanSeconds);
 			ChooseKick(false); // his aim stays
 			const float Held = PC->GetShootCharge(); // still holding Shoot: then a shot it is, with the power he has
-			RequestKick(bKickIsShot || Held > 0.f, Held > 0.f ? Held : KickCharge);
+			PC->DropShootCharge(); // letting go later must not shoot again
+			RequestKick(Held > 0.f || (bKickIsShot && !IsAimOffGoal()), Held > 0.f ? Held : KickCharge); // aimed past the goal: a pass that way
 			return;
 		}
 		StartRunUp(bKickIsShot, KickCharge);

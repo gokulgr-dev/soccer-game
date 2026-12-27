@@ -174,6 +174,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	float GetShootCharge() const;
 
+	/** Forgets a held Shoot press: letting go of it does nothing. */
+	void DropShootCharge() { ShootPressTime = -1.f; }
+
 	/** Possesses the teammate nearest the ball (not the current player). False if there is none. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	bool SwitchPlayer();

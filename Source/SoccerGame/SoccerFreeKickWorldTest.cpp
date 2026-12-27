@@ -147,6 +147,9 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 		}
 		if ((Case.Key == EFreeKickCase::Idle || Case.Key == EFreeKickCase::AILive) && TestTrue(Name + TEXT("a taker waits for the human"), RunUntil(15.f, [Mode]() { return Mode->SetPiece->IsHumanAiming(); })))
 		{
+			const bool bAimsWide = Case.Key == EFreeKickCase::Idle; // the other case keeps the aim he is offered: a shot
+			if (bAimsWide) { Mode->SetPiece->TurnAim(80.f); }
+			const FVector Aimed = Mode->SetPiece->GetMarkerDirection(bAimsWide ? 0.f : 0.7f);
 			TMap<const ASoccerCharacter*, FVector> Stood;
 			for (TActorIterator<ASoccerCharacter> It(World); It; ++It)
 			{
@@ -163,6 +166,8 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 			const ASoccerCharacter* Kicker = Mode->SetPiece->GetTaker();
 			RunUntil(5.f, Playing);
 			TestTrue(FString::Printf(TEXT("%sthe kick is taken for him (ball at %.0f cm/s)"), *Name, Ball->GetVelocity().Size()), Kicker && Ball->LastToucher.Get() == Kicker && Ball->GetVelocity().Size() > 300.f);
+			const float AimOff = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Aimed, Ball->GetVelocity().GetSafeNormal2D()), -1.0, 1.0)));
+			TestTrue(FString::Printf(TEXT("%sand it goes where he aimed (%.0f degrees off)"), *Name, AimOff), AimOff < (bAimsWide ? 45.f : 5.f)); // a pass bends to a team-mate
 		}
 		if (Case.Key == EFreeKickCase::Shoot && TestTrue(Name + TEXT("the human aims"), RunUntil(15.f, [Mode]() { return Mode->SetPiece->IsHumanAiming(); })))
 		{
@@ -194,6 +199,7 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 			TWeakObjectPtr<ASoccerCharacter> Off = Offender;
 			Offender->GetBodyMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones; // nobody watches a test world
 			Offender->GetBodyMesh()->bEnableUpdateRateOptimizations = false; // an unseen AI player poses every fourth frame only, and his feet would seem to glide in between
+			TestTrue(Name + TEXT("he has feet to watch"), Offender->GetBodyMesh()->DoesSocketExist(TEXT("ball_l")) && Offender->GetBodyMesh()->DoesSocketExist(TEXT("ball_r")));
 			RunUntil(60.f, [&]()
 			{
 				if (!Off.IsValid()) { return true; }
