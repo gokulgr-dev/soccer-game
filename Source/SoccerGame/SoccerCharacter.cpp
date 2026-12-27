@@ -237,7 +237,9 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 			ASoccerCharacter* Victim = Ball->Dribbler;
 			UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s wins the ball from %s"), *GetName(), *Victim->GetName());
 			// The victim is the one locked out of an instant re-pickup; the lunging tackler can collect it.
-			Ball->Kick(GetActorForwardVector() * ActiveKnockSpeed, Victim);
+			// The flying kick's body is turned away from its man (see BeginFlyingKick), so there the way to him counts.
+			const FVector Way = bActiveAggressive ? (Victim->GetActorLocation() - GetActorLocation()).GetSafeNormal2D() : GetActorForwardVector();
+			Ball->Kick(Way * ActiveKnockSpeed, Victim);
 			Victim->CancelKick(); // robbed mid-swing: free to run and tackle back at once
 			Ball->LastToucher = this; // the tackler won it, so an out-of-bounds knock-on gives it to the other team
 			TackleWindowEnd = 0.f;
@@ -569,6 +571,12 @@ bool ASoccerCharacter::Shoot(float Charge, FVector AimDir)
 bool ASoccerCharacter::IsTackling() const
 {
 	return GetWorld() && GetWorld()->GetTimeSeconds() < TackleWindowEnd;
+}
+
+void ASoccerCharacter::EndTackle()
+{
+	TackleWindowEnd = 0.f;
+	Combat->CancelAttack();
 }
 
 bool ASoccerCharacter::Tackle(bool bAggressive)

@@ -514,8 +514,18 @@ bool FSoccerGoalViewTest::RunTest(const FString& Parameters)
 			TestTrue(*(Name + (bSkip ? TEXT("the view is back after a skip") : TEXT("the view is back"))), !GM->IsCelebrating() && PC->GetViewTarget() == Play);
 		}
 
-		// A restart ends whatever the taker is doing: a slide or a fall would carry him on, with the ball at his feet.
 		for (int32 i = 0; i < 200 && GS->MatchPhase != EMatchPhase::Playing; ++i) { Run(0.03f); }
+
+		// A taunt with the stick held: he stands still for it instead of gliding along the line in the pose.
+		ASoccerCharacter* Me = PC->GetPawn<ASoccerCharacter>();
+		Me->SetActorLocation(FVector(-1000.f, 100.f - SoccerPitch::HalfWidth, Me->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+		TestTrue(*(Name + TEXT("he taunts")), GM->Confrontation->TryTaunt(Me));
+		const FVector TauntSpot = Me->GetActorLocation();
+		for (int32 i = 0; i < 15; ++i) { Me->AddMovementInput(FVector::ForwardVector); Run(0.03f); }
+		TestTrue(FString::Printf(TEXT("%she taunts on the spot (moved %.0f cm)"), *Name, FVector::Dist2D(TauntSpot, Me->GetActorLocation())),
+			Me->GetBodyMesh()->GetAnimInstance()->IsAnyMontagePlaying() && FVector::Dist2D(TauntSpot, Me->GetActorLocation()) < 30.f);
+
+		// A restart ends whatever the taker is doing: a slide or a fall would carry him on, with the ball at his feet.
 		for (const bool bDowned : { false, true })
 		{
 			ASoccerBall* Ball = *TActorIterator<ASoccerBall>(World);
@@ -531,7 +541,7 @@ bool FSoccerGoalViewTest::RunTest(const FString& Parameters)
 			Ball->Mesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
 			Run(0.03f);
 			TestTrue(*(Name + (bDowned ? TEXT("restart: the man on the ground is up with the ball, and nothing carries him") : TEXT("restart: the slide is over, he has the ball"))),
-				Taker->HasBall() && !Taker->IsDowned() && !Taker->GetBodyMesh()->GetAnimInstance()->GetCurrentActiveMontage());
+				Taker->HasBall() && !Taker->IsDowned() && !Taker->IsTackling() && !Taker->GetBodyMesh()->GetAnimInstance()->GetCurrentActiveMontage());
 			Run(3.f); // before the next tackle
 		}
 	}

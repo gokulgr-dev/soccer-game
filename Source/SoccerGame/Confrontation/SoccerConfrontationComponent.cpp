@@ -348,7 +348,7 @@ bool USoccerConfrontationComponent::TryTaunt(ASoccerCharacter* Player)
 		return false;
 	}
 	NextTauntTime = Now + TauntCooldown;
-	Player->PlaySoccerMontage(Player->TauntMontage, 1.f, NAME_None, 0.f, 0.f); // in place: he may stand at the line
+	Player->PlaySoccerMontage(Player->TauntMontage, 1.f, NAME_None, 0.f, ASoccerCharacter::HoldStill); // he may stand at the line
 	GS->BroadcastMatchEvent(EMatchEvent::Taunt, Player->GetActorLocation());
 	return true;
 }

@@ -77,8 +77,7 @@ ASoccerCharacter* USoccerCombatComponent::FindKickVictim() const
 float USoccerCombatComponent::BeginFlyingKick(ASoccerCharacter* Victim)
 {
 	ASoccerCharacter* Me = Self();
-	GetWorld()->GetTimerManager().ClearTimer(StompTimer); // a stomp still waiting for its hit must not consume this kick's victim
-	bStompPending = false;
+	CancelAttack(); // a stomp still waiting for its hit must not consume this kick's victim
 	PendingVictim = Victim;
 	UAnimMontage* Clip = Me->FlyingKickMontage;
 	const FAnimNotifyEvent* Impact = Clip ? Clip->Notifies.FindByPredicate([](const FAnimNotifyEvent& Event) { return Cast<USoccerImpactNotify>(Event.Notify) != nullptr; }) : nullptr;
@@ -89,7 +88,7 @@ float USoccerCombatComponent::BeginFlyingKick(ASoccerCharacter* Victim)
 		FaceTowards(Victim->GetActorLocation());
 		// Land with the two capsules just touching. Not with a Motion Warping target: blocked by the victim, it makes up for the missing way at any speed.
 		const float Touching = Me->GetCapsuleComponent()->GetScaledCapsuleRadius() + Victim->GetCapsuleComponent()->GetScaledCapsuleRadius();
-		Scale = FMath::Clamp((FVector::Dist2D(Me->GetActorLocation(), Victim->GetActorLocation()) - Touching) / FMath::Max(Leap.Size2D(), 1.f), 0.f, 1.5f);
+		Scale = FMath::Clamp((FVector::Dist2D(Me->GetActorLocation(), Victim->GetActorLocation()) - Touching) / FMath::Max(Leap.Size2D(), 1.f), ASoccerCharacter::HoldStill, 1.5f);
 	}
 	if (Leap.Size2D() > 30.f)
 	{
@@ -129,7 +128,7 @@ bool USoccerCombatComponent::TryStomp()
 	{
 		Montage = bHead ? Me->StompMontage.Get() : Me->HeadKickMontage.Get(); // Maya has no Duck stomp or Cat head kick: use the character's other attack
 	}
-	const float Length = Me->PlaySoccerMontage(Montage, 1.f, NAME_None, 0.f, 0.f); // in place: the victim's capsule is in the way
+	const float Length = Me->PlaySoccerMontage(Montage, 1.f, NAME_None, 0.f, ASoccerCharacter::HoldStill); // the victim's capsule is in the way
 	UE_LOG(LogSoccerCombat, Display, TEXT("Stomp: %s %s %s, montage %s %.2fs"), *Me->GetName(), bHead ? TEXT("head-kicks") : TEXT("stomps"), *Target->GetName(),
 		*GetNameSafe(Montage), Length);
 	if (ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); Mode && Mode->Fouls)
@@ -315,6 +314,13 @@ void USoccerCombatComponent::FinishGetUp()
 	ASoccerCharacter* Me = Self();
 	bDowned = false;
 	UE_LOG(LogSoccerCombat, Display, TEXT("Hit: %s is back up"), *Me->GetName());
+}
+
+void USoccerCombatComponent::CancelAttack()
+{
+	GetWorld()->GetTimerManager().ClearTimer(StompTimer);
+	bStompPending = false;
+	PendingVictim.Reset();
 }
 
 void USoccerCombatComponent::StandUp()

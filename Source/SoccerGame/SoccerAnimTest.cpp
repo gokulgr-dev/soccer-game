@@ -188,6 +188,20 @@ bool FSoccerRootMotionTest::RunTest(const FString& Parameters)
 			}
 			else { TestTrue(FString::Printf(TEXT("%sgoes %.0f of %.0f cm"), *Name, Travel, Player->SlideDistance), FMath::Abs(Travel - Player->SlideDistance) < 30.f); }
 		}
+
+		// The Cat's body starts the leap turned away from its man; the ball he loses still flies the way of the kick.
+		Player->SetActorLocationAndRotation(FVector(0.f, 0.f, 92.f), FRotator::ZeroRotator);
+		ASoccerCharacter* Victim = World.GetTestWorld()->SpawnActor<ASoccerCharacter>(Class, FTransform(FRotator(0.f, 180.f, 0.f), FVector(280.f, 0.f, 92.f))); // face to face, the ball between them
+		Victim->Team = Player->Team == ETeam::Cat ? ETeam::Duck : ETeam::Cat;
+		if (Victim->GetController()) { Victim->GetController()->SetActorTickEnabled(false); }
+		ASoccerBall* Ball = World.GetTestWorld()->SpawnActor<ASoccerBall>(ASoccerBall::StaticClass(), FTransform(FVector(200.f, 0.f, 30.f)));
+		Ball->AttachToDribbler(Victim);
+		World.TickTestWorld(Step);
+		TestTrue(FString::Printf(TEXT("%s kicks the man on the ball"), Side), Player->Tackle(true) && Ball->Dribbler == Victim);
+		for (int32 i = 0; i < 120 && Ball->Dribbler; ++i) { World.TickTestWorld(Step); }
+		const FVector Loose = Ball->Mesh->GetPhysicsLinearVelocity();
+		TestTrue(FString::Printf(TEXT("%s wins the ball, and it flies the way of the kick (%.0f degrees off, %.0f cm/s)"), Side, Loose.Rotation().Yaw, Loose.Size2D()),
+			!Ball->Dribbler && Loose.Size2D() > 100.f && FMath::Abs(Loose.Rotation().Yaw) < 15.f);
 	}
 	return true;
 }

@@ -79,6 +79,9 @@ public:
 	/** Turns the flying-kick montage's leap towards the victim, scales it to end at him, and plays it. Returns its length, 0 if there is none. */
 	float BeginFlyingKick(ASoccerCharacter* Victim);
 
+	/** Forgets a kick or a stomp whose hit has not landed yet. */
+	void CancelAttack();
+
 	/** The same button near a downed opponent: stomp or head kick, reported to the foul judge. False if nobody can be stomped. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer|Combat")
 	bool TryStomp();

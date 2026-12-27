@@ -322,6 +322,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	bool IsTackling() const;
 
+	/** The tackle or stomp under way hits nobody any more (a restart). */
+	void EndTackle();
+
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	bool HasBall() const;
 
@@ -346,9 +349,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	USkeletalMeshComponent* GetBodyMesh() const;
 
+	static constexpr float HoldStill = 0.01f; // travel scale: root motion too small to see still holds the capsule
+
 	/**
 	 * Plays a montage on the body mesh from StartPosition (s); the other parts follow through Leader Pose. Returns the full length at rate 1, 0 on failure.
-	 * The clip's root motion moves the capsule, with collision, times TravelScale. 0 = the clip plays in place and the player keeps running under it.
+	 * The clip's root motion moves the capsule, with collision, times TravelScale. 0 = the clip plays in place and the player keeps running under it; HoldStill = in place, and he cannot run or turn.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	float PlaySoccerMontage(UAnimMontage* Montage, float PlayRate = 1.f, FName Section = NAME_None, float StartPosition = 0.f, float TravelScale = 1.f);

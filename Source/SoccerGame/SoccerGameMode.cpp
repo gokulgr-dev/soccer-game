@@ -659,6 +659,7 @@ bool ASoccerGameMode::GiveBall(ETeam Team, const FVector& BallSpot, const FVecto
 	const FVector Dir = Facing.GetSafeNormal2D();
 	// A slide or a fall ends here: its clip would carry him on, with the ball at his feet.
 	Taker->Combat->StandUp();
+	Taker->EndTackle();
 	if (UAnimInstance* Anim = Taker->GetBodyMesh()->GetAnimInstance()) { Anim->Montage_Stop(0.f); }
 	Ball->Release();
 	Ball->SetActorLocation(BallSpot, false, nullptr, ETeleportType::TeleportPhysics);
