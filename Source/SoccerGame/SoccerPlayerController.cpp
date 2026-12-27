@@ -984,16 +984,20 @@ void ASoccerPlayerController::SoccerDebugLook()
 
 void ASoccerPlayerController::SoccerDebugKeeper(const FString& Side)
 {
+#if !UE_BUILD_SHIPPING
 	StageKind = Side.ToLower() == TEXT("cat") ? -1 : 1; // the sign is only which team
 	StageStep = -1;
 	StageTime = 0.f;
+#endif
 }
 
 void ASoccerPlayerController::SoccerDebugSkills(const FString& Side)
 {
+#if !UE_BUILD_SHIPPING
 	StageKind = Side.ToLower() == TEXT("cat") ? -2 : 2;
 	StageStep = -1;
 	StageTime = 0.f;
+#endif
 }
 
 void ASoccerPlayerController::TickDebugStage(float DeltaTime)
@@ -1026,6 +1030,14 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 	ASoccerCharacter* Me = StageActor.Get();
 	if (!Me || !Ball) { return; }
 	StageTime += DeltaTime;
+	if (StageTime > (bKeeper ? 47.f : 32.f)) // ten shots, or every move four times
+	{
+		StageKind = 0;
+		StageActor = nullptr;
+		bCameraParked = false;
+		SetDebugAIEnabled(true);
+		return;
+	}
 	bCameraParked = true;
 	if (bKeeper)
 	{
@@ -1914,7 +1926,7 @@ void ASoccerPlayerController::TickDebugCuts()
 			if (DebugCutStage >= 4) { CheckScorerView(DebugCutStage); }
 			++DebugCutStage;
 		}
-		if (const int32 Frame = FMath::FloorToInt(GM->Confrontation->GetCelebrationTime() * 4.f); bDebugCutFilm && Frame != DebugCutFrame)
+		if (const int32 Frame = FMath::FloorToInt(GM->Confrontation->GetCelebrationTime() * 4.f); bDebugCutFilm && GM->Confrontation->IsCelebrating() && Frame != DebugCutFrame)
 		{
 			DebugCutFrame = Frame;
 			FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("FILM_%02d_%02d"), DebugCut, Frame), true, false);

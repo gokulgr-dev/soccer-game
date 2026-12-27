@@ -184,6 +184,9 @@ public:
 	/** The opponent this defender marks: the one closest to his slot, unless another defender's slot (Others) is closer to that man and he is closest for him too. INDEX_NONE = nobody left. */
 	static int32 ChooseMark(const FVector& Slot, const TArray<FVector>& Others, const TArray<FVector>& Foes);
 
+	/** Out of the keeper's crouch: something else moves him now (a free kick, a goal). */
+	void DropGuard();
+
 private:
 	void Decide(ASoccerCharacter& Me);
 	void Act(ASoccerCharacter& Me);

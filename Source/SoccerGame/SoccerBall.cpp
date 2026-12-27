@@ -160,6 +160,13 @@ void ASoccerBall::Tick(float DeltaSeconds)
 			Release(); // knocked over with it
 			return;
 		}
+		// Hands are for his own box, and not for ever: after that it is a ball at his feet, which can be won.
+		if (!SoccerKeeper::IsInBox(Dribbler->GetActorLocation(), Dribbler->HomeLocation.X)
+			|| (Dribbler->IsPlayerControlled() && !Dribbler->IsKickPending() && GetWorld()->GetTimeSeconds() - HeldSince > MaxHumanHold))
+		{
+			AttachToDribbler(Dribbler);
+			return;
+		}
 		// From where he met it into his arms, in a moment and not in one frame.
 		const float In = FMath::SmoothStep(0.f, 0.25f, float(GetWorld()->GetTimeSeconds()) - HeldSince);
 		SetActorLocation(FMath::Lerp(HeldFrom, Dribbler->GetHoldPoint(), In), false, nullptr, ETeleportType::TeleportPhysics);

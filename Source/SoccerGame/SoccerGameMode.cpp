@@ -200,6 +200,7 @@ void ASoccerGameMode::EndFoulStoppage()
 		UE_LOG(LogTemp, Warning, TEXT("SoccerGameMode: the free kick hung, play goes on without it"));
 		SetPiece->Stop();
 	}
+	Replay->Reset(); // everybody has been put in place for it: a replay must not run across that
 	FoulGraceUntil = GetWorld()->GetTimeSeconds() + Fouls->GetRules().RestartGraceSeconds;
 	GS->SetMatchPhase(EMatchPhase::Playing);
 	int32 Cats = 0, Ducks = 0; // after a send-off a side is a player short
@@ -348,6 +349,7 @@ void ASoccerGameMode::StartMatch()
 		return;
 	}
 	GetWorldTimerManager().ClearTimer(PhaseTimer);
+	Replay->Stop();
 	EndGoalMoment();
 	SetSidesSwapped(false);
 	GS->CatsScore = 0;

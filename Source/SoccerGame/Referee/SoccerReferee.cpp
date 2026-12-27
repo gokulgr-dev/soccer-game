@@ -331,6 +331,10 @@ void ASoccerReferee::AbortCardSequence()
 	}
 	Finished.Unbind();
 	CardProp->SetVisibility(false);
+	if (ASoccerCharacter* O = Offender.Get(); O && bReacted && O->GetBodyMesh()->GetAnimInstance())
+	{
+		O->GetBodyMesh()->GetAnimInstance()->Montage_Stop(0.3f, O->ArgueMontage);
+	}
 	State = EState::Following;
 }
 

@@ -1,6 +1,8 @@
 #include "AI/SoccerAIController.h"
 #include "AI/SoccerFormation.h"
 #include "AI/SoccerKeeper.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -12,6 +14,8 @@
 #include "SoccerGameMode.h"
 #include "SoccerGameState.h"
 #include "SoccerGoal.h"
+#include "SoccerPlayerController.h"
+#include "SoccerSkill.h"
 #include "Tests/AutomationCommon.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -66,12 +70,13 @@ IMPLEMENT_COMPLEX_AUTOMATION_TEST(FSoccerKeeperSavesTest, "SoccerGame.Keeper.Sav
 
 void FSoccerKeeperSavesTest::GetTests(TArray<FString>& OutNames, TArray<FString>& OutCommands) const
 {
-	for (const TCHAR* Side : { TEXT("Cat"), TEXT("Duck") }) { OutNames.Add(Side); OutCommands.Add(Side); }
+	for (const TCHAR* Side : { TEXT("Cat"), TEXT("Duck"), TEXT("Cat30"), TEXT("Duck30") }) { // 30 = at 30 fps, which is what the laptop runs at
+		 OutNames.Add(Side); OutCommands.Add(Side); }
 }
 
 bool FSoccerKeeperSavesTest::RunTest(const FString& Side)
 {
-	constexpr float Dt = 1.f / 60.f;
+	const float Dt = Side.EndsWith(TEXT("30")) ? 1.f / 30.f : 1.f / 60.f;
 	FTestWorldWrapper Wrapper;
 	if (!TestTrue(TEXT("world is created"), Wrapper.CreateTestWorld(EWorldType::Game))) { return false; }
 	UWorld* World = Wrapper.GetTestWorld();
@@ -86,7 +91,7 @@ bool FSoccerKeeperSavesTest::RunTest(const FString& Side)
 	}
 	ASoccerGameMode* Mode = Wrapper.BeginPlayInTestWorld() ? World->GetAuthGameMode<ASoccerGameMode>() : nullptr;
 	ASoccerGameState* GS = World->GetGameState<ASoccerGameState>();
-	const ETeam Team = Side == TEXT("Cat") ? ETeam::Cat : ETeam::Duck;
+	const ETeam Team = Side.StartsWith(TEXT("Cat")) ? ETeam::Cat : ETeam::Duck;
 	ASoccerCharacter* Keeper = nullptr;
 	for (TActorIterator<ASoccerCharacter> It(World); It; ++It) { if (!It->bIsReferee && It->Team == Team && It->FormationRole == EFormationRole::Keeper) { Keeper = *It; } }
 	if (!TestTrue(TEXT("a match starts"), Mode && GS && Keeper))
@@ -94,7 +99,7 @@ bool FSoccerKeeperSavesTest::RunTest(const FString& Side)
 		Wrapper.ForwardErrorMessages(this);
 		return false;
 	}
-	auto Run = [&Wrapper](float Seconds, TFunctionRef<bool()> Until) { for (float T = 0.f; T < Seconds; T += Dt) { if (Until()) { return true; } Wrapper.TickTestWorld(Dt); } return Until(); };
+	auto Run = [&Wrapper, Dt](float Seconds, TFunctionRef<bool()> Until) { for (float T = 0.f; T < Seconds; T += Dt) { if (Until()) { return true; } Wrapper.TickTestWorld(Dt); } return Until(); };
 	if (!TestTrue(TEXT("kickoff"), Run(12.f, [GS]() { return GS->MatchPhase == EMatchPhase::Playing; }))) { return false; }
 	for (TActorIterator<ASoccerCharacter> It(World); It; ++It)
 	{
@@ -109,7 +114,7 @@ bool FSoccerKeeperSavesTest::RunTest(const FString& Side)
 	struct FShot { float From, Y, Height, Speed; };
 	const FShot Shots[] = { { 1300.f, 0.f, 40.f, 1300.f }, { 1300.f, 40.f, 130.f, 1800.f }, { 1500.f, 150.f, 40.f, 1500.f }, { 1500.f, -150.f, 100.f, 1500.f }, { 1500.f, 240.f, 60.f, 1700.f },
 		{ 1500.f, -240.f, 60.f, 1700.f }, { 1700.f, 300.f, 180.f, 2000.f }, { 1700.f, -300.f, 180.f, 2000.f }, { 1080.f, 330.f, 60.f, 3000.f }, { 1080.f, -330.f, 60.f, 3000.f } };
-	int32 Saved = 0, Held = 0;
+	int32 Saved = 0, Held = 0, Rockets = 0;
 	for (int32 i = 0; i < UE_ARRAY_COUNT(Shots); ++i)
 	{
 		const FShot& Shot = Shots[i];
@@ -130,29 +135,47 @@ bool FSoccerKeeperSavesTest::RunTest(const FString& Side)
 		const float Flight = FVector::Dist2D(From, To) / Shot.Speed;
 		Ball->Kick((To - From).GetSafeNormal2D() * Shot.Speed + FVector(0.f, 0.f, (Shot.Height - From.Z) / Flight + 0.5f * Gravity * Flight), nullptr);
 		const int32 Goals = GS->CatsScore + GS->DucksScore;
-		Run(2.5f, [&]() { return Ball->LastToucher == Keeper || GS->CatsScore + GS->DucksScore != Goals; });
+		// Ball and body as they were when he judged it: by the end of that frame both have moved on, at 30 fps the ball by 50 cm.
+		const USkeletalMeshComponent* Body = Keeper->GetBodyMesh();
+		FVector Was = From, Now = From;
+		float Gap = 1000.f, NextGap = 1000.f;
+		auto Look = [&]()
+		{
+			Was = Now;
+			Now = Ball->GetActorLocation();
+			Gap = NextGap;
+			NextGap = 1000.f;
+			for (const TCHAR* Bone : { TEXT("hand_l"), TEXT("hand_r"), TEXT("head"), TEXT("spine_03"), TEXT("pelvis"), TEXT("calf_l"), TEXT("calf_r"), TEXT("foot_l"), TEXT("foot_r") })
+			{
+				NextGap = FMath::Min(NextGap, SoccerKeeper::DistanceToPath(Body->GetBoneLocation(Bone), Was, Now));
+			}
+		};
+		Run(2.5f, [&]() { Look(); return Ball->LastToucher == Keeper || GS->CatsScore + GS->DucksScore != Goals; });
 		const bool bSave = Ball->LastToucher == Keeper;
+		if (GS->CatsScore + GS->DucksScore != Goals)
+		{
+			Rockets += i >= 8;
+			// Beaten, he does not stay in his crouch through the celebration.
+			Run(1.f, []() { return false; });
+			const UAnimMontage* Clip = Keeper->GetBodyMesh()->GetAnimInstance()->GetCurrentActiveMontage();
+			TestFalse(Name + TEXT("still in his crouch after the goal"), Clip && Clip->SlotAnimTracks.Num() && Clip->SlotAnimTracks[0].AnimTrack.AnimSegments.Num()
+				&& Clip->SlotAnimTracks[0].AnimTrack.AnimSegments[0].GetAnimReference() == Keeper->KeeperReadyAnim);
+		}
 		if (bSave)
 		{
 			++Saved;
-			const USkeletalMeshComponent* Body = Keeper->GetBodyMesh();
-			float Gap = 1000.f;
-			for (const TCHAR* Bone : { TEXT("hand_l"), TEXT("hand_r"), TEXT("head"), TEXT("spine_03"), TEXT("pelvis"), TEXT("calf_l"), TEXT("calf_r"), TEXT("foot_l"), TEXT("foot_r") })
-			{
-				Gap = FMath::Min(Gap, float(FVector::Dist(Body->GetBoneLocation(Bone), Ball->GetActorLocation())));
-			}
-			TestTrue(Name + FString::Printf(TEXT("he touches it (%.0f cm from ball to body)"), Gap), Gap < 90.f); // up to a frame of flight later
+			AddInfo(Name + FString::Printf(TEXT("%.0f cm from ball to body"), Gap));
+			TestTrue(Name + FString::Printf(TEXT("he touches it (%.0f cm from ball to body)"), Gap), Gap < SoccerPitch::BallRestZ + 39.f); // the ball's own size and the 38 cm a holding hand may miss by
 		}
 		AddInfo(Name + (Ball->IsHeld() ? TEXT("held") : (bSave ? TEXT("parried") : TEXT("not saved"))));
 		if (Ball->IsHeld())
 		{
 			++Held;
 			Run(0.6f, []() { return false; });
-			const USkeletalMeshComponent* Body = Keeper->GetBodyMesh();
 			for (const TCHAR* Bone : { TEXT("hand_l"), TEXT("hand_r") })
 			{
-				const float Gap = FVector::Dist(Body->GetBoneLocation(Bone), Ball->GetActorLocation());
-				TestTrue(Name + FString::Printf(TEXT("%s is on the ball he holds (%.0f cm)"), Bone, Gap), Gap < 42.f);
+				const float Off = FVector::Dist(Body->GetBoneLocation(Bone), Ball->GetActorLocation());
+				TestTrue(Name + FString::Printf(TEXT("%s is on the ball he holds (%.0f cm)"), Bone, Off), Off < 42.f);
 			}
 			TestTrue(Name + TEXT("he throws it out"), Run(9.f, [Ball]() { return !Ball->IsHeld(); }) && Ball->Mesh->IsSimulatingPhysics()
 				&& Ball->Mesh->GetPhysicsLinearVelocity().X * End < -300.f);
@@ -161,7 +184,38 @@ bool FSoccerKeeperSavesTest::RunTest(const FString& Side)
 	AddInfo(FString::Printf(TEXT("%s keeper: %d of %d saved, %d held"), *Side, Saved, int32(UE_ARRAY_COUNT(Shots)), Held));
 	TestTrue(TEXT("he saves most of the shots he can reach"), Saved >= 6);
 	TestTrue(TEXT("he holds some"), Held >= 2);
-	TestTrue(TEXT("a rocket into the corner from close in still goes in"), Saved <= 9);
+	TestTrue(TEXT("a rocket into the corner from close in still goes in"), Rockets >= 1);
+
+	// A human in his place: the ball stays in his hands in the box only, and not for ever.
+	if (GS->MatchPhase != EMatchPhase::Playing) { Run(25.f, [GS]() { return GS->MatchPhase == EMatchPhase::Playing; }); }
+	AController* Brain = Keeper->GetController();
+	const FVector Inside = Keeper->HomeLocation;
+	if (Brain) { Brain->SetActorTickEnabled(false); }
+	Keeper->SetActorLocation(Inside, false, nullptr, ETeleportType::TeleportPhysics);
+	Ball->HoldBy(Keeper);
+	Run(0.5f, []() { return false; });
+	TestTrue(TEXT("held in the box"), Ball->IsHeld());
+	Keeper->SetActorLocation(FVector(End * (SoccerPitch::HalfLength - 1200.f), 0.f, Inside.Z), false, nullptr, ETeleportType::TeleportPhysics);
+	Run(0.1f, []() { return false; });
+	TestTrue(TEXT("outside it is at his feet"), !Ball->IsHeld() && Ball->Mesh->IsSimulatingPhysics());
+	ASoccerPlayerController* PC = World->SpawnActor<ASoccerPlayerController>();
+	PC->SetAsLocalPlayerController();
+	PC->Possess(Keeper);
+	Keeper->SetActorLocation(Inside, false, nullptr, ETeleportType::TeleportPhysics);
+	Ball->HoldBy(Keeper);
+	TestTrue(TEXT("a human cannot keep it in his hands for ever"), Run(8.f, [Ball]() { return !Ball->IsHeld(); }));
+
+	// Step over, then shoot: the shot must not be swallowed.
+	ASoccerCharacter* Me = PC->GetPawn<ASoccerCharacter>();
+	if (TestNotNull(TEXT("he plays on"), Me))
+	{
+		Run(0.5f, []() { return false; });
+		Ball->SetActorLocation(Me->GetActorLocation() * FVector(1.f, 1.f, 0.f) + Me->GetActorForwardVector() * 80.f + FVector(0.f, 0.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+		Ball->AttachToDribbler(Me);
+		TestTrue(TEXT("a step-over"), Me->TrySkill(ESoccerSkill::StepOver, 1.f));
+		Run(0.1f, []() { return false; });
+		TestTrue(TEXT("a shot out of it"), Me->Shoot(0.5f, Me->GetActorForwardVector()) && Me->IsKickPending());
+	}
 	return true;
 }
 

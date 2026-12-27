@@ -502,6 +502,11 @@ bool FSoccerReplayWorldTest::RunTest(const FString& Parameters)
 	PC->PlayerCameraManager->bUseClientSideCameraUpdates = false;
 	PC->Possess(Scorer);
 	const TActorIterator<ASoccerBall> Ball(World);
+	// The world parks every brain; the far keeper's is on here, to see that he gets it back.
+	const ASoccerCharacter* Thinker = nullptr;
+	for (TActorIterator<ASoccerCharacter> It(World); It; ++It) { if (It->Team == ETeam::Cat && It->FormationRole == EFormationRole::Keeper) { Thinker = *It; } }
+	if (!TestTrue(TEXT("the far keeper has a brain"), Thinker && Thinker->GetController())) { return false; }
+	Thinker->GetController()->SetActorTickEnabled(true);
 	auto Tick = [&Wrapper]() { Wrapper.TickTestWorld(1.f / 30.f); };
 	for (const bool bSkip : { false, true })
 	{
@@ -538,10 +543,31 @@ bool FSoccerReplayWorldTest::RunTest(const FString& Parameters)
 		{
 			const USoccerAnimInstance* Anim = Cast<USoccerAnimInstance>(It->GetBodyMesh()->GetAnimInstance());
 			TestTrue(Name + It->GetName() + TEXT(" moves by himself again"), It->IsActorTickEnabled() && (!Anim || Anim->ReplayPose.IsEmpty()));
-			if (!It->bIsReferee) { TestTrue(Name + It->GetName() + TEXT(" is alone in front of the ball or on his spot"), FMath::Abs(It->GetActorLocation().X) < SoccerPitch::HalfLength); }
+			if (!It->bIsReferee)
+			{
+				const float Off = FVector::Dist2D(It->GetActorLocation(), It->HomeLocation), Centre = It->GetActorLocation().Size2D();
+				TestTrue(FString::Printf(TEXT("%s%s is on his spot (%.0f cm off) or at the ball"), *Name, *It->GetName(), Off), Off < 5.f || Centre < 600.f); // the taker's partner stands 544 out
+			}
 		}
 		TestTrue(Name + TEXT("the countdown runs"), GM->GetKickoffCountdown() > GM->KickoffDelaySeconds - 0.2f);
+		for (int32 i = 0; i < 300 && GS->MatchPhase != EMatchPhase::Playing; ++i) { Tick(); }
+		for (TActorIterator<ASoccerCharacter> It(World); It; ++It)
+		{
+			TestTrue(Name + It->GetName() + TEXT(" can walk"), It->GetCharacterMovement()->MovementMode != MOVE_None);
+		}
+		TestTrue(Name + TEXT("the far keeper thinks again"), Thinker->GetController()->IsActorTickEnabled());
 	}
+
+	// A new match in the middle of a replay.
+	for (int32 i = 0; i < 90; ++i) { Tick(); }
+	Ball->LastToucher = Scorer;
+	GM->OnGoalScored(ETeam::Cat, FVector(SoccerPitch::HalfLength + 30.f, 0.f, 50.f));
+	for (int32 i = 0; i < 450 && !GM->Replay->IsShowing() && GM->IsCelebrating(); ++i) { Tick(); }
+	TestTrue(TEXT("restarted: the replay is on"), GM->Replay->IsShowing());
+	GM->SoccerDebugMatch(TEXT("180"));
+	for (int32 i = 0; i < 30; ++i) { Tick(); }
+	TestFalse(TEXT("restarted: the replay is over"), GM->Replay->IsPlaying());
+	TestTrue(TEXT("restarted: the ball is back"), Ball->Mesh->IsSimulatingPhysics());
 	return true;
 }
 

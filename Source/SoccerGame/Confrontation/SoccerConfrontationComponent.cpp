@@ -1,4 +1,5 @@
 #include "Confrontation/SoccerConfrontationComponent.h"
+#include "AI/SoccerAIController.h"
 #include "AI/SoccerFormation.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
@@ -407,6 +408,7 @@ void USoccerConfrontationComponent::StartCelebration(ASoccerCharacter* Scorer)
 		}
 		if (AController* AI = It->GetController(); AI && !AI->IsPlayerController() && AI->IsActorTickEnabled())
 		{
+			if (ASoccerAIController* Keeper = Cast<ASoccerAIController>(AI)) { Keeper->DropGuard(); }
 			AI->SetActorTickEnabled(false); // it would walk them to their formation spots
 			ParkedAI.Add(AI);
 		}

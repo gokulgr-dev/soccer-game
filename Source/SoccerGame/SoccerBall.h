@@ -131,6 +131,8 @@ private:
 	float LastTouch = -10.f, TouchGap = 0.5f, LastFoot = 0.f;
 	void EndHold();
 	bool bHeld = false;
+	/** A human in control of the keeper may keep it in his hands this long (s); then it is at his feet. The AI throws it sooner by itself. */
+	static constexpr float MaxHumanHold = 6.f;
 	float HeldSince = 0.f;
 	FVector HeldFrom = FVector::ZeroVector; // where his hands met it
 	bool bDead = false;

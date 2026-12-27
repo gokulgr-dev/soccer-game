@@ -254,6 +254,7 @@ void ASoccerAIController::Tick(float DeltaSeconds)
 	// Free kick: USoccerSetPieceComponent walks everyone to his place and keeps him there until the kick.
 	if (const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); Mode && Mode->SetPiece->Holds(*Me))
 	{
+		DropGuard();
 		ResetSteering();
 		return;
 	}
@@ -923,6 +924,14 @@ void ASoccerAIController::SetReady(ASoccerCharacter& Me, bool bWanted)
 	else if (!bWanted && bOn)
 	{
 		Anim->Montage_Stop(0.25f, Active);
+	}
+}
+
+void ASoccerAIController::DropGuard()
+{
+	if (ASoccerCharacter* Me = ReadyMontage.IsValid() ? Cast<ASoccerCharacter>(GetPawn()) : nullptr)
+	{
+		SetReady(*Me, false);
 	}
 }
 

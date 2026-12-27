@@ -97,8 +97,7 @@ void ASoccerCharacter::PostInitializeComponents()
 
 USkeletalMeshComponent* ASoccerCharacter::GetBodyMesh() const
 {
-	TArray<USkeletalMeshComponent*> Parts;
-	GetComponents(Parts);
+	TInlineComponentArray<USkeletalMeshComponent*> Parts(this); // asked many times a frame
 	for (USkeletalMeshComponent* Part : Parts)
 	{
 		if (Part->GetFName() == TEXT("Body"))
@@ -352,7 +351,7 @@ bool ASoccerCharacter::CanKick(const ASoccerBall* Ball) const
 {
 	// A swing already queued means no second kick: the AI asked every frame and restarted the montage, so the ball never left.
 	// An opponent's ball can only be won by a tackle (with its cooldown), not by passing it away from them.
-	return Ball && !IsDowned() && !bKickPending && Skill == ESoccerSkill::None && (Ball->Dribbler == this
+	return Ball && !IsDowned() && !bKickPending && (Skill == ESoccerSkill::None || IsPlayerControlled()) && (Ball->Dribbler == this
 		|| (!Ball->Dribbler && !Ball->IsLockedOut(this) && FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach));
 }
 
@@ -454,6 +453,11 @@ FVector ASoccerCharacter::GetHoldPoint() const
 
 float ASoccerCharacter::QueueKick(TFunction<FVector()> Velocity, UAnimMontage* Montage, float ContactDelay, const FVector& Facing)
 {
+	if (Skill != ESoccerSkill::None)
+	{
+		Skill = ESoccerSkill::None; // a pressed shot or pass goes at once, also out of a step-over
+		SkillReady = GetWorld()->GetTimeSeconds() + 0.3f;
+	}
 	const float ContactTime = GetContactTime(Montage);
 	float Rate = 1.f, Start = 0.f;
 	if (ContactTime > 0.f)

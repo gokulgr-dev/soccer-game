@@ -4,6 +4,7 @@
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Camera/SoccerGoalShots.h"
+#include "Components/DecalComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
@@ -190,7 +191,7 @@ void USoccerReplayComponent::Finish()
 {
 	if (Stage == EStage::Covering || Stage == EStage::Showing)
 	{
-		Wipe = Stage == EStage::Covering ? Wipe : 0.f;
+		Wipe = Stage == EStage::Covering ? Wipe : (Wipe > 1.f ? 1.f : 0.f); // still clearing the first one: close it again
 		Stage = EStage::Leaving;
 	}
 }
@@ -213,6 +214,7 @@ void USoccerReplayComponent::TakeOver()
 	InNet = FVector(Frames[SoccerReplay::FindFrame(Times, GoalTime, Blend)].Ball);
 
 	Before.Reset();
+	if (Shooter.IsValid()) { Shooter->ApplyPerformanceTier(true); } // the camera is close to him
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
 		Before.Add(*It, It->GetActorTransform());
@@ -221,6 +223,7 @@ void USoccerReplayComponent::TakeOver()
 		It->GetCharacterMovement()->SetMovementMode(MOVE_None);
 		It->GetBodyMesh()->bEnableUpdateRateOptimizations = false;
 		It->GetBodyMesh()->AddTickPrerequisiteComponent(this);
+		It->SelectionRing->SetVisibility(false);
 		if (It->bIsReferee) { It->SetActorTickEnabled(false); }
 	}
 	ASoccerBall* Ball = GetBall();
@@ -271,6 +274,8 @@ void USoccerReplayComponent::Show(float At, float DeltaTime, bool bCut)
 		}
 		const float Mix = FVector3f::DistSquared(From.At, To->At) > FMath::Square(200.f) ? 0.f : Blend; // put somewhere else in between
 		Who->SetActorLocationAndRotation(FVector(FMath::Lerp(From.At, To->At, Mix)), FQuat(FQuat4f::Slerp(From.Facing, To->Facing, Mix)), false, nullptr, ETeleportType::TeleportPhysics);
+		// His speed then, for the Cat's tail; nothing moves on it (MOVE_None).
+		Who->GetCharacterMovement()->Velocity = Mix > 0.f || B.Time - A.Time > UE_KINDA_SMALL_NUMBER ? FVector(To->At - From.At).GetClampedToMaxSize(900.f * (B.Time - A.Time)) / FMath::Max(B.Time - A.Time, 0.01f) : FVector::ZeroVector;
 		if (USoccerAnimInstance* Anim = Cast<USoccerAnimInstance>(Who->GetBodyMesh()->GetAnimInstance()); Anim && From.Bones.Num() == To->Bones.Num())
 		{
 			Anim->ReplayPose.SetNumUninitialized(From.Bones.Num(), EAllowShrinking::No);
@@ -316,7 +321,9 @@ void USoccerReplayComponent::Stop()
 		{
 			if (USoccerAnimInstance* Anim = Cast<USoccerAnimInstance>(It->GetBodyMesh()->GetAnimInstance())) { Anim->ReplayPose.Reset(); }
 			It->GetBodyMesh()->RemoveTickPrerequisiteComponent(this);
+			It->GetCharacterMovement()->StopMovementImmediately();
 			It->GetCharacterMovement()->SetDefaultMovementMode();
+			It->SelectionRing->SetVisibility(!It->bIsReferee && It->IsPlayerControlled());
 			if (It->bIsReferee)
 			{
 				if (const FTransform* Stood = Before.Find(*It)) { It->SetActorTransform(*Stood, false, nullptr, ETeleportType::TeleportPhysics); }
