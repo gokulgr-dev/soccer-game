@@ -377,7 +377,7 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugDrill();
 
-	/** QA: the Cat, then the Duck, gets a normal pass standing, one on the run and a very hard one, seen from the side. */
+	/** QA: the Cat, then the Duck, gets a normal pass standing, one on the run, a very hard one and a shot at his body, seen from the side. */
 	UFUNCTION(Exec)
 	void SoccerDebugReceive();
 

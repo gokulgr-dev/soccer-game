@@ -1141,7 +1141,7 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 	if (!Me || !Ball) { return; }
 	StageTime += DeltaTime;
 	const bool bDrill = FMath::Abs(StageKind) == 3, bReceive = FMath::Abs(StageKind) == 4;
-	if (StageTime > (bKeeper ? 47.f : (bDrill ? 11.7f : (bReceive ? 7.8f : 32.f)))) // ten shots, every move four times, one run through the drill, or three passes
+	if (StageTime > (bKeeper ? 47.f : (bDrill ? 11.7f : (bReceive ? 10.4f : 32.f)))) // ten shots, every move four times, one run through the drill, or three passes and a shot at him
 	{
 		StageKind = StageKind < -2 ? -StageKind : 0;
 		StageStep = -1;
@@ -1230,7 +1230,8 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 		{
 			Ball->Release();
 			Ball->SetActorLocation(Me->GetActorLocation() * FVector(1.f, 1.f, 0.f) + FVector(900.f, 0.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
-			Ball->Kick(FVector(Step == 0 ? -1100.f : (Step == 1 ? -900.f : -1750.f), 0.f, 0.f), nullptr);
+			static const FVector Balls[] = { { -1100.f, 0.f, 0.f }, { -900.f, 0.f, 0.f }, { -1750.f, 0.f, 0.f }, { -2400.f, 0.f, 350.f } };
+			Ball->Kick(Balls[FMath::Min(Step, 3)], nullptr);
 			Ball->PassTarget = Me;
 		}
 		if (In < 0.5f) { Ball->Release(); Ball->SetActorLocation(FVector(0.f, 1500.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics); }

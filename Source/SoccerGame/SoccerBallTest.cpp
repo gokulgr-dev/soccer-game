@@ -1,4 +1,5 @@
 #include "SoccerBall.h"
+#include "SoccerGameMode.h"
 #include "AI/SoccerFormation.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -234,6 +235,88 @@ bool FSoccerBallTakeOverTest::RunTest(const FString& Parameters)
 		Run(45, [&]() { Aside = FMath::Max(Aside, FMath::Abs(float(FVector::DotProduct(World.Ball->Mesh->GetPhysicsLinearVelocity(), Side)))); });
 		TestTrue(FString::Printf(TEXT("%.0f degrees off the last man's run: the ball goes %.0f cm/s sideways"), Turn, Aside), Aside < 120.f);
 		TestTrue(TEXT("he keeps it"), Next->HasBall());
+	}
+	return true;
+}
+
+// Issue 18: a hard or high ball does not go through a man. It comes off him, and past him it goes on.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerBallBodyTest, "SoccerGame.Ball.Body",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerBallBodyTest::RunTest(const FString& Parameters)
+{
+	struct FCase { const TCHAR* Name; float Aside, High, Speed; bool bHits; };
+	for (const int32 Fps : { 60, 20 })
+	{
+		FBallWorld World;
+		if (!World.Start(*this, TEXT("Cat"))) { return false; }
+		World.StartRun(Fps);
+		ASoccerCharacter* Shooter = World.Wrapper.GetTestWorld()->SpawnActor<ASoccerCharacter>(World.Player->GetClass(), FTransform(FVector(2000.f, 1500.f, 92.f)));
+		if (!TestNotNull(TEXT("shooter"), Shooter)) { return false; }
+		Shooter->SpawnDefaultController();
+		for (const FCase& Case : { FCase{ TEXT("shot along the grass at his shins"), 0.f, 0.f, 2600.f, true }, FCase{ TEXT("shot at his chest"), 0.f, 90.f, 2600.f, true },
+			FCase{ TEXT("lofted ball at his belly"), 0.f, 70.f, 1000.f, true }, FCase{ TEXT("shot off his side"), 30.f, 60.f, 2600.f, true },
+			FCase{ TEXT("shot past him"), 70.f, 60.f, 2600.f, false }, FCase{ TEXT("shot over his head"), 0.f, 230.f, 2600.f, false } })
+		{
+			const FString Name = FString::Printf(TEXT("%s, %d fps: "), Case.Name, Fps);
+			World.Ball->Release();
+			World.Ball->SetActorLocation(FVector(-2000.f, -1200.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+			World.Player->SetActorLocationAndRotation(FVector(0.f, 0.f, World.Player->GetActorLocation().Z), FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+			for (int32 i = 0; i < Fps; ++i) { World.Wrapper.TickTestWorld(1.f / Fps); }
+			const FVector At = World.Player->GetActorLocation();
+			World.Ball->SetActorLocation(FVector(At.X + 400.f, At.Y + Case.Aside, SoccerPitch::BallRestZ + Case.High), false, nullptr, ETeleportType::TeleportPhysics);
+			World.Ball->Kick(FVector(-Case.Speed, 0.f, Case.High > 0.f ? 0.5f * 980.f * 400.f / Case.Speed : 0.f), Shooter); // at that height again when it gets to him
+			float Through = 1000.f;
+			for (int32 i = 0; i < Fps / 2; ++i)
+			{
+				World.Wrapper.TickTestWorld(1.f / Fps);
+				Through = FMath::Min(Through, float(World.Ball->GetActorLocation().X - At.X));
+			}
+			const FVector Velocity = World.Ball->Mesh->GetPhysicsLinearVelocity();
+			AddInfo(FString::Printf(TEXT("%sgets to %.0f cm of him, then %.0f %.0f cm/s"), *Name, Through, Velocity.X, Velocity.Y));
+			if (Case.bHits)
+			{
+				TestTrue(Name + TEXT("it does not go through him"), Case.Aside > 0.f ? Velocity.Y > 200.f : Through > 25.f);
+				TestTrue(Name + TEXT("it loses most of its speed"), Velocity.Size2D() < 0.75f * Case.Speed);
+				TestTrue(Name + TEXT("he touched it last"), World.Ball->LastToucher == World.Player);
+				TestTrue(Name + TEXT("but it is still the shooter's shot"), World.Ball->GetLastKicker() == Shooter);
+			}
+			else
+			{
+				TestTrue(Name + TEXT("it goes on"), World.Ball->LastToucher == Shooter && Through < -300.f);
+			}
+		}
+
+		const FString At = FString::Printf(TEXT(", %d fps"), Fps);
+		auto Chest = [&](ASoccerCharacter* Kicker, float Wait)
+		{
+			World.Player->SetActorLocationAndRotation(FVector(0.f, 0.f, World.Player->GetActorLocation().Z), FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+			World.Ball->Release();
+			World.Ball->SetActorLocation(FVector(-2000.f, -1200.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+			World.Ball->Kick(FVector::ZeroVector, Kicker);
+			for (int32 i = 0; i < Wait * Fps; ++i) { World.Wrapper.TickTestWorld(1.f / Fps); }
+			World.Ball->SetActorLocation(World.Player->GetActorLocation() * FVector(1.f, 1.f, 0.f) + FVector(400.f, 0.f, 115.f), false, nullptr, ETeleportType::TeleportPhysics);
+			World.Ball->Mesh->SetPhysicsLinearVelocity(FVector(-2600.f, 0.f, 75.f));
+			for (int32 i = 0; i < Fps / 2; ++i) { World.Wrapper.TickTestWorld(1.f / Fps); }
+			return World.Ball->GetActorLocation().X > World.Player->GetActorLocation().X;
+		};
+		TestTrue(TEXT("his own shot, back off the post, does not go through him") + At, Chest(World.Player, 0.6f));
+		World.Player->bIsReferee = true;
+		TestTrue(TEXT("it comes off the referee too") + At, Chest(Shooter, 0.6f));
+		TestTrue(TEXT("who is nobody's last touch") + At, World.Ball->LastToucher == Shooter);
+		World.Player->bIsReferee = false;
+
+		// In off an opponent: the shooter's goal, not that of the team-mate who stands nearest.
+		ASoccerGameMode* Mode = World.Wrapper.GetTestWorld()->GetAuthGameMode<ASoccerGameMode>();
+		ASoccerCharacter* Mate = World.Wrapper.GetTestWorld()->SpawnActor<ASoccerCharacter>(World.Player->GetClass(), FTransform(FVector(0.f, 400.f, 92.f)));
+		if (!TestNotNull(TEXT("game mode"), Mode) || !TestNotNull(TEXT("team-mate"), Mate)) { return false; }
+		Shooter->Team = Mate->Team = ETeam::Duck;
+		World.Player->Team = ETeam::Cat;
+		TestTrue(TEXT("a shot off an opponent") + At, Chest(Shooter, 0.6f) && World.Ball->LastToucher == World.Player);
+		Mode->OnGoalScored(ETeam::Duck, World.Player->GetActorLocation());
+		TestTrue(TEXT("a deflected goal is the shooter's") + At, Mode->LastScorer == Shooter);
+		World.Ball->AttachToDribbler(World.Player);
+		TestNull(TEXT("once somebody has had it at his feet, no old shot counts") + At, World.Ball->GetLastKicker());
 	}
 	return true;
 }

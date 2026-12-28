@@ -448,11 +448,15 @@ void ASoccerGameMode::OnGoalScored(ETeam Team, FVector Location)
 	GS->BroadcastMatchEvent(EMatchEvent::Goal, Location);
 	GS->SetMatchPhase(EMatchPhase::Kickoff); // no play until the kickoff after the celebration
 
-	// The scorer is whoever last touched the ball, unless that was an own goal: then the nearest player of the scoring team.
+	// The scorer is whoever last touched the ball, or shot it when it came in off an opponent. An own goal goes to the nearest player of the scoring team.
 	ASoccerCharacter* Scorer = nullptr;
 	if (const ASoccerBall* Ball = GetBall())
 	{
 		Scorer = Ball->LastToucher.Get();
+		if (Scorer && Scorer->Team != Team)
+		{
+			Scorer = Ball->GetLastKicker();
+		}
 	}
 	if (!Scorer || Scorer->Team != Team)
 	{

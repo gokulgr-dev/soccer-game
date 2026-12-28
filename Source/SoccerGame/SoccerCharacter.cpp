@@ -683,8 +683,12 @@ void ASoccerCharacter::TickReceive()
 	{
 		return;
 	}
-	const FVector ToBall = (Ball->GetActorLocation() - GetActorLocation()) * FVector(1.f, 1.f, 0.f), Way = ToBall.GetSafeNormal();
-	const float Closing = FVector::DotProduct(GetVelocity() - Ball->Mesh->GetPhysicsLinearVelocity(), Way);
+	const FVector ToBall = (Ball->GetActorLocation() - GetActorLocation()) * FVector(1.f, 1.f, 0.f), Way = ToBall.GetSafeNormal(), Flight = Ball->Mesh->GetPhysicsLinearVelocity();
+	if (Flight.Z > 100.f || Flight.Size2D() > Ball->PickupMaxBallSpeed)
+	{
+		return; // it comes at his body, or too hard for a foot
+	}
+	const float Closing = FVector::DotProduct(GetVelocity() - Flight, Way);
 	const float Left = (ToBall.Size() - Ball->FirstTouchReach) / FMath::Max(Closing, 1.f);
 	if (Left > 0.f && Left < Lead && FVector::DotProduct(GetActorForwardVector(), Way) > 0.7f)
 	{

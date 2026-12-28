@@ -55,6 +55,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
 	float HeavyTouchBounce = 0.15f;
 
+	/** A man as the ball meets him (cm): how wide from his middle, how high, and how much of the speed into him comes back. With the ball it is just wide enough to close a wall of men 95 cm apart. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float BodyRadius = 23.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float BodyHeight = 170.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float BodyBounce = 0.25f;
+
 	/** Standing, turning on the spot: the ball lies this far in front of him (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
 	float DribbleLead = 62.f;
@@ -119,6 +129,9 @@ public:
 	/** True just after this player kicked or lost the ball: they can't take or kick it again yet. */
 	bool IsLockedOut(const ASoccerCharacter* Player) const;
 
+	/** Who kicked it, until somebody has it at his feet. Not changed when it comes off a man: a deflected shot is still his goal. */
+	ASoccerCharacter* GetLastKicker() const { return Shooter.Get(); }
+
 	/** Releases the ball from any dribbler and sets its velocity (cm/s). Kicker, if given, can't regain it for KickerIgnoreTime. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	void Kick(FVector Velocity, ASoccerCharacter* Kicker = nullptr);
@@ -148,12 +161,12 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
-#if !UE_BUILD_SHIPPING
-	void LogBodyPass(const FVector& Now);
-	FVector PassFrom = FVector::ZeroVector;
-	TWeakObjectPtr<ASoccerCharacter> LastPassed;
-	float LastPassTime = -10.f;
-#endif
+	/** In his own box the AI keeper has it with his hands (ASoccerAIController::ActKeeper). */
+	static bool IsKeepersBall(const ASoccerCharacter& Player, const FVector& At);
+	/** Stops it at the first body on its way in this frame and lets it come off him. False = nobody was in the way. */
+	bool ComeOffBody(float DeltaSeconds);
+	FVector LastAt = FVector::ZeroVector;
+	TWeakObjectPtr<ASoccerCharacter> Shooter;
 	TWeakObjectPtr<ASoccerCharacter> IgnoredKicker;
 	float IgnoreKickerUntil = 0.f;
 	/** Running: a foot plays it to where a foot will be some steps on, and until then it rolls free. */
