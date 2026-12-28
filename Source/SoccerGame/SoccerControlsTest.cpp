@@ -44,6 +44,9 @@ bool FSoccerPromptLabelsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Argue, gamepad"), Label(Pass, true), TEXT("A"));
 	TestEqual(TEXT("Shove ref, keyboard"), Label(Aggressive, false), TEXT("F"));
 	TestEqual(TEXT("Shove ref, gamepad"), Label(Aggressive, true), TEXT("Y"));
+	const UInputAction* Walk = LoadObject<UInputAction>(nullptr, TEXT("/Game/Input/IA_Walk.IA_Walk"));
+	TestTrue(TEXT("Walk is on a key"), Walk && Label(Walk, false).Contains(TEXT("Ctrl")));
+	TestTrue(TEXT("...and the controller knows it"), Walk && GetDefault<ASoccerPlayerController>()->WalkAction == Walk);
 	TestEqual(TEXT("An unbound action is visibly unknown"), Label(NewObject<UInputAction>(), false), TEXT("?"));
 	TestEqual(TEXT("No mapping context is visibly unknown"), ASoccerPlayerController::GetPromptLabel(nullptr, Pass, false).ToString(), TEXT("?"));
 	return true;

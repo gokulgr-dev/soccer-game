@@ -4,6 +4,7 @@
 #include "GameFramework/Character.h"
 #include "SoccerTypes.h"
 #include "SoccerSkill.h"
+#include "SoccerFootwork.h"
 #include "SoccerCharacter.generated.h"
 
 class UAnimMontage;
@@ -76,6 +77,10 @@ public:
 	/** SEN-114: goal celebrations are picked at random from these (the scorer, and the teammate who runs in). Empty falls back to CelebrationMontage. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Confrontation")
 	TArray<TObjectPtr<UAnimMontage>> CelebrationMontages;
+
+	/** A captured celebration that covers ground: he runs with his arms up, pumps his fists and stands with them wide. Its root motion carries him. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer")
+	TObjectPtr<UAnimMontage> CelebrationRunMontage;
 
 	// SEN-114. shortcut: Mixamo stand-ins (Argue, Taunt, WalkOff, ShovedBack; the shove is the Barge) until the SEN-111 paired clips land.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Confrontation")
@@ -324,6 +329,10 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	bool IsSprinting() const { return bWantsSprint && !bExhausted; }
+	/** Knocked off balance: the body swings this way (world, deg/s) and comes back up. A heavy one also costs him a few steps. */
+	void Stagger(const FVector& Push, bool bHeavy);
+	/** How far a bump or a tackle has him off balance (deg, world). */
+	const FVector& GetSway() const { return Sway; }
 
 	/** True if this character may kick the ball now: they dribble it, or it is free and within BallReach. */
 	UFUNCTION(BlueprintPure, Category = "Soccer")
@@ -343,7 +352,15 @@ public:
 	/** True from the press until the foot meets the ball. Tackle, stomp and taunt wait for it, so they can't swallow a pass or shot. */
 	bool IsKickPending() const { return bKickPending; }
 
-	/** During a wind-up any stick direction carries on into the kick, so the body never turns away from the ball it is about to hit. */
+	/** Starts, stops and turns with weight (issues 3 to 6): where the feet are planted, for the pose. */
+	const FSoccerFootwork& GetFootwork() const { return Footwork; }
+	/** In a planted turn his own footwork turns him: nobody else may. */
+	bool IsTurning() const { return Footwork.IsTurning(); }
+
+	/**
+	 * Everybody runs through here: stick, AI and set pieces. A run bends as tightly as its speed allows, and one that goes back on itself plants a foot first.
+	 * During a wind-up any direction carries on into the kick, so the body never turns away from the ball it is about to hit.
+	 */
 	virtual void AddMovementInput(FVector WorldDirection, float ScaleValue = 1.f, bool bForce = false) override;
 
 	/** Forgets the queued kick: play was stopped, or the ball was handed over for a restart. */
@@ -445,6 +462,16 @@ public:
 private:
 	void UpdateMaxWalkSpeed();
 
+	FSoccerFootwork Footwork;
+	bool bFootPlanted = false; // his pose is made every frame meanwhile
+	bool bThinAfterPlant = false; // whether it may skip frames again after that
+	FVector FootworkAt = FVector::ZeroVector; // where TickFootwork last saw him
+	uint64 MoveFrame = 0; // the last frame somebody asked him to move
+	bool RunsWithWeight() const;
+	void TickFootwork(float DeltaSeconds);
+	/** Brakes as hard as the planted feet need, or as the class says when he is not braking. */
+	void ApplyBraking();
+
 	void TickSkill();
 	ESoccerSkill Skill = ESoccerSkill::None;
 	float SkillStart = 0.f, SkillReady = 0.f, SkillSide = -1.f, BurstUntil = 0.f, WrongUntil = 0.f;
@@ -471,6 +498,10 @@ private:
 	ASoccerCharacter* FindTackleContact() const;
 	/** Tells the foul judge about a tackle that connected with Victim (SEN-113). */
 	void ReportTackle(ASoccerCharacter* Victim, bool bTouchedBallFirst);
+
+	void TickStagger(float DeltaSeconds);
+	FVector Sway = FVector::ZeroVector, SwaySpeed = FVector::ZeroVector; // deg and deg/s, world
+	float NextBump = 0.f, StumbleUntil = 0.f;
 
 	/**
 	 * Plays Montage and holds the kick until its KickContact notify; with no montage the ball goes now. Returns the montage length.

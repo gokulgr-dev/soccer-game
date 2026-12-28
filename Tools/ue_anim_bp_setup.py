@@ -227,7 +227,6 @@ def main():
         src = SOURCES[char]
         montages = {
             "barge_montage": build_montage("AM_%s_Barge" % char, src["Barge"]),
-            "celebration_montage": build_montage("AM_%s_Celebration" % char, src["Celebration"]),
             # Pass on UpperBody so the legs keep running; shot on FullBody.
             "pass_montage": build_montage("AM_%s_Pass" % char, src["Pass"], "UpperBody"),
             "shot_montage": build_montage("AM_%s_Shot" % char, src["Shot"]),

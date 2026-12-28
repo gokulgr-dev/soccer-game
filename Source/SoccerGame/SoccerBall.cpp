@@ -9,6 +9,8 @@
 #include "SoccerCharacter.h"
 #include "SoccerGameMode.h"
 #include "SoccerGameState.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 
 ASoccerBall::ASoccerBall()
 {
@@ -144,11 +146,42 @@ FVector ASoccerBall::ComputeDribbleVelocity(const FVector& BallLocation, const F
 	return DribblerVelocity * FVector(1.f, 1.f, 0.f) + Error * Stiffness;
 }
 
+#if !UE_BUILD_SHIPPING
+/** QA: a free ball whose middle goes through the middle of a player. Nothing stops it there: only a pick-up, a tackle or a save does. */
+void ASoccerBall::LogBodyPass(const FVector& Now)
+{
+	const FVector From = PassFrom;
+	PassFrom = Now;
+	const float Speed = Mesh->GetPhysicsLinearVelocity().Size();
+	if (Dribbler || Speed < 300.f || FVector::Dist(From, Now) > 300.f)
+	{
+		return;
+	}
+	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+	{
+		const float Feet = It->GetActorLocation().Z - It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		if (It->IsDowned() || IsLockedOut(*It) || Now.Z - Feet > 170.f || (*It == LastPassed.Get() && GetWorld()->GetTimeSeconds() - LastPassTime < 0.5f)
+			|| FMath::PointDistToSegment(It->GetActorLocation() * FVector(1.f, 1.f, 0.f), From * FVector(1.f, 1.f, 0.f), Now * FVector(1.f, 1.f, 0.f)) > 25.f)
+		{
+			continue;
+		}
+		LastPassed = *It;
+		LastPassTime = GetWorld()->GetTimeSeconds();
+		const UAnimInstance* Anim = It->GetBodyMesh()->GetAnimInstance();
+		UE_LOG(LogTemp, Display, TEXT("BodyPass: %.2f %s%s, %.0f cm/s, %.0f above his feet, clip %s"), LastPassTime, *It->GetName(),
+			It->bIsReferee ? TEXT(" (referee)") : (It->FormationRole == EFormationRole::Keeper ? TEXT(" (keeper)") : TEXT("")), Speed, Now.Z - Feet, *GetNameSafe(Anim ? Anim->GetCurrentActiveMontage() : nullptr));
+	}
+}
+#endif
+
 void ASoccerBall::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
 	const FVector BallLocation = GetActorLocation();
+#if !UE_BUILD_SHIPPING
+	LogBodyPass(BallLocation);
+#endif
 	if (Dribbler && !IsValid(Dribbler))
 	{
 		Release(); // destroyed (red card, respawn) but not yet garbage collected

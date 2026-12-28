@@ -124,6 +124,12 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
+#if !UE_BUILD_SHIPPING
+	void LogBodyPass(const FVector& Now);
+	FVector PassFrom = FVector::ZeroVector;
+	TWeakObjectPtr<ASoccerCharacter> LastPassed;
+	float LastPassTime = -10.f;
+#endif
 	TWeakObjectPtr<ASoccerCharacter> IgnoredKicker;
 	float IgnoreKickerUntil = 0.f;
 	/** Sees the running feet meet the ball: returns TouchCurve for now. */

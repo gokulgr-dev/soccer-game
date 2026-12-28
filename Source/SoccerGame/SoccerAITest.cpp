@@ -118,6 +118,21 @@ bool FSoccerAISprintTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerAIBodyWayTest, "SoccerGame.AI.BodyWay",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerAIBodyWayTest::RunTest(const FString& Parameters)
+{
+	const FVector Ahead = FVector::ForwardVector, Right = FVector::RightVector;
+	TestEqual(TEXT("Nothing to look at: the way he steers"), ASoccerAIController::BodyWay(Ahead * 100.f, Right, FVector::ZeroVector), Right);
+	TestTrue(TEXT("...in a run no further than the legs follow"), FVector::DotProduct(ASoccerAIController::BodyWay(Ahead * 380.f, Right, FVector::ZeroVector), Ahead) > 0.8f);
+	TestTrue(TEXT("...nor in a slow one, where he can turn sharply"), FVector::DotProduct(ASoccerAIController::BodyWay(Ahead * 300.f, Right, FVector::ZeroVector), Ahead) > 0.8f);
+	TestEqual(TEXT("Side-stepping: eyes on the ball"), ASoccerAIController::BodyWay(Ahead * 190.f, Ahead, Right), Right);
+	TestEqual(TEXT("Running across: chest with the run"), ASoccerAIController::BodyWay(Ahead * 380.f, Ahead, Right), Ahead);
+	TestEqual(TEXT("Running at him: square to him"), ASoccerAIController::BodyWay(Ahead * 600.f, Ahead, FVector(10.f, 2.f, 0.f)), FVector(10.f, 2.f, 0.f));
+	return true;
+}
+
 // SEN-184: a target that jumps from side to side must not whip the body round and back.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerAITurnTest, "SoccerGame.AI.EaseTurn",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

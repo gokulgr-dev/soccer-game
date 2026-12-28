@@ -3,7 +3,13 @@
 #include "Blueprint/UserWidget.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Components/Border.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
 #include "EngineUtils.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -52,6 +58,7 @@ ASoccerPlayerController::ASoccerPlayerController()
 	static UInputMappingContext* IMC = LoadInputAsset<UInputMappingContext>(TEXT("/Game/Input/IMC_Soccer.IMC_Soccer"));
 	static UInputAction* Move = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_Move.IA_Move"));
 	static UInputAction* Sprint = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_Sprint.IA_Sprint"));
+	static UInputAction* Walk = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_Walk.IA_Walk"));
 	static UInputAction* PassIA = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_Pass.IA_Pass"));
 	static UInputAction* Shoot = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_Shoot.IA_Shoot"));
 	static UInputAction* TackleIA = LoadInputAsset<UInputAction>(TEXT("/Game/Input/IA_Tackle.IA_Tackle"));
@@ -64,6 +71,7 @@ ASoccerPlayerController::ASoccerPlayerController()
 	MappingContext = IMC;
 	MoveAction = Move;
 	SprintAction = Sprint;
+	WalkAction = Walk;
 	PassAction = PassIA;
 	ShootAction = Shoot;
 	TackleAction = TackleIA;
@@ -85,6 +93,74 @@ void ASoccerPlayerController::SetConfrontationPrompts(bool bShow)
 	}
 	struct { bool bShow; } Params{ bShow };
 	PromptsWidget->ProcessEvent(Function, &Params);
+	if (PaceRows) { PaceRows->SetVisibility(bShow ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible); }
+}
+
+void ASoccerPlayerController::AddPaceRows()
+{
+	// WBP_Prompts has no row for sprint and walk. Built here after its PassRow, so the widget itself stays as its artist made it.
+	auto Model = [this](const FString& Name) { return PromptsWidget->GetWidgetFromName(FName(Name)); };
+	const UWidget* PassRow = Model(TEXT("PassRow"));
+	const UTextBlock* PassLabel = Cast<UTextBlock>(Model(TEXT("PassLabel")));
+	UPanelWidget* List = PassRow ? PassRow->GetParent() : nullptr;
+	if (!PassLabel || !List)
+	{
+		UE_LOG(LogSoccerInput, Error, TEXT("WBP_Prompts has no PassRow or PassLabel: sprint and walk are not listed."));
+		return;
+	}
+	auto CopySlot = [](const UWidget* From, UPanelSlot* To)
+	{
+		auto Copy = [](const auto* A, auto* B)
+		{
+			if (A && B) { B->SetPadding(A->GetPadding()); B->SetSize(A->GetSize()); B->SetHorizontalAlignment(A->GetHorizontalAlignment()); B->SetVerticalAlignment(A->GetVerticalAlignment()); }
+		};
+		Copy(Cast<UHorizontalBoxSlot>(From->Slot), Cast<UHorizontalBoxSlot>(To));
+		Copy(Cast<UVerticalBoxSlot>(From->Slot), Cast<UVerticalBoxSlot>(To));
+	};
+	auto CopyText = [this](const UTextBlock* From, const FString& Text)
+	{
+		UTextBlock* To = NewObject<UTextBlock>(PromptsWidget);
+		To->SetFont(From->GetFont());
+		To->SetColorAndOpacity(From->GetColorAndOpacity());
+		To->SetText(FText::FromString(Text));
+		return To;
+	};
+	UVerticalBox* Rows = NewObject<UVerticalBox>(PromptsWidget);
+	auto AddRow = [&](const FString& Key, const FString& Pad, const FString& Name)
+	{
+		UHorizontalBox* Row = NewObject<UHorizontalBox>(PromptsWidget);
+		CopySlot(PassRow, Rows->AddChild(Row));
+		for (const TPair<FString, FString>& Part : { TPair<FString, FString>(TEXT("PassKey"), Key), TPair<FString, FString>(TEXT("PassPad"), Pad) })
+		{
+			const USizeBox* Size = Cast<USizeBox>(Model(Part.Key + TEXT("Size")));
+			const UBorder* Box = Cast<UBorder>(Model(Part.Key));
+			const UTextBlock* Text = Cast<UTextBlock>(Model(Part.Key + TEXT("Text")));
+			if (!Size || !Box || !Text) { continue; }
+			UBorder* NewBox = NewObject<UBorder>(PromptsWidget);
+			NewBox->SetBrush(Box->Background);
+			NewBox->SetBrushColor(Box->GetBrushColor());
+			NewBox->SetPadding(Box->GetPadding());
+			NewBox->SetHorizontalAlignment(Box->GetHorizontalAlignment());
+			NewBox->SetVerticalAlignment(Box->GetVerticalAlignment());
+			UTextBlock* NewText = CopyText(Text, Part.Value);
+			NewText->SetJustification(ETextJustify::Center);
+			NewBox->AddChild(NewText);
+			if (Part.Value.IsEmpty()) { NewBox->SetVisibility(ESlateVisibility::Hidden); } // its place stays, so the names line up
+			USizeBox* NewSize = NewObject<USizeBox>(PromptsWidget);
+			if (Size->GetWidthOverride() > 0.f) { NewSize->SetWidthOverride(Size->GetWidthOverride()); }
+			if (Size->GetHeightOverride() > 0.f) { NewSize->SetHeightOverride(Size->GetHeightOverride()); }
+			if (Size->GetMinDesiredWidth() > 0.f) { NewSize->SetMinDesiredWidth(Size->GetMinDesiredWidth()); }
+			if (Size->GetMinDesiredHeight() > 0.f) { NewSize->SetMinDesiredHeight(Size->GetMinDesiredHeight()); }
+			NewSize->AddChild(NewBox);
+			CopySlot(Size, Row->AddChild(NewSize));
+		}
+		CopySlot(PassLabel, Row->AddChild(CopyText(PassLabel, Name)));
+	};
+	auto Key = [this](const UInputAction* Action) { return GetPromptLabel(MappingContext, Action, false).ToString().ToUpper().Replace(TEXT("LEFT "), TEXT("L ")); };
+	AddRow(Key(SprintAction), TEXT("RT"), TEXT("SPRINT"));
+	AddRow(Key(WalkAction), FString(), TEXT("WALK")); // on a gamepad the stick does it
+	List->AddChild(Rows);
+	PaceRows = Rows;
 }
 
 FText ASoccerPlayerController::GetPromptLabel(const UInputMappingContext* Context, const UInputAction* Action, bool bGamepad)
@@ -146,6 +222,7 @@ void ASoccerPlayerController::BeginPlay()
 			{
 				PromptsWidget = Widget;
 				FillConfrontationLabels();
+				AddPaceRows();
 			}
 			else
 			{
@@ -186,6 +263,8 @@ void ASoccerPlayerController::SetupInputComponent()
 	// Triggered (every frame while held), not Started: holding Shift through a player switch keeps the new player sprinting.
 	Bind(SprintAction, ETriggerEvent::Triggered, &ASoccerPlayerController::OnSprintStarted);
 	Bind(SprintAction, ETriggerEvent::Completed, &ASoccerPlayerController::OnSprintStopped);
+	Bind(WalkAction, ETriggerEvent::Triggered, &ASoccerPlayerController::OnWalk);
+	Bind(WalkAction, ETriggerEvent::Completed, &ASoccerPlayerController::OnWalk);
 	Bind(PassAction, ETriggerEvent::Started, &ASoccerPlayerController::OnPass);
 	Bind(ShootAction, ETriggerEvent::Started, &ASoccerPlayerController::OnShootStarted);
 	Bind(ShootAction, ETriggerEvent::Completed, &ASoccerPlayerController::OnShootReleased);
@@ -283,7 +362,8 @@ void ASoccerPlayerController::OnMove(const FInputActionValue& Value)
 	MoveInput = Value.Get<FVector2D>();
 	if (APawn* P = IsPlayAllowed() ? GetPawn() : nullptr) // frozen for kickoff, goal celebration, half time and full time
 	{
-		P->AddMovementInput(GetAimDirection(), FMath::Min(MoveInput.Size(), 1.f));
+		// Keys are all or nothing: Walk gives them the slow end of a stick. Sprint wins if both are held.
+		P->AddMovementInput(GetAimDirection(), FMath::Min(MoveInput.Size(), bWalkHeld && !bSprintHeld ? 0.4f : 1.f));
 	}
 }
 
@@ -320,6 +400,11 @@ void ASoccerPlayerController::OnCamera(const FInputActionValue&)
 void ASoccerPlayerController::OnMoveStopped(const FInputActionValue&)
 {
 	MoveInput = FVector2D::ZeroVector;
+}
+
+void ASoccerPlayerController::OnWalk(const FInputActionValue& Value)
+{
+	bWalkHeld = Value.Get<bool>();
 }
 
 void ASoccerPlayerController::OnSprintStarted(const FInputActionValue&)
@@ -1000,6 +1085,15 @@ void ASoccerPlayerController::SoccerDebugSkills(const FString& Side)
 #endif
 }
 
+void ASoccerPlayerController::SoccerDebugDrill()
+{
+#if !UE_BUILD_SHIPPING
+	StageKind = -3; // the Cat; the Duck follows
+	StageStep = -1;
+	StageTime = 0.f;
+#endif
+}
+
 void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 {
 	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
@@ -1030,9 +1124,12 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 	ASoccerCharacter* Me = StageActor.Get();
 	if (!Me || !Ball) { return; }
 	StageTime += DeltaTime;
-	if (StageTime > (bKeeper ? 47.f : 32.f)) // ten shots, or every move four times
+	const bool bDrill = FMath::Abs(StageKind) == 3;
+	if (StageTime > (bKeeper ? 47.f : (bDrill ? 11.7f : 32.f))) // ten shots, every move four times, or one run through the drill
 	{
-		StageKind = 0;
+		StageKind = StageKind == -3 ? 3 : 0;
+		StageStep = -1;
+		StageTime = 0.f;
 		StageActor = nullptr;
 		bCameraParked = false;
 		SetDebugAIEnabled(true);
@@ -1056,6 +1153,45 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 		Ball->SetActorLocation(From, false, nullptr, ETeleportType::TeleportPhysics);
 		Ball->Kick((To - From).GetSafeNormal2D() * Shots[Step].Z + FVector(0.f, 0.f, (To.Z - From.Z) / Flight + 0.5f * Gravity * Flight), nullptr);
 		UE_LOG(LogSoccerInput, Display, TEXT("Stage: shot %d, %.0f aside, %.0f high"), Step, Shots[Step].X, Shots[Step].Y);
+		return;
+	}
+	if (bDrill)
+	{
+		const FVector Eye = Me->GetActorLocation() + FVector(0.f, -520.f, 190.f);
+		ParkedCamera = FTransform(FRotator(-20.f, 90.f, 0.f), Eye);
+		if (StageStep < 0)
+		{
+			Me->SetActorLocationAndRotation(FVector(-900.f, -300.f, Me->GetActorLocation().Z), FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+			Me->GetCharacterMovement()->bOrientRotationToMovement = true; // as under a human
+			Me->GetCharacterMovement()->RotationRate = GetDefault<ASoccerCharacter>(Me->GetClass())->GetCharacterMovement()->RotationRate;
+			Ball->Release();
+			Ball->SetActorLocation(Me->GetActorLocation() * FVector(1.f, 1.f, 0.f) + FVector(80.f, 0.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+			Ball->AttachToDribbler(Me);
+		}
+		struct FLeg { float Seconds, Yaw; int32 Pace; }; // pace 0 stands, 1 runs, 2 sprints
+		static const FLeg Legs[] = { { 1.f, 0.f, 0 }, { 1.7f, 0.f, 2 }, { 1.1f, 90.f, 2 }, { 1.3f, -90.f, 2 }, { 1.3f, 180.f, 2 }, { 1.5f, 0.f, 0 }, { 1.6f, 0.f, 1 }, { 1.f, 180.f, 1 }, { 1.2f, 0.f, 0 } };
+		int32 Leg = 0;
+		float In = StageTime;
+		while (Leg < UE_ARRAY_COUNT(Legs) - 1 && In >= Legs[Leg].Seconds) { In -= Legs[Leg++].Seconds; }
+		StageStep = Leg;
+		Me->SetSprinting(Legs[Leg].Pace == 2);
+		if (Legs[Leg].Pace) { Me->AddMovementInput(FRotator(0.f, Legs[Leg].Yaw, 0.f).Vector(), 1.f); }
+		const FVector BallAt = Ball->GetActorLocation();
+		const USkeletalMeshComponent* Body = Me->GetBodyMesh();
+		const float Foot = FMath::Min(FVector::Dist(BallAt, Body->GetBoneLocation(TEXT("ball_l"))), FVector::Dist(BallAt, Body->GetBoneLocation(TEXT("ball_r"))));
+		UE_LOG(LogSoccerInput, Display, TEXT("Drill: %d %.3f leg %d in %.3f speed %.0f way %.0f body %.0f at %.0f %.0f ball %.0f foot %.0f has %d"), StageKind, StageTime, Leg, In,
+			Me->GetVelocity().Size2D(), Me->GetVelocity().Rotation().Yaw, Me->GetActorRotation().Yaw, Me->GetActorLocation().X, Me->GetActorLocation().Y,
+			FVector::Dist2D(BallAt, Me->GetActorLocation()), Foot, Me->HasBall());
+		// Which way hips and chest point off the way he faces (deg), the toes in the world, and how fast the ball goes against how fast it turns.
+		auto Off = [&](const TCHAR* Left, const TCHAR* Right)
+		{
+			const FVector Across = Body->GetBoneLocation(Right) - Body->GetBoneLocation(Left);
+			return FMath::FindDeltaAngleDegrees(Me->GetActorRotation().Yaw, FVector(Across.Y, -Across.X, 0.f).Rotation().Yaw);
+		};
+		const FVector ToeL = Body->GetBoneLocation(TEXT("ball_l")), ToeR = Body->GetBoneLocation(TEXT("ball_r"));
+		UE_LOG(LogSoccerInput, Display, TEXT("DrillBody: %d %.3f leg %d hips %.0f chest %.0f toeL %.1f %.1f %.1f toeR %.1f %.1f %.1f ball %.0f rolls %.0f"), StageKind, StageTime, Leg,
+			Off(TEXT("thigh_l"), TEXT("thigh_r")), Off(TEXT("upperarm_l"), TEXT("upperarm_r")), ToeL.X, ToeL.Y, ToeL.Z, ToeR.X, ToeR.Y, ToeR.Z,
+			Ball->Mesh->GetPhysicsLinearVelocity().Size2D(), Ball->Mesh->GetPhysicsAngularVelocityInRadians().Size() * SoccerPitch::BallRestZ);
 		return;
 	}
 	const FVector Lens = Me->GetActorLocation() + FVector(60.f, -430.f, 25.f);
@@ -1242,10 +1378,11 @@ void ASoccerPlayerController::TickAnimProbe(float DeltaTime)
 		const FVector Local = ActorT.InverseTransformPositionNoScale(Mesh->GetBoneLocation(Bone));
 		if (const FVector* Prev = ProbeFootPrev.Find(Bone))
 		{
-			ProbeBackSpeeds.Add(-FVector::DotProduct(ActorT.GetRotation().RotateVector((Local - *Prev) / DeltaTime), Fwd));
+			ProbeBackSpeeds.Add(-FVector::DotProduct(ActorT.GetRotation().RotateVector((Local - *Prev) / ProbeLastDelta), Fwd)); // the pose we read here is the last frame's
 		}
 		ProbeFootPrev.Add(Bone, Local);
 	}
+	ProbeLastDelta = DeltaTime;
 	// A frozen pose (blend space with no triangulation) never changes: track how far a foot moves in component space.
 	const FVector Foot = Mesh->GetSocketTransform(FName("ball_l"), RTS_Component).GetLocation();
 	ProbeTravelMin = FMath::Min(ProbeTravelMin, Foot.X + Foot.Z);

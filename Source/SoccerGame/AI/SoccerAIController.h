@@ -162,6 +162,8 @@ public:
 
 	// Pure rules, static so the automation tests can check them without a world.
 	static EAIState ChooseState(const FAIContext& Context);
+	/** Where his chest points: at Eyes (the ball, the man he closes down; zero = nothing) while he is slow or already heading there, else the way he runs. */
+	static FVector BodyWay(const FVector& Run, const FVector& Steer, const FVector& Eyes);
 	/** The closer one chases; an exact tie goes to the lower name, so two team-mates never both chase or both hold back. */
 	static bool WinsChase(float MyDistSq, const FString& MyName, float OtherDistSq, const FString& OtherName);
 	/** One step of a turn toward an angle Delta (deg) away: eased in and out, at most MaxRate (deg/s). Rate is the turning speed it carries over. Returns the step (deg). */
