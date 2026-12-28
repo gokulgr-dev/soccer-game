@@ -9,6 +9,7 @@ ASoccerPlayerController loads these by path (/Game/Input/...), so don't rename t
   Action               Type    Keyboard  Gamepad
   IA_Move              Axis2D  WASD / arrows   left stick (radial dead zone)
   IA_Sprint            Bool    Shift     RT
+  IA_Walk              Bool    Left Ctrl  - (tilt the stick a little)
   IA_Pass              Bool    E         A (face bottom)
   IA_Shoot             Bool    Space     B (face right), hold to charge
   IA_Tackle            Bool    Q         X (face left)
@@ -38,6 +39,7 @@ ACTIONS = {
         ("Gamepad_Left2D", ["dz"]),
     ]),
     "IA_Sprint": (unreal.InputActionValueType.BOOLEAN, [("LeftShift", []), ("Gamepad_RightTrigger", [])]),
+    "IA_Walk": (unreal.InputActionValueType.BOOLEAN, [("LeftControl", [])]),
     "IA_Pass": (unreal.InputActionValueType.BOOLEAN, [("E", []), ("Gamepad_FaceButton_Bottom", [])]),
     "IA_Shoot": (unreal.InputActionValueType.BOOLEAN, [("SpaceBar", []), ("Gamepad_FaceButton_Right", [])]),
     "IA_Tackle": (unreal.InputActionValueType.BOOLEAN, [("Q", []), ("Gamepad_FaceButton_Left", [])]),

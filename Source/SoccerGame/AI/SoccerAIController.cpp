@@ -64,11 +64,29 @@ bool ASoccerAIController::WinsChase(float MyDistSq, const FString& MyName, float
 
 bool ASoccerAIController::WantsSprint(bool bSprinting, bool bAsked, float Distance, float HeldSeconds, bool bUrgent)
 {
-	if (HeldSeconds < (bSprinting ? 4.f : (bUrgent ? 0.f : 5.f)))
+	if (HeldSeconds < (bSprinting ? 6.f : (bUrgent ? 0.f : 8.f)))
 	{
 		return bSprinting;
 	}
 	return bAsked && Distance > (bSprinting ? 150.f : (bUrgent ? 300.f : 1200.f));
+}
+
+FVector ASoccerAIController::BodyWay(const FVector& Run, const FVector& Steer, const FVector& Eyes)
+{
+	// Nobody runs sideways: above a side-step the chest goes with the run, and only the head (USoccerAnimInstance::ComputeLook) stays on the ball.
+	constexpr float SideStep = 230.f;
+	FVector Way = FSoccerFootwork::Steer(Run, Steer); // in a curve no further ahead of the legs than they can follow
+	if (Run.SizeSquared2D() > FMath::Square(SideStep) && !Way.IsNearlyZero())
+	{
+		const float Yaw = Run.Rotation().Yaw; // and never so far that the legs cross
+		Way = FRotator(0.f, Yaw + FMath::Clamp(FMath::FindDeltaAngleDegrees(Yaw, float(Way.Rotation().Yaw)), -35.f, 35.f), 0.f).Vector();
+	}
+	if (Eyes.IsNearlyZero())
+	{
+		return Way;
+	}
+	const bool bWithRun = FVector::DotProduct(Run.GetSafeNormal2D(), Eyes.GetSafeNormal2D()) > 0.8f;
+	return Run.SizeSquared2D() < FMath::Square(SideStep) || bWithRun ? Eyes : Way;
 }
 
 float ASoccerAIController::EaseTurn(float Delta, float& Rate, float MaxRate, float Ease, float DeltaSeconds)
@@ -286,35 +304,36 @@ void ASoccerAIController::Tick(float DeltaSeconds)
 	if (StuckTime > 0.6f)
 	{
 		StuckTime = 0.f;
-		NudgeUntil = Now + 0.5f;
+		NudgeUntil = Now + 0.7f;
 		const FVector Fwd = Me->GetActorForwardVector();
 		NudgeDir = FVector(-Fwd.Y, Fwd.X, 0.f) * (FMath::RandBool() ? 1.f : -1.f);
 	}
-	if (Now < NudgeUntil)
+	if (Now < NudgeUntil && Me->GetVelocity().Size2D() < 150.f) // free again: no second push against his run
 	{
-		Me->AddMovementInput(NudgeDir, 1.f);
+		Me->AddMovementInput(NudgeDir, 0.5f); // a side-step, not a jump aside
 	}
 }
 
 void ASoccerAIController::TurnBody(ASoccerCharacter& Me)
 {
 	UCharacterMovementComponent* Move = Me.GetCharacterMovement();
-	if (Me.IsKickPending() || Me.IsTackling() || Me.IsPlayingRootMotion() || Move->MovementMode == MOVE_None)
+	if (Me.IsKickPending() || Me.IsTackling() || Me.IsTurning() || Me.IsPlayingRootMotion() || Move->MovementMode == MOVE_None)
 	{
 		TurnSpeed = 0.f; // a kick turns the player into the ball itself, and a slide keeps the way it set off
 		return;
 	}
 	Move->bOrientRotationToMovement = false;
-	FVector Look = SteerDir;
+	FVector Eyes = FVector::ZeroVector;
 	const FVector At = Me.GetActorLocation();
 	if (State == EAIState::Tackle && Carrier.IsValid() && FVector::Dist2D(Carrier->GetActorLocation(), At) < TackleRange * 1.3f)
 	{
-		Look = Carrier->GetActorLocation() - At; // so the lunge goes at him and not wherever the last step pointed
+		Eyes = Carrier->GetActorLocation() - At; // so the lunge goes at him and not wherever the last step pointed
 	}
 	else if ((bFaceBall || !bWantedMove) && Ball.IsValid() && FVector::Dist2D(Ball->GetActorLocation(), At) > 100.f)
 	{
-		Look = Ball->GetActorLocation() - At;
+		Eyes = Ball->GetActorLocation() - At;
 	}
+	const FVector Look = BodyWay(Me.GetVelocity(), SteerDir, Eyes);
 	const float Yaw = Me.GetActorRotation().Yaw;
 	const float Delta = Look.IsNearlyZero() ? 0.f : FMath::FindDeltaAngleDegrees(Yaw, Look.Rotation().Yaw);
 	Me.SetActorRotation(FRotator(0.f, Yaw + EaseTurn(Delta, TurnSpeed, TurnRate, TurnEase, GetWorld()->GetDeltaSeconds()), 0.f));
@@ -502,7 +521,12 @@ void ASoccerAIController::SteerTo(ASoccerCharacter& Me, FVector Target, bool bAs
 	const float Now = GetWorld()->GetTimeSeconds();
 	// Save some breath: a player who runs himself empty drops to a jog and back every few seconds.
 	const bool bUrgent = State == EAIState::ChaseBall; // going for the ball himself
-	bAskSprint &= Me.Stamina > Me.MaxStamina * (bSprint ? 0.1f : (bUrgent || State == EAIState::Keeper ? 0.3f : 0.7f)); // a keeper has to have it in him when the shot comes
+	if (bSprint && !Me.IsSprinting())
+	{
+		bSprint = false; // out of breath, or a tackle ended it: he settles into a jog instead of starting again at the first breath
+		SprintSince = Now;
+	}
+	bAskSprint &= Me.Stamina > Me.MaxStamina * (bSprint ? 0.1f : (State == EAIState::Keeper ? 0.3f : (bUrgent ? 0.7f : 0.9f))); // a keeper has to have it in him when the shot comes
 	// A shot does not wait for the keeper: he starts at once, and nearer, as his whole goal is shorter than the outfielders' sprint distance.
 	const bool bWants = (State == EAIState::Keeper && bAskSprint && Dist > 400.f) || WantsSprint(bSprint, bAskSprint, Dist, Now - SprintSince, bUrgent);
 	if (bWants != bSprint)

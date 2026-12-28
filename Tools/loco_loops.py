@@ -23,15 +23,15 @@ FPS = 60
 X, Y, Z = np.eye(3)
 
 SPEED = {"Walk": 150, "Run": 380, "Sprint": 600}
-CYCLE = {"Cat": {"Walk": .60, "Run": .46, "Sprint": .40}, "Duck": {"Walk": .84, "Run": .56, "Sprint": .45}}  # s per two steps
+CYCLE = {"Cat": {"Walk": .66, "Run": .54, "Sprint": .47}, "Duck": {"Walk": .84, "Run": .62, "Sprint": .52}}  # s per two steps
 # shot, frames its travel is measured over, first frame and length of the cycle, style
 FORWARD = {
     ("Cat", "Walk"): ("AS_Cat_Walk", None, 0, None, dict(hop=1.8, arms=1.5, lean=-3, roll=3.5, sway=1.6, pump=20, twist=9, high=1.35, armout=5, look=3)),
-    ("Cat", "Run"): ("AS_Cat_SH14_Cat_r1", (12, 38), 26, 12, dict(bob=1.5, hop=4, arms=1.35, lean=-15, look=2, pump=16, twist=8, high=1.35, reach=1.1)),
-    ("Cat", "Sprint"): ("AS_Cat_SH01_Cat_r0", (287, 332), 287, 22, dict(reach=1.1, hop=3., lean=-14, look=4, pump=10, twist=6, high=1.15)),
-    ("Duck", "Walk"): ("AS_Duck_SH38_Duck", (28, 58), 30, 28, dict(roll=8, sway=6, armout=16, arms=1.3, hop=1.6, width=3, pump=20, twist=8, high=1.25, elbow=12)),
-    ("Duck", "Run"): ("AS_Duck_SH18_Duck", (21, 90), 45, 11.5, dict(roll=6, sway=4, armout=-6, arms=.55, elbow=45, hop=1.5, width=2)),
-    ("Duck", "Sprint"): ("AS_Duck_SH18_Duck", (21, 90), 57, 11.3, dict(reach=1.05, lean=5, look=12, roll=4.5, sway=2.5, armout=-4, arms=.65, elbow=40, hop=2, width=1)),
+    ("Cat", "Run"): ("AS_Cat_SH14_Cat_r1", (12, 38), 26, 12, dict(bob=1.2, hop=4, arms=1.35, lean=-7, look=2, pump=18, twist=9, high=1.2, reach=1.35, elbow=20)),
+    ("Cat", "Sprint"): ("AS_Cat_SH01_Cat_r0", (287, 332), 287, 22, dict(reach=1.35, hop=4., lean=-35, look=-6, pump=8, twist=9, high=1.15, elbow=8)),
+    ("Duck", "Walk"): ("AS_Duck_SH38_Duck", (28, 58), 30, 28, dict(roll=7, sway=5, armout=12, arms=1.3, hop=1.6, width=2, pump=22, twist=10, high=1.25, elbow=24, lean=3)),
+    ("Duck", "Run"): ("AS_Duck_SH18_Duck", (21, 90), 45, 11.5, dict(roll=5, sway=3, armout=-2, arms=.55, elbow=52, hop=2.5, width=1, bob=.6, reach=1.15, twist=7, pump=8, high=.95)),
+    ("Duck", "Sprint"): ("AS_Duck_SH18_Duck", (21, 90), 57, 11.3, dict(reach=1.2, lean=3, look=10, roll=4, sway=2, armout=-2, arms=.6, elbow=48, hop=3, width=0, bob=.7, twist=8, pump=10)),
 }
 STAND = (268, 48)  # first frame and length of the ready stance in AS_<Char>_OffensiveIdle
 SIDE = ((-90, "L90", "StrafeL"), (90, "R90", "StrafeR"), (180, "B", "JogBack"), (-135, "BL", "JogBackDiag2"), (135, "BR", "JogBackDiag"))

@@ -3,6 +3,7 @@
 #include "KismetAnimationLibrary.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "SoccerBall.h"
+#include "SoccerGameState.h"
 #include "TwoBoneIK.h"
 
 void USoccerAnimInstance::MapLocomotionSpeed(float InGroundSpeed, float AnimSpeedScale, float& OutAnimSpeed, float& OutPlayRate)
@@ -89,6 +90,25 @@ static void ReachLimb(FPoseContext& Output, FName Root, FName Joint, FName End, 
 	TurnBone(Output, Joint, FQuat::FindBetweenVectors(Hand - Elbow, NewEnd - Elbow), false);
 }
 
+FVector2f USoccerAnimInstance::ComputeLook(const FVector& To, const FVector2f& Max)
+{
+	const float Aside = FMath::RadiansToDegrees(FMath::Atan2(To.Y, To.X)), Up = FMath::RadiansToDegrees(FMath::Atan2(To.Z, To.Size2D()));
+	const float Care = FMath::GetMappedRangeValueClamped(FVector2f(110.f, 160.f), FVector2f(1.f, 0.f), FMath::Abs(Aside)); // behind him: he looks where he goes
+	return FVector2f(FMath::Clamp(Aside, -Max.X, Max.X), FMath::Clamp(Up, -Max.Y, Max.Y)) * Care;
+}
+
+/** Rotation of a bone in the mesh's rest pose, in the mesh's space: a foot flat on the grass. */
+static FQuat RestRotation(const FPoseContext& Output, FCompactPoseBoneIndex Bone)
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	FQuat At = FQuat::Identity;
+	for (; Bone.GetInt() != INDEX_NONE; Bone = Bones.GetParentBoneIndex(Bone))
+	{
+		At = Bones.GetRefPoseTransform(Bone).GetRotation() * At;
+	}
+	return At;
+}
+
 void FSoccerAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
 {
 	FAnimInstanceProxy::PreUpdate(InAnimInstance, DeltaSeconds);
@@ -108,7 +128,19 @@ void FSoccerAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float De
 		HandPoint = Body->GetComponentTransform().InverseTransformPosition(Anim->HandPoint);
 		FootPoint = Body->GetComponentTransform().InverseTransformPosition(Anim->FootPoint);
 		UnitsPerCm = 1.f / FMath::Max(Body->GetComponentScale().Z, 0.01);
+		if (const ASoccerCharacter* Me = Cast<ASoccerCharacter>(Body->GetOwner()))
+		{
+			auto Plant = [&](const FSoccerFootwork::FFoot& Foot)
+			{
+				return FPlant{ Body->GetComponentTransform().InverseTransformPosition(Foot.At), float(FMath::FindDeltaAngleDegrees(Me->GetActorRotation().Yaw, Foot.Yaw)), Foot.Weight, Foot.Turned };
+			};
+			PlantLeft = Plant(Me->GetFootwork().Left);
+			PlantRight = Plant(Me->GetFootwork().Right);
+		}
 	}
+	Crouch = Anim->Crouch;
+	Stance = Anim->Stance;
+	Look = Anim->Look;
 }
 
 bool FSoccerAnimInstanceProxy::Evaluate(FPoseContext& Output)
@@ -131,9 +163,15 @@ bool FSoccerAnimInstanceProxy::Evaluate(FPoseContext& Output)
 			Output.Pose[Hips].AddToTranslation(ParentRotation(Output, Hips).UnrotateVector(FVector(0.f, 0.f, Lift * UnitsPerCm)));
 		}
 	}
+	const bool bFeet = Crouch > 0.1f || PlantLeft.Weight > 0.01f || PlantRight.Weight > 0.01f;
+	const FVector LeftAt = bFeet ? BonePosition(Output, TEXT("foot_l")) : FVector::ZeroVector, RightAt = bFeet ? BonePosition(Output, TEXT("foot_r")) : FVector::ZeroVector;
 	if (!Lean.IsNearlyZero(0.1f))
 	{
 		ApplyLean(Output);
+	}
+	if (bFeet)
+	{
+		ApplyFeet(Output, LeftAt, RightAt);
 	}
 	if (Foot > 0.01f)
 	{
@@ -151,6 +189,22 @@ bool FSoccerAnimInstanceProxy::Evaluate(FPoseContext& Output)
 		};
 		Hold(TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l"), ArmLeft);
 		Hold(TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r"), ArmRight);
+	}
+	else if (Stance > 0.01f)
+	{
+		// Elbows bent and the hands off the hips. Measured in arm lengths, so it fits both bodies; the clip still sways underneath.
+		auto Ready = [this, &Output](FName Shoulder, FName Elbow, FName Hand, float Side)
+		{
+			const FVector At = BonePosition(Output, Shoulder), Bend = BonePosition(Output, Elbow);
+			const float Arm = FVector::Dist(At, Bend) + FVector::Dist(Bend, BonePosition(Output, Hand));
+			ReachLimb(Output, Shoulder, Elbow, Hand, At + FVector(Side * 0.42f, 0.34f, -0.62f) * Arm, FVector(Side * 0.3f, -0.5f, -0.2f) * Arm, Stance * 0.75f);
+		};
+		Ready(TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l"), 1.f);
+		Ready(TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r"), -1.f);
+	}
+	if (!Look.IsNearlyZero(0.5f))
+	{
+		ApplyLook(Output);
 	}
 	if (Hands > 0.01f)
 	{
@@ -177,6 +231,42 @@ void FSoccerAnimInstanceProxy::ApplyLean(FPoseContext& Output) const
 	Turn(TEXT("pelvis"), Body, true);
 	Turn(TEXT("spine_02"), Back, false);
 	Turn(TEXT("head"), (Body + Back) * -0.6f, false);
+}
+
+void FSoccerAnimInstanceProxy::ApplyFeet(FPoseContext& Output, const FVector& Left, const FVector& Right) const
+{
+	if (const FCompactPoseBoneIndex Hips = FindPoseBone(Output, TEXT("pelvis")); Hips.GetInt() != INDEX_NONE)
+	{
+		Output.Pose[Hips].AddToTranslation(ParentRotation(Output, Hips).UnrotateVector(FVector(0.f, 0.f, -Crouch * UnitsPerCm)));
+	}
+	auto Stand = [this, &Output](FName Thigh, FName Calf, FName Foot, const FVector& Clip, const FPlant& Plant)
+	{
+		const FCompactPoseBoneIndex Bone = FindPoseBone(Output, Foot);
+		if (Bone.GetInt() == INDEX_NONE)
+		{
+			return;
+		}
+		const FQuat Was = ParentRotation(Output, Bone) * Output.Pose[Bone].GetRotation();
+		const FQuat Flat = FQuat(FVector::ZAxisVector, FMath::DegreesToRadians(Plant.Yaw)) * RestRotation(Output, Bone);
+		const FVector Toes = FQuat(FVector::ZAxisVector, FMath::DegreesToRadians(Plant.Yaw * Plant.Turned)).RotateVector(FVector::YAxisVector);
+		ReachLimb(Output, Thigh, Calf, Foot, FMath::Lerp(Clip, Plant.At, Plant.Weight), Toes * 40.f * UnitsPerCm, 1.f); // the knee goes over the toes
+		Output.Pose[Bone].SetRotation((ParentRotation(Output, Bone).Inverse() * FQuat::Slerp(Was, Flat, Plant.Turned)).GetNormalized());
+	};
+	Stand(TEXT("thigh_l"), TEXT("calf_l"), TEXT("foot_l"), Left, PlantLeft);
+	Stand(TEXT("thigh_r"), TEXT("calf_r"), TEXT("foot_r"), Right, PlantRight);
+}
+
+void FSoccerAnimInstanceProxy::ApplyLook(FPoseContext& Output) const
+{
+	// The mesh faces +Y and its right is -X. Aside about Z, then up about the axis that now points across his face.
+	auto Turn = [&](FName Bone, float Share)
+	{
+		const FVector Across = FQuat(FVector::ZAxisVector, FMath::DegreesToRadians(Look.X)).RotateVector(FVector::XAxisVector);
+		TurnBone(Output, Bone, FQuat(Across, FMath::DegreesToRadians(Look.Y * Share)) * FQuat(FVector::ZAxisVector, FMath::DegreesToRadians(Look.X * Share)), false);
+	};
+	Turn(TEXT("spine_05"), 0.15f);
+	Turn(TEXT("neck_01"), 0.3f);
+	Turn(TEXT("head"), 0.55f);
 }
 
 void USoccerTailAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
@@ -296,13 +386,28 @@ void USoccerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		FootPoint = Grass + SkillFrame.RotateVector(Move.Foot);
 	}
 
+	// Football stance: knees bent and arms ready while the ball is his or near, in open play. A full-body clip carries its own pose.
+	const ASoccerBall* Near = OwnerCharacter->GetBall();
+	const FVector Eyes = OwnerCharacter->GetActorLocation() + FVector(0.f, 0.f, 50.f);
+	const FVector ToBall = Near ? OwnerCharacter->GetActorTransform().InverseTransformVectorNoScale(Near->GetActorLocation() - Eyes) : FVector::ZeroVector;
+	const bool bOwnPose = IsAnyMontagePlaying() || OwnerCharacter->IsDowned() || bArms || !Near || OwnerCharacter->bIsReferee;
+	const ASoccerGameState* GS = OwnerCharacter->GetWorld()->GetGameState<ASoccerGameState>();
+	const bool bReady = !bOwnPose && (!GS || GS->MatchPhase == EMatchPhase::Playing) && ToBall.Size2D() < 900.f;
+	Stance = FMath::FInterpTo(Stance, bReady ? FMath::GetMappedRangeValueClamped(FVector2f(60.f, 260.f), FVector2f(1.f, 0.f), GroundSpeed) : 0.f, DeltaSeconds, 6.f);
+	const FSoccerFootwork& Feet = OwnerCharacter->GetFootwork();
+	Crouch = Feet.Leg * FMath::Max(MaxCrouch * Feet.Crouch, 0.1f * Stance);
+	const FVector2f WantLook = bOwnPose || ToBall.Size2D() > 3500.f ? FVector2f::ZeroVector : ComputeLook(ToBall, OwnerCharacter->HasBall() ? MaxLook * FVector2f(0.4f, 0.6f) : MaxLook); // on the ball he glances down but looks up the pitch
+	Look = FVector2f(FMath::Vector2DInterpTo(FVector2D(Look), FVector2D(WantLook), DeltaSeconds, 7.f));
+
 	if (DeltaSeconds > UE_KINDA_SMALL_NUMBER)
 	{
 		// Only running leans: a full-body clip (slide, dive, fall) carries its own.
 		const FVector Acceleration = OwnerCharacter->GetActorTransform().InverseTransformVectorNoScale(Velocity - LastVelocity) / DeltaSeconds;
 		const bool bRunning = !bIsInAir && !OwnerCharacter->IsPlayingRootMotion() && !OwnerCharacter->IsDowned();
 		const FVector2f Wanted = bRunning ? ComputeLean(FVector2f(Acceleration.X, Acceleration.Y), FullLeanAcceleration, MaxBank, MaxTip) + Move.Lean : FVector2f::ZeroVector;
-		Lean = FVector2f(FMath::Vector2DInterpTo(FVector2D(Lean), FVector2D(Wanted), DeltaSeconds, LeanSpeed));
+		RunLean = FVector2f(FMath::Vector2DInterpTo(FVector2D(RunLean), FVector2D(Wanted), DeltaSeconds, LeanSpeed));
+		const FVector Sway = OwnerCharacter->GetActorTransform().InverseTransformVectorNoScale(OwnerCharacter->GetSway()); // has its own spring
+		Lean = RunLean + (OwnerCharacter->IsDowned() ? FVector2f::ZeroVector : FVector2f(Sway.Y, Sway.X));
 		LastVelocity = Velocity;
 	}
 }

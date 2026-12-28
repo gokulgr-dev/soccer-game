@@ -12,7 +12,9 @@ class UInputAction;
 class ASoccerReferee;
 class UInputMappingContext;
 class USoccerSetPieceComponent;
+class UTextBlock;
 class UUserWidget;
+class UWidget;
 struct FInputActionValue;
 enum class EConfrontationChoice : uint8;
 
@@ -24,6 +26,7 @@ enum class EConfrontationChoice : uint8;
  *   Look        Mouse / right stick     turns the camera, and with it the direction you run and aim
  *   Camera      C / D-pad up            behind the player, or broadcast (side-on)
  *   Sprint      Shift / RT (hold)
+ *   Walk        Left Ctrl (hold); on a pad, tilt the stick a little
  *   Pass        E / A
  *   Shoot       Space / B (hold to charge, 0-1 s)
  *   Tackle      Q / X
@@ -48,6 +51,9 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> SprintAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> WalkAction;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> PassAction;
@@ -401,6 +407,7 @@ private:
 	void OnMove(const FInputActionValue& Value);
 	void OnMoveStopped(const FInputActionValue& Value);
 	void OnSprintStarted(const FInputActionValue& Value);
+	void OnWalk(const FInputActionValue& Value);
 	void OnSprintStopped(const FInputActionValue& Value);
 	void OnPass(const FInputActionValue& Value);
 	void OnShootStarted(const FInputActionValue& Value);
@@ -525,6 +532,7 @@ private:
 
 	FVector2D MoveInput = FVector2D::ZeroVector;
 	bool bSprintHeld = false;
+	bool bWalkHeld = false;
 	bool bWasPlayAllowed = true;
 	bool bCameraParked = false;
 
@@ -547,6 +555,10 @@ private:
 
 	/** Writes the Argue / Shove ref key names into WBP_Prompts. */
 	void FillConfrontationLabels();
+	/** Sprint and walk in the controls list. */
+	void AddPaceRows();
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> PaceRows;
 
 	/** WBP_Prompts, kept so SetConfrontationPrompts can reach it. */
 	UPROPERTY(Transient)

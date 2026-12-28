@@ -31,6 +31,12 @@ struct FSoccerAnimInstanceProxy : public FAnimInstanceProxy
 	bool bRightFoot = true;
 	FVector FootPoint = FVector::ZeroVector; // component space
 	float UnitsPerCm = 1.f; // the Cat's mesh is drawn 2.2 times its size
+	float Crouch = 0.f; // cm the hips come down, over feet that stay where they are
+	/** A foot planted by ASoccerCharacter's footwork: its ankle (component space), where the toes point (deg off the body) and how much of that the leg follows. */
+	struct FPlant { FVector At = FVector::ZeroVector; float Yaw = 0.f, Weight = 0.f, Turned = 0.f; };
+	FPlant PlantLeft, PlantRight;
+	float Stance = 0.f; // 0..1: hands off the hips, ready for the ball
+	FVector2f Look = FVector2f::ZeroVector; // deg: how far the head turns to its right, and up
 	TArray<FTransform> ReplayPose; // USoccerAnimInstance::ReplayPose
 
 	virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;
@@ -38,6 +44,8 @@ struct FSoccerAnimInstanceProxy : public FAnimInstanceProxy
 
 private:
 	void ApplyLean(FPoseContext& Output) const;
+	void ApplyFeet(FPoseContext& Output, const FVector& Left, const FVector& Right) const;
+	void ApplyLook(FPoseContext& Output) const;
 };
 
 /** Bends the tail joint by joint on the animation thread. */
@@ -131,6 +139,21 @@ public:
 	bool bRightFoot = true;
 	FVector FootPoint = FVector::ZeroVector; // world
 
+	/** Footwork, stance and look (see the proxy). Crouch in cm. */
+	float Crouch = 0.f, Stance = 0.f;
+	FVector2f Look = FVector2f::ZeroVector;
+
+	/** Furthest the head turns to the ball (deg): aside, and up or down. */
+	UPROPERTY(EditDefaultsOnly, Category = "Soccer", meta = (ClampMin = "0"))
+	FVector2f MaxLook = FVector2f(60.f, 25.f);
+
+	/** Deepest crouch in a planted turn, as a share of the leg. */
+	UPROPERTY(EditDefaultsOnly, Category = "Soccer", meta = (ClampMin = "0", ClampMax = "0.5"))
+	float MaxCrouch = 0.22f;
+
+	/** To = from the head to the ball, in the player's axes. How far the head turns (deg, right and up): it gives up smoothly on a ball behind him. */
+	static FVector2f ComputeLook(const FVector& To, const FVector2f& Max);
+
 	/** A replay shows this pose (local, by mesh bone) and nothing else. Empty = play on. */
 	TArray<FTransform> ReplayPose;
 
@@ -166,6 +189,7 @@ protected:
 private:
 	FVector LastVelocity = FVector::ZeroVector;
 	float StandRate = 1.f;
+	FVector2f RunLean = FVector2f::ZeroVector; // Lean without the sway of a bump
 
 	UPROPERTY(Transient)
 	TObjectPtr<ASoccerCharacter> OwnerCharacter;
