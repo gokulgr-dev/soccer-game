@@ -1,5 +1,6 @@
 #include "SoccerBall.h"
 #include "AI/SoccerFormation.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMeshActor.h"
 #include "Misc/AutomationTest.h"
@@ -40,6 +41,16 @@ namespace
 				if (Player) { Player->SpawnDefaultController(); }
 			}
 			return Test.TestTrue(TEXT("ball and player"), Ball && (Player || !Class));
+		}
+
+		/** The kickoff of a new world comes after 3 s and stops everybody: a longer run starts after it. */
+		void StartRun(int32 Fps)
+		{
+			for (int32 i = 0; i < 4 * Fps; ++i) { Wrapper.TickTestWorld(1.f / Fps); }
+			Ball->Release();
+			Player->SetActorLocationAndRotation(FVector(0.f, 0.f, Player->GetActorLocation().Z), FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+			Ball->SetActorLocation(FRotator(0.f, Ball->DribbleAngle, 0.f).Vector() * Ball->DribbleLead + FVector(0.f, 0.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+			Ball->AttachToDribbler(Player);
 		}
 	};
 }
@@ -152,7 +163,7 @@ bool FSoccerBallRollTest::RunTest(const FString& Parameters)
 		{
 			FBallWorld World;
 			if (!World.Start(*this, TEXT("Cat"))) { return false; }
-			World.Ball->AttachToDribbler(World.Player);
+			World.StartRun(Fps);
 			World.Player->SetSprinting(bSprint);
 			float Way = 0.f, Rolled = 0.f;
 			int32 Frames = 0, Slides = 0;
@@ -177,6 +188,112 @@ bool FSoccerBallRollTest::RunTest(const FString& Parameters)
 			TestTrue(Name + TEXT("he keeps the ball"), World.Player->HasBall());
 			TestTrue(Name + FString::Printf(TEXT("the ball rolls %.0f cm on a way of %.0f"), Rolled, Way), Way > 800.f && FMath::Abs(Rolled / FMath::Max(Way, 1.f) - 1.f) < 0.05f);
 			TestTrue(Name + FString::Printf(TEXT("it slides in %d of %d frames"), Slides, Frames), Slides * 20 <= Frames);
+		}
+	}
+	return true;
+}
+
+// A man who takes the ball on the run plays it his own way: nothing of the last dribbler's run is left in it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerBallTakeOverTest, "SoccerGame.Ball.TakeOver",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerBallTakeOverTest::RunTest(const FString& Parameters)
+{
+	constexpr int32 Fps = 60;
+	for (const float Turn : { 45.f, 90.f, 180.f })
+	{
+		FBallWorld World;
+		if (!World.Start(*this, TEXT("Cat"))) { return false; }
+		World.StartRun(Fps);
+		ASoccerCharacter* Next = World.Wrapper.GetTestWorld()->SpawnActor<ASoccerCharacter>(World.Player->GetClass(), FTransform(FRotator(0.f, Turn, 0.f), FVector(0.f, -1500.f, 92.f)));
+		if (!TestNotNull(TEXT("the next man"), Next)) { return false; }
+		Next->SpawnDefaultController();
+		for (ASoccerCharacter* Man : { World.Player, Next })
+		{
+			Man->GetBodyMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones; // nothing is drawn in a test
+			Man->GetBodyMesh()->bEnableUpdateRateOptimizations = false;
+		}
+		const FVector Way = FRotator(0.f, Turn, 0.f).Vector(), Side(-Way.Y, Way.X, 0.f);
+		auto Run = [&](int32 Frames, TFunctionRef<void()> Look)
+		{
+			for (int32 i = 0; i < Frames; ++i)
+			{
+				World.Player->AddMovementInput(FVector::ForwardVector, 1.f);
+				Next->AddMovementInput(Way, 1.f);
+				World.Wrapper.TickTestWorld(1.f / Fps);
+				Look();
+			}
+		};
+		Run(60, []() {});
+		World.Ball->Release();
+		World.Ball->SetActorLocation(FVector(0.f, 1500.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+		Run(48, []() {}); // a pass takes a while
+		World.Ball->SetActorLocation(Next->GetActorLocation() * FVector(1.f, 1.f, 0.f) + Way * 55.f + FVector(0.f, 0.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+		World.Ball->AttachToDribbler(Next);
+		float Aside = 0.f;
+		Run(45, [&]() { Aside = FMath::Max(Aside, FMath::Abs(float(FVector::DotProduct(World.Ball->Mesh->GetPhysicsLinearVelocity(), Side)))); });
+		TestTrue(FString::Printf(TEXT("%.0f degrees off the last man's run: the ball goes %.0f cm/s sideways"), Turn, Aside), Aside < 120.f);
+		TestTrue(TEXT("he keeps it"), Next->HasBall());
+	}
+	return true;
+}
+
+// Issues 12, 14, 15: the feet move the ball. Each touch comes from a toe that is at the ball, left and right take turns, and in between nothing steers it.
+IMPLEMENT_COMPLEX_AUTOMATION_TEST(FSoccerBallTouchTest, "SoccerGame.Ball.Touches",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+void FSoccerBallTouchTest::GetTests(TArray<FString>& OutNames, TArray<FString>& OutCommands) const
+{
+	for (const TCHAR* Case : { TEXT("Cat run"), TEXT("Cat sprint"), TEXT("Duck run"), TEXT("Duck sprint") }) { OutNames.Add(Case); OutCommands.Add(Case); }
+}
+
+bool FSoccerBallTouchTest::RunTest(const FString& Case)
+{
+	TestNearlyEqual(TEXT("a touch gets the ball there: 300 cm in 0.5 s against 400 cm/s2"), float(ASoccerBall::ComputeTouchVelocity(FVector::ZeroVector, FVector(300.f, 0.f, 0.f), 0.5f, 400.f).X), 700.f, 0.1f);
+	for (const int32 Fps : { 60, 30 })
+	{
+		for (const bool bCurve : { false, true })
+		{
+			FBallWorld World;
+			if (!World.Start(*this, Case.StartsWith(TEXT("Cat")) ? TEXT("Cat") : TEXT("Duck"))) { return false; }
+			USkeletalMeshComponent* Body = World.Player->GetBodyMesh();
+			Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones; // nothing is drawn in a test
+			Body->bEnableUpdateRateOptimizations = false;
+			World.StartRun(Fps);
+			World.Player->SetSprinting(Case.EndsWith(TEXT("sprint")));
+			int32 Feet[2] = { 0, 0 }, Clock = 0, Frames = 0, Free = 0;
+			float Worst = 0.f, Furthest = 0.f, Deepest = 0.f, DeepAt = 0.f, Last = World.Ball->GetTouch().Time;
+			for (int32 i = 0; i < 6 * Fps; ++i)
+			{
+				const float T = float(i) / Fps;
+				World.Player->Stamina = 100.f;
+				World.Player->AddMovementInput(FRotator(0.f, bCurve ? 60.f * T : 0.f, 0.f).Vector(), 1.f);
+				World.Wrapper.TickTestWorld(1.f / Fps);
+				const ASoccerBall::FTouch& Touch = World.Ball->GetTouch();
+				const bool bNew = Touch.Time != Last && World.Ball->IsRollingFree();
+				Last = Touch.Time;
+				for (const TCHAR* Toe : { TEXT("ball_l"), TEXT("ball_r") }) { const float In = SoccerPitch::BallRestZ - float(FVector::Dist(Body->GetBoneLocation(Toe), World.Ball->GetActorLocation())); if (In > Deepest) { Deepest = In; DeepAt = T; } }
+				if (T < 1.5f) { continue; } // off the mark
+				++Frames;
+				Free += World.Ball->IsRollingFree();
+				Furthest = FMath::Max(Furthest, float(FVector::Dist2D(World.Ball->GetActorLocation(), World.Player->GetActorLocation())));
+				if (bNew)
+				{
+					const float Gap = FVector::Dist(Body->GetBoneLocation(Touch.bRight ? TEXT("ball_r") : TEXT("ball_l")), World.Ball->GetActorLocation()) - SoccerPitch::BallRestZ;
+					if (Touch.bFoot) { ++Feet[Touch.bRight]; Worst = FMath::Max(Worst, Gap); } else { ++Clock; }
+				}
+			}
+			const int32 All = Feet[0] + Feet[1] + Clock;
+			const FString Name = FString::Printf(TEXT("%s, %s, %d fps: "), *Case, bCurve ? TEXT("curve") : TEXT("straight"), Fps);
+			AddInfo(Name + FString::Printf(TEXT("left %d, right %d, by the clock %d, toe at most %.1f cm off, free %d of %d frames, ball at most %.0f cm away, toe at most %.1f cm into it (at %.2f s)"), Feet[0], Feet[1], Clock, Worst, Free, Frames, Furthest, Deepest, DeepAt));
+			TestTrue(Name + TEXT("he keeps the ball"), World.Player->HasBall());
+			TestTrue(Name + TEXT("he plays it"), All >= 4);
+			TestTrue(Name + TEXT("a foot does it, not the clock"), Clock * 10 <= All);
+			TestTrue(Name + TEXT("the toe is at the ball"), Worst < 10.f);
+			TestTrue(Name + TEXT("both feet"), FMath::Min(Feet[0], Feet[1]) * 4 >= All);
+			TestTrue(Name + TEXT("it rolls free in between"), Free * 10 >= Frames * 9);
+			TestTrue(Name + TEXT("it stays near him"), Furthest < 130.f);
+			TestTrue(Name + TEXT("no foot sinks into it, from the first step on"), Deepest < 6.f);
 		}
 	}
 	return true;

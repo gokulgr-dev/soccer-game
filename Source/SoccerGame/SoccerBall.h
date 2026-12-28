@@ -44,12 +44,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
 	float PickupMaxBallSpeed = 1800.f;
 
-	/** Where the ball is steered to: this far ahead of the dribbler (cm), further while sprinting. */
+	/** Standing, turning on the spot: the ball lies this far in front of him (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
-	float DribbleLead = 90.f;
+	float DribbleLead = 62.f;
 
+	/** While he swings for a pass or shot: where the kicking foot of the clips arrives (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
-	float SprintDribbleLead = 150.f;
+	float KickLead = 75.f;
 
 	/** The ball runs this many degrees to the right of straight ahead: on the right foot, and in view of the camera behind the player. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble")
@@ -59,16 +60,25 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
 	float DribbleStiffness = 6.f;
 
-	/** Running, each touch of the foot sends the ball this much (cm) further ahead before he catches up with it. 0 = it glides at a fixed distance. */
+	/** Running, a toe this close to the ball (cm, to its surface) on its way forward plays it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
-	float TouchRoll = 55.f;
+	float TouchReach = 9.f;
 
-	/** Seconds from one touch to the next at a run, at most: he then nudges it anyway. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0.1"))
-	float MaxTouchGap = 0.75f;
+	/** Between touches the grass takes this much off its speed (cm/s2), on top of the damping. More = knocked further ahead. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
+	float TouchDrag = 250.f;
 
-	/** How far (0..1 of TouchRoll) the ball is ahead of its nearest, Since seconds after a touch with the next one Gap seconds after that. */
-	static float TouchCurve(float Since, float Gap) { return FMath::Sin(PI * FMath::Clamp(Since / FMath::Max(Gap, 0.05f), 0.f, 1.f)); }
+	/** The most the grass may take off it (cm/s2) when he runs slower than he did at the touch. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
+	float MaxTouchDrag = 900.f;
+
+	/** Ground velocity that takes the ball from Ball to Meet in Gap seconds while it loses Drag cm/s2. */
+	static FVector ComputeTouchVelocity(const FVector& Ball, const FVector& Meet, float Gap, float Drag);
+
+	/** The last touch of a running foot, and whether the ball now rolls free (nothing steers it). For the tests and the drill. */
+	struct FTouch { float Time = -10.f; bool bRight = false; bool bFoot = false; };
+	const FTouch& GetTouch() const { return Touch; }
+	bool IsRollingFree() const { return Dribbler && bRolling; }
 
 	/** The dribble is lost when the ball gets this far (2D, cm) from the dribbler. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
@@ -135,9 +145,22 @@ private:
 #endif
 	TWeakObjectPtr<ASoccerCharacter> IgnoredKicker;
 	float IgnoreKickerUntil = 0.f;
-	/** Sees the running feet meet the ball: returns TouchCurve for now. */
-	float TickTouches();
-	float LastTouch = -10.f, TouchGap = 0.5f, LastFoot = 0.f;
+	/** Running: a foot plays it to where a foot will be some steps on, and until then it rolls free. */
+	void TickDribble(float DeltaSeconds);
+	/** Where a foot meets the ball Seconds from now, if he runs on as he does. */
+	FVector MeetPoint(float Seconds, bool bRight) const;
+	/** Another man, or a skill move in between: nothing of the run so far counts for the next touch. */
+	void ForgetRun();
+	FTouch Touch;
+	bool bRolling = false;
+	FVector Nudge = FVector::ZeroVector; // part of its velocity that is only a foot shoving it out of the way
+	float NextTouch = 0.f;    // when a foot should be there again
+	float StepTime = 0.27f;   // s from one foot coming through to the other
+	float LastStep = -10.f;
+	float ToeReach = 26.f;    // how far a toe gets in front of him, cm: learnt from his steps, and the Duck's until then (the Cat's is 20)
+	float LastToe[2] = { 0.f, 0.f };
+	bool bToeRises[2] = { false, false };
+	float TurnRate = 0.f, LastWay = 0.f; // deg/s, deg: how his run bends
 	/** A foot moves it over the grass: it rolls as fast as it goes, instead of sliding until friction has turned it. */
 	void Push(const FVector& Velocity);
 	void EndHold();
