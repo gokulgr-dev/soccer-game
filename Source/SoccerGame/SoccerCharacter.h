@@ -172,6 +172,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UAnimMontage> FlyingKickMontage;
 
+	/** First touch of a man who stands or walks (Tools/ue_receive_setup.py). Its KickContact notify is where the foot is up for the ball. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Kick")
+	TObjectPtr<UAnimMontage> ReceiveMontage;
+
 	/** The plain (clean) tackle: a real slide along the grass. Falls back to the barge if unset. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UAnimMontage> SlideTackleMontage;
@@ -473,6 +477,8 @@ private:
 	void ApplyBraking();
 
 	void TickSkill();
+	/** Lifts the foot in time for a pass that comes to him, and puts it down again. */
+	void TickReceive();
 	ESoccerSkill Skill = ESoccerSkill::None;
 	float SkillStart = 0.f, SkillReady = 0.f, SkillSide = -1.f, BurstUntil = 0.f, WrongUntil = 0.f;
 	bool bSkillFooled = false;

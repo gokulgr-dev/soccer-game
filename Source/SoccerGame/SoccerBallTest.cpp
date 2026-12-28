@@ -238,6 +238,73 @@ bool FSoccerBallTakeOverTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// Issue 16: a pass rolls on until it is at his feet, a normal one is under control at once, a very hard one gets away from him.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerBallFirstTouchTest, "SoccerGame.Ball.FirstTouch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerBallFirstTouchTest::RunTest(const FString& Parameters)
+{
+	struct FCase { const TCHAR* Name; float Speed; bool bRuns; bool bHeavy; };
+	for (const FCase& Case : { FCase{ TEXT("standing, normal pass"), 1100.f, false, false }, FCase{ TEXT("running on to a normal pass"), 900.f, true, false },
+		FCase{ TEXT("running on to a hard one"), 1700.f, true, true } })
+	{
+		for (const int32 Fps : { 60, 30 })
+		{
+			FBallWorld World;
+			if (!World.Start(*this, TEXT("Cat"))) { return false; }
+			World.StartRun(Fps);
+			const FString Name = FString::Printf(TEXT("%s, %d fps: "), Case.Name, Fps);
+			auto Step = [&]()
+			{
+				if (Case.bRuns) { World.Player->AddMovementInput(FVector::ForwardVector, 1.f); }
+				World.Wrapper.TickTestWorld(1.f / Fps);
+			};
+			World.Ball->Release();
+			World.Ball->SetActorLocation(FVector(0.f, 1500.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+			for (int32 i = 0; i < Fps; ++i) { Step(); }
+			const FVector At = World.Player->GetActorLocation();
+			World.Ball->SetActorLocation(FVector(At.X + 800.f, At.Y, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+			World.Ball->Mesh->SetPhysicsLinearVelocity(FVector(-Case.Speed, 0.f, 0.f));
+			World.Ball->Mesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+			World.Ball->PassTarget = World.Player;
+			World.Player->GetBodyMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones; // nothing is drawn in a test
+			const UAnimInstance* Anim = World.Player->GetBodyMesh()->GetAnimInstance();
+			const float Contact = ASoccerCharacter::GetContactTime(World.Player->ReceiveMontage);
+			float Taken = -1.f, Loose = 0.f, FootUp = -1.f; // Taken: how near it was coming in that frame. FootUp: where the receive clip is when he takes it
+			for (int32 i = 0; i < 3 * Fps; ++i)
+			{
+				const float Gap = FVector::Dist2D(World.Ball->GetActorLocation(), World.Player->GetActorLocation());
+				Step();
+				const bool bHis = World.Player->HasBall();
+				const float Near = FVector::Dist2D(World.Ball->GetActorLocation(), World.Player->GetActorLocation());
+				if (Taken < 0.f && (bHis || World.Ball->LastToucher == World.Player && World.Ball->Mesh->GetPhysicsLinearVelocity().X > 0.f)) { Taken = Near - FMath::Max(Gap - Near, 0.f); FootUp = Anim->Montage_IsPlaying(World.Player->ReceiveMontage) ? Anim->Montage_GetPosition(World.Player->ReceiveMontage) : -1.f; }
+				if (Taken >= 0.f && !bHis) { Loose += 1.f / Fps; }
+			}
+			AddInfo(FString::Printf(TEXT("%staken from %.0f cm, loose for %.2f s"), *Name, Taken, Loose));
+			TestTrue(Name + TEXT("it rolls until it is at his feet"), World.Ball->LastToucher == World.Player && Taken < World.Ball->FirstTouchReach + 2.f);
+			TestTrue(Name + (Case.bHeavy ? TEXT("it gets away from him") : TEXT("he has it under control")), Case.bHeavy ? Loose > 0.25f : Loose == 0.f);
+			TestTrue(Name + TEXT("in the end it is his"), World.Player->HasBall());
+			TestTrue(Name + FString::Printf(TEXT("standing his foot is up for it, running he plays on: clip at %.2f s, contact %.2f s"), FootUp, Contact),
+				Case.bRuns ? FootUp < 0.f : Contact > 0.f && FMath::Abs(FootUp - Contact) < 0.08f);
+			TestFalse(Name + TEXT("and the clip has ended"), Anim->Montage_IsPlaying(World.Player->ReceiveMontage));
+
+			// Not his: no foot gets to a ball that far to his side, nor to one that has just been played away from him.
+			struct FMiss { const TCHAR* Name; float Ahead, Aside, Speed; };
+			for (const FMiss& Miss : { FMiss{ TEXT("a metre aside"), 700.f, 100.f, -900.f }, FMiss{ TEXT("hard, 90 cm aside"), 700.f, 90.f, -1700.f }, FMiss{ TEXT("played away from him"), 50.f, 0.f, 1300.f } })
+			{
+				World.Ball->Release();
+				World.Ball->LastToucher = nullptr;
+				World.Ball->SetActorLocation(World.Player->GetActorLocation() * FVector(1.f, 1.f, 0.f) + FVector(Miss.Ahead, Miss.Aside, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+				World.Ball->Mesh->SetPhysicsLinearVelocity(FVector(Miss.Speed, 0.f, 0.f));
+				World.Ball->Mesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+				for (int32 i = 0; i < Fps; ++i) { Step(); }
+				TestTrue(Name + Miss.Name + TEXT(" it goes on"), !World.Ball->LastToucher.IsValid() && FMath::Abs(World.Ball->Mesh->GetPhysicsLinearVelocity().Y) < 50.f && World.Ball->Mesh->GetPhysicsLinearVelocity().X * FMath::Sign(Miss.Speed) > 300.f);
+			}
+		}
+	}
+	return true;
+}
+
 // Issues 12, 14, 15: the feet move the ball. Each touch comes from a toe that is at the ball, left and right take turns, and in between nothing steers it.
 IMPLEMENT_COMPLEX_AUTOMATION_TEST(FSoccerBallTouchTest, "SoccerGame.Ball.Touches",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

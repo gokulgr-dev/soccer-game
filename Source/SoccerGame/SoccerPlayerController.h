@@ -377,6 +377,10 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugDrill();
 
+	/** QA: the Cat, then the Duck, gets a normal pass standing, one on the run and a very hard one, seen from the side. */
+	UFUNCTION(Exec)
+	void SoccerDebugReceive();
+
 	/** Cuts to a camera at Position looking at LookAt, holds Hold seconds, then blends back to the broadcast camera. */
 	UFUNCTION(BlueprintCallable, Category = "Camera")
 	void PlayCinematic(FVector Position, FVector LookAt, float Hold = 2.5f);

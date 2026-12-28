@@ -44,6 +44,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
 	float PickupMaxBallSpeed = 1800.f;
 
+	/** A ball that comes to him is first touched this near (cm, from his centre): a toe's reach and the ball's radius. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float FirstTouchReach = 55.f;
+
+	/** Meeting it faster than this (cm/s, his own run included) makes a heavy touch: the ball comes off him with HeavyTouchBounce of that speed. In AI matches half the balls come under 850, one in 15 over this. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float HeavyTouchSpeed = 1150.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float HeavyTouchBounce = 0.15f;
+
 	/** Standing, turning on the spot: the ball lies this far in front of him (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
 	float DribbleLead = 62.f;

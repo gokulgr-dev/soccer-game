@@ -280,6 +280,7 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 
 	UpdatePendingKick();
 	TickSkill();
+	TickReceive();
 
 	// Standing tackle: the first frame inside the window that an opponent's ball is within reach knocks it loose.
 	const float Now = GetWorld()->GetTimeSeconds();
@@ -657,6 +658,38 @@ void ASoccerCharacter::ApplyBraking()
 	const float Braking = Footwork.Braking();
 	Move->BrakingDecelerationWalking = Braking > 0.f ? Braking : Usual->BrakingDecelerationWalking;
 	Move->BrakingFriction = Braking > 0.f ? 0.f : Usual->BrakingFriction; // steady, so he stands where the feet are planted
+}
+
+void ASoccerCharacter::TickReceive()
+{
+	constexpr float MaxSpeed = 150.f, Lead = 0.3f, After = 0.45f; // cm/s; s of the clip before and after the ball meets the foot
+	UAnimInstance* Anim = GetBodyMesh() ? GetBodyMesh()->GetAnimInstance() : nullptr;
+	if (!ReceiveMontage || !Anim)
+	{
+		return;
+	}
+	const float Contact = GetContactTime(ReceiveMontage), Speed = GetVelocity().Size2D();
+	if (Anim->Montage_IsPlaying(ReceiveMontage))
+	{
+		if (Speed > MaxSpeed || Anim->Montage_GetPosition(ReceiveMontage) > Contact + After)
+		{
+			Anim->Montage_Stop(0.2f, ReceiveMontage);
+		}
+		return;
+	}
+	const ASoccerBall* Ball = GetBall();
+	if (!Ball || Speed > MaxSpeed || Ball->GetReceiver() != this || !Ball->IsAtFeetOf(*this) || Ball->IsLockedOut(this) || bKickPending || Skill != ESoccerSkill::None || Anim->IsAnyMontagePlaying()
+		|| Footwork.GetMove() != FSoccerFootwork::EMove::Run || FMath::Max(Footwork.Left.Weight, Footwork.Right.Weight) > 0.1f) // his feet are still planted from a stop
+	{
+		return;
+	}
+	const FVector ToBall = (Ball->GetActorLocation() - GetActorLocation()) * FVector(1.f, 1.f, 0.f), Way = ToBall.GetSafeNormal();
+	const float Closing = FVector::DotProduct(GetVelocity() - Ball->Mesh->GetPhysicsLinearVelocity(), Way);
+	const float Left = (ToBall.Size() - Ball->FirstTouchReach) / FMath::Max(Closing, 1.f);
+	if (Left > 0.f && Left < Lead && FVector::DotProduct(GetActorForwardVector(), Way) > 0.7f)
+	{
+		PlaySoccerMontage(ReceiveMontage, 1.f, NAME_None, Contact - Left, 0.f);
+	}
 }
 
 void ASoccerCharacter::OnKickContact(int32 MontageInstanceID)

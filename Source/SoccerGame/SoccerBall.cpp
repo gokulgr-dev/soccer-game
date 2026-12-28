@@ -382,8 +382,37 @@ void ASoccerBall::Tick(float DeltaSeconds)
 			Best = *It;
 		}
 	}
-	if (Best)
+	if (!Best)
 	{
-		AttachToDribbler(Best);
+		return;
+	}
+	// It rolls on until it is at his feet, or as near as it will get. Near and When: the closest it comes to him on its way in this frame.
+	const FVector Run = Best->GetVelocity() * FVector(1.f, 1.f, 0.f), Meets = Mesh->GetPhysicsLinearVelocity() * FVector(1.f, 1.f, 0.f) - Run;
+	const FVector ToHim = (Best->GetActorLocation() - BallLocation) * FVector(1.f, 1.f, 0.f);
+	const float Speed = Meets.Size(), Closest = FVector::DotProduct(Meets, ToHim) / FMath::Max(Speed * Speed, 1.f), When = FMath::Clamp(Closest, 0.f, DeltaSeconds);
+	const float Near = (Meets * When - ToHim).Size();
+	const bool bHeavy = Speed > HeavyTouchSpeed, bAtFeet = Near < FirstTouchReach;
+	if (Speed > 300.f && (Closest < 0.f || (!bAtFeet && (bHeavy || Closest > DeltaSeconds || Near > StandingPickupRadius))))
+	{
+		return; // on its way to him, away from him, or past him out of reach. A slow one he just collects.
+	}
+	if (Speed > 500.f)
+	{
+		UE_LOG(LogTemp, Display, TEXT("FirstTouch: %s takes it at %.0f cm/s, %.0f cm away%s"), *Best->GetName(), Speed, Near, bHeavy ? TEXT(", heavy") : TEXT(""));
+	}
+	if (bHeavy)
+	{
+		Kick(Run - Meets * HeavyTouchBounce, Best); // too hard to kill: it comes off him, and anybody can have it
+		return;
+	}
+	AttachToDribbler(Best);
+	if (Speed > 300.f || bAtFeet)
+	{
+		Touch.Time -= 1.f; // on the run this is a touch, straight into his stride
+	}
+	else
+	{
+		bRolling = true; // his, but it rolls on until a foot gets there
+		NextTouch = GetWorld()->GetTimeSeconds() + 2.f * StepTime;
 	}
 }
