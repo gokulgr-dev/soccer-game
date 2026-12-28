@@ -1,7 +1,7 @@
-"""Bring the client's shots out as plain pose data, and bring the finished running loops back in (see loco_loops.py).
+"""Bring the motion capture out as plain pose data, and bring the finished running loops and celebrations back in (see loco_loops.py).
 
   LOCO=dump    writes Saved/Loco/poses/<clip>.json + .bin: every body bone's local transform, reference pose first, then each frame
-  LOCO=import  reads Saved/Loco/loops.json + .bin, writes /Game/Animations/Locomotion/AS_<Char>_<Loop>, and lays out
+  LOCO=import  reads Saved/Loco/loops.json + .bin, writes /Game/Animations/Locomotion/AS_<Char>_<Loop> and Celebrations/AS_<Char>_<Cheer>, and lays out
                BS_<Char>_Locomotion again: rows at 0 (ready stance), 150 (walk), 380 (run) and 600 cm/s (sprint), a direction every 45 deg.
                The loops are made at those speeds on the ground, so AnimSpeedScale on the two player Blueprints becomes 1.
 Editor closed:
@@ -20,8 +20,14 @@ EAL = unreal.EditorAssetLibrary
 MESH = {"Cat": "/Game/Cat_Mdl/2N/body_lod0", "Duck": "/Game/MetaHumans/Duck_MH/Body/SKM_Duck_MH_BodyMesh"}
 DATA = os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir()), "Loco")
 OUT = "/Game/Animations/Locomotion"
-SHOTS = {"Cat": ("SH01_Cat_r0", "SH14_Cat_r1"), "Duck": ("SH18_Duck", "SH38_Duck")}
-MIXAMO = ("Walk", "StrafeL", "StrafeR", "JogBack", "JogBackDiag", "JogBackDiag2", "OffensiveIdle")
+CHEERS = "/Game/Animations/Celebrations"
+MIXAMO = "/Game/Animations/Mixamo/"
+CLIPS = {  # all off the Duck, whose retarget is clean; the Cat's walk is only for its reference pose
+    "Cat": [MIXAMO + "Locomotion/AS_Cat_Walk"],
+    "Duck": [MIXAMO + "Locomotion/AS_Duck_" + c for c in ("Walk", "Jog", "Sprint", "StrafeL", "JogBack", "JogBackDiag2", "OffensiveIdle")]
+    + [MIXAMO + "Celebrations/AS_Duck_Victory", MIXAMO + "Crowd/AS_Duck_StandCheer",
+       "/Game/Animations/03_AA_Soccer_Player_Celebration_04_Anim"],
+}
 ROWS = {150.0: "Walk", 380.0: "Run", 600.0: "Sprint"}
 RING = {-180.0: "B", -135.0: "BL", -90.0: "L90", -45.0: "L45", 0.0: "", 45.0: "R45", 90.0: "R90", 135.0: "BR", 180.0: "B"}
 
@@ -52,9 +58,8 @@ def dump():
         parents = [str(tree.get_parent_name(b)) for b in bones]
         opts = unreal.AnimPoseEvaluationOptions()
         opts.optional_skeletal_mesh = mesh
-        clips = ["Maya/%s/AS_%s_%s" % (ch, ch, s) for s in SHOTS[ch]] + ["Mixamo/Locomotion/AS_%s_%s" % (ch, m) for m in MIXAMO]
-        for clip in clips:
-            anim = unreal.load_asset("/Game/Animations/" + clip)
+        for clip in CLIPS[ch]:
+            anim = unreal.load_asset(clip)
             frames, length = unreal.AnimationLibrary.get_num_frames(anim), anim.get_play_length()
             out = array.array("f")
             for i in range(-1, frames + 1):
@@ -70,12 +75,13 @@ def dump():
 
 
 def write_loop(name, char, bones, frames, fps, data):
-    path = "%s/AS_%s" % (OUT, name)
+    out = CHEERS if "Cheer" in name else OUT
+    path = "%s/AS_%s" % (out, name)
     anim = unreal.load_asset(path) if EAL.does_asset_exist(path) else None
     if anim is None:
         # A copy of this character's own clip, for its retarget source: without it the engine rescales the bones from the human-sized skeleton.
-        anim = unreal.AssetToolsHelpers.get_asset_tools().duplicate_asset("AS_" + name, OUT, unreal.load_asset("/Game/Animations/Mixamo/Locomotion/AS_%s_Jog" % char))
-    unreal.AnimationLibrary.set_root_motion_enabled(anim, False)
+        anim = unreal.AssetToolsHelpers.get_asset_tools().duplicate_asset("AS_" + name, out, unreal.load_asset("/Game/Animations/Mixamo/Locomotion/AS_%s_Jog" % char))
+    unreal.AnimationLibrary.set_root_motion_enabled(anim, name.endswith("CheerRun"))
     ctl, n, one = anim.controller, len(bones), unreal.Vector(1, 1, 1)
     ctl.open_bracket("locomotion loop")
     ctl.set_frame_rate(unreal.FrameRate(fps, 1))

@@ -78,6 +78,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Confrontation")
 	TArray<TObjectPtr<UAnimMontage>> CelebrationMontages;
 
+	/** A captured celebration that covers ground: he runs with his arms up, pumps his fists and stands with them wide. Its root motion carries him. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer")
+	TObjectPtr<UAnimMontage> CelebrationRunMontage;
+
 	// SEN-114. shortcut: Mixamo stand-ins (Argue, Taunt, WalkOff, ShovedBack; the shove is the Barge) until the SEN-111 paired clips land.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Confrontation")
 	TObjectPtr<UAnimMontage> ArgueMontage;

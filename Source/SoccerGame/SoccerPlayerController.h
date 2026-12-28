@@ -547,6 +547,7 @@ private:
 	int32 ProbeSamples = 0;
 	float ProbeTime = 0.f;
 	float ProbeGround = 0.f;
+	float ProbeLastDelta = 1.f;
 	float ProbeTravelMin = 0.f;
 	float ProbeTravelMax = 0.f;
 	TMap<FName, FVector> ProbeFootPrev;

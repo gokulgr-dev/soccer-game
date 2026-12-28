@@ -1378,10 +1378,11 @@ void ASoccerPlayerController::TickAnimProbe(float DeltaTime)
 		const FVector Local = ActorT.InverseTransformPositionNoScale(Mesh->GetBoneLocation(Bone));
 		if (const FVector* Prev = ProbeFootPrev.Find(Bone))
 		{
-			ProbeBackSpeeds.Add(-FVector::DotProduct(ActorT.GetRotation().RotateVector((Local - *Prev) / DeltaTime), Fwd));
+			ProbeBackSpeeds.Add(-FVector::DotProduct(ActorT.GetRotation().RotateVector((Local - *Prev) / ProbeLastDelta), Fwd)); // the pose we read here is the last frame's
 		}
 		ProbeFootPrev.Add(Bone, Local);
 	}
+	ProbeLastDelta = DeltaTime;
 	// A frozen pose (blend space with no triangulation) never changes: track how far a foot moves in component space.
 	const FVector Foot = Mesh->GetSocketTransform(FName("ball_l"), RTS_Component).GetLocation();
 	ProbeTravelMin = FMath::Min(ProbeTravelMin, Foot.X + Foot.Z);

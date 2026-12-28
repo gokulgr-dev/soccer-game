@@ -1,6 +1,7 @@
 #include "SoccerAnimInstance.h"
 #include "SoccerAnimNotifies.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
 #include "Animation/AnimNotifies/AnimNotify.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -37,6 +38,60 @@ bool FSoccerAnimSpeedMappingTest::RunTest(const FString& Parameters)
 
 	USoccerAnimInstance::MapLocomotionSpeed(100.f, 0.f, AnimSpeed, PlayRate);
 	TestTrue(TEXT("Zero scale stays finite"), FMath::IsFinite(AnimSpeed) && PlayRate > 0.f);
+	return true;
+}
+
+// A cut from an acted shot once ran the Cat bent to one side and had the Duck swing one leg out and twice as high as the other. No foot slid and no
+// timing was off, so only this sees it: both sides of a gait must do the same.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerGaitBalanceTest, "SoccerGame.Anim.GaitBalance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerGaitBalanceTest::RunTest(const FString& Parameters)
+{
+	for (const TCHAR* Side : { TEXT("Cat"), TEXT("Duck") })
+	{
+		const float Scale = FCString::Strcmp(Side, TEXT("Cat")) == 0 ? 2.2f : 1.f; // how large the body is drawn
+		for (const TCHAR* Gait : { TEXT("Walk"), TEXT("Run"), TEXT("Sprint") })
+		{
+			const FString Name = FString::Printf(TEXT("AS_%s_%s"), Side, Gait);
+			const UAnimSequence* Clip = LoadObject<UAnimSequence>(nullptr, *FString::Printf(TEXT("/Game/Animations/Locomotion/%s.%s"), *Name, *Name));
+			if (!TestNotNull(*Name, Clip)) { continue; }
+			const FReferenceSkeleton& Bones = Clip->GetSkeleton()->GetReferenceSkeleton();
+			for (const TCHAR* Bone : { TEXT("neck_01"), TEXT("pelvis"), TEXT("upperarm_l"), TEXT("upperarm_r"), TEXT("foot_l"), TEXT("foot_r"), TEXT("ball_l"), TEXT("ball_r") })
+			{
+				if (!TestTrue(Name + TEXT(" has ") + Bone, Bones.FindBoneIndex(Bone) != INDEX_NONE)) { return false; }
+			}
+			auto At = [&](const TCHAR* Bone, double Time)
+			{
+				FTransform Sum = FTransform::Identity;
+				for (int32 i = Bones.FindBoneIndex(Bone); i != INDEX_NONE; i = Bones.GetParentIndex(i))
+				{
+					FTransform Local;
+					Clip->GetBoneTransform(Local, FSkeletonPoseBoneIndex(i), FAnimExtractContext(Time), true);
+					Sum = Sum * Local;
+				}
+				return Sum.GetLocation() * Scale;
+			};
+			// The mesh faces +Y and its left is +X.
+			constexpr int32 Samples = 24;
+			double Tilt = 0., Shoulders = 0., High[2] = { 0., 0. }, Wide[2] = { 0., 0. };
+			for (int32 i = 0; i < Samples; ++i)
+			{
+				const double Time = Clip->GetPlayLength() * i / Samples;
+				const FVector Up = At(TEXT("neck_01"), Time) - At(TEXT("pelvis"), Time), Across = At(TEXT("upperarm_l"), Time) - At(TEXT("upperarm_r"), Time);
+				Tilt += FMath::RadiansToDegrees(FMath::Atan2(Up.X, Up.Z)) / Samples;
+				Shoulders += FMath::RadiansToDegrees(FMath::Atan2(Across.Z, Across.X)) / Samples;
+				for (int32 Foot = 0; Foot < 2; ++Foot)
+				{
+					High[Foot] = FMath::Max(High[Foot], At(Foot ? TEXT("foot_r") : TEXT("foot_l"), Time).Z);
+					Wide[Foot] = FMath::Max(Wide[Foot], FMath::Abs(At(Foot ? TEXT("ball_r") : TEXT("ball_l"), Time).X));
+				}
+			}
+			TestTrue(FString::Printf(TEXT("%s: upright, %.1f deg to one side, shoulders %.1f"), *Name, Tilt, Shoulders), FMath::Abs(Tilt) < 2. && FMath::Abs(Shoulders) < 3.);
+			TestTrue(FString::Printf(TEXT("%s: both feet lift alike, %.0f and %.0f cm"), *Name, High[0], High[1]), High[0] > 8. && FMath::Abs(High[0] - High[1]) < 3.);
+			TestTrue(FString::Printf(TEXT("%s: and neither leg swings out, %.0f and %.0f cm"), *Name, Wide[0], Wide[1]), FMath::Max(Wide[0], Wide[1]) < 22.);
+		}
+	}
 	return true;
 }
 
@@ -124,7 +179,7 @@ bool FSoccerRootMotionTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("CharacterMovement reads the animated body"), Player->GetMesh() == Body);
 		const TPair<const TCHAR*, UAnimMontage*> Moves[] = {
 			{ TEXT("slide"), Player->SlideTackleMontage }, { TEXT("dive left"), Player->DiveLeftMontage }, { TEXT("dive right"), Player->DiveRightMontage },
-			{ TEXT("flying kick"), Player->FlyingKickMontage }, { TEXT("get-up"), Player->GetUpMontage } };
+			{ TEXT("flying kick"), Player->FlyingKickMontage }, { TEXT("get-up"), Player->GetUpMontage }, { TEXT("celebration run"), Player->CelebrationRunMontage } };
 		for (const TPair<const TCHAR*, UAnimMontage*>& Move : Moves)
 		{
 			Player->SetActorLocationAndRotation(FVector(0.f, 0.f, 92.f), FRotator::ZeroRotator);

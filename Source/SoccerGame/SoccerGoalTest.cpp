@@ -251,6 +251,12 @@ bool FSoccerCelebrationPickTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("one clip: it has to repeat"), C::PickIndexExcept(1, 0.5f, 0), 0);
 	TestEqual(TEXT("no clips"), C::PickIndexExcept(0, 0.5f, 0), static_cast<int32>(INDEX_NONE));
 	TestEqual(TEXT("a roll of 1 stays in range"), C::PickIndexExcept(3, 1.f, 2), 1);
+	// The captured run covers 2.5 m a second up to 7 s: it starts as early as the room allows, and not at all if there is none.
+	auto Travel = [](float Start) { return 250.f * (7.f - Start); };
+	TestEqual(TEXT("room enough: the whole run"), C::PickRunClipStart(1300.f, Travel), C::RunClipFrom);
+	const float Late = C::PickRunClipStart(1000.f, Travel);
+	TestTrue(TEXT("less room: it starts later and fits"), Late > C::RunClipFrom && Travel(Late) <= 1000.f);
+	TestTrue(TEXT("no room: no run"), C::PickRunClipStart(300.f, Travel) < 0.f);
 	return true;
 }
 
@@ -568,6 +574,84 @@ bool FSoccerReplayWorldTest::RunTest(const FString& Parameters)
 	for (int32 i = 0; i < 30; ++i) { Tick(); }
 	TestFalse(TEXT("restarted: the replay is over"), GM->Replay->IsPlaying());
 	TestTrue(TEXT("restarted: the ball is back"), Ball->Mesh->IsSimulatingPhysics());
+	return true;
+}
+
+// The captured run-off: it plays, carries him without leaving the pitch, and hands over to the hug, also when something stops him on the way.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerCelebrationRunTest, "SoccerGame.Goal.CelebrationRun",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerCelebrationRunTest::RunTest(const FString& Parameters)
+{
+	using C = USoccerConfrontationComponent;
+	for (const ETeam Team : { ETeam::Cat, ETeam::Duck })
+	{
+		for (const bool bBlocked : { false, true })
+		{
+			const FString Name = FString::Printf(TEXT("%s%s: "), Team == ETeam::Cat ? TEXT("Cat") : TEXT("Duck"), bBlocked ? TEXT(", somebody in the way") : TEXT(""));
+			FTestWorldWrapper Wrapper;
+			ASoccerGameMode* GM = MakeGoalWorld(*this, Wrapper);
+			if (!GM) { return false; }
+			UWorld* World = Wrapper.GetTestWorld();
+			const ASoccerGameState* GS = World->GetGameState<ASoccerGameState>();
+			auto Tick = [&Wrapper]() { Wrapper.TickTestWorld(1.f / 30.f); };
+			for (int32 i = 0; i < 200 && GS->MatchPhase != EMatchPhase::Playing; ++i) { Tick(); }
+			ASoccerCharacter* Scorer = nullptr;
+			for (TActorIterator<ASoccerCharacter> It(World); It && !Scorer; ++It) { if (It->Team == Team && It->FormationRole == EFormationRole::Forward) { Scorer = *It; } }
+			if (!TestNotNull(*(Name + TEXT("scorer")), Scorer) || !TestNotNull(*(Name + TEXT("his run clip")), Scorer->CelebrationRunMontage.Get())) { return false; }
+			for (int32 i = 0; C::StyleOf(Scorer->GetName()) != C::ERunStyle::FistPump; ++i) { Scorer->Rename(*FString::Printf(TEXT("Pumper_%d"), i)); } // the style goes by the name
+			TestTrue(*(Name + TEXT("at the clip's mark he has stopped")), Scorer->GetMontageTravel(Scorer->CelebrationRunMontage, C::RunClipStands).Size2D() < 25.f);
+			const float Sign = GS->GetAttackSign(Team);
+			Scorer->SetActorLocation(FVector(Sign * (SoccerPitch::HalfLength - 900.f), 100.f, 92.f), false, nullptr, ETeleportType::TeleportPhysics);
+			TActorIterator<ASoccerBall>(World)->LastToucher = Scorer;
+			GM->OnGoalScored(Team, FVector(Sign * (SoccerPitch::HalfLength + 30.f), 0.f, 50.f));
+			const UAnimInstance* Anim = Scorer->GetBodyMesh()->GetAnimInstance();
+			bool bPlayed = false, bHuddled = false, bOut = false;
+			float Ran = 0.f, EndedAt = -1.f, Apart = 0.f;
+			int32 Arrived = 0;
+			FVector From = FVector::ZeroVector;
+			for (int32 i = 0; i < 400 && GM->IsCelebrating(); ++i)
+			{
+				Tick();
+				if (!GM->Confrontation->IsCelebrating()) { continue; }
+				const FVector At = Scorer->GetActorLocation();
+				if (!bPlayed && Anim->Montage_IsPlaying(Scorer->CelebrationRunMontage))
+				{
+					bPlayed = true;
+					From = At;
+					if (bBlocked)
+					{
+						AStaticMeshActor* Post = World->SpawnActor<AStaticMeshActor>(At + GM->Confrontation->GetCelebrationFacing() * 260.f, GM->Confrontation->GetCelebrationFacing().Rotation());
+						Post->SetMobility(EComponentMobility::Movable);
+						Post->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+						Post->GetStaticMeshComponent()->SetCollisionProfileName(TEXT("BlockAll"));
+						Post->SetActorScale3D(FVector(0.6f, 0.6f, 2.f));
+					}
+				}
+				bOut |= FMath::Abs(At.X) > SoccerPitch::HalfLength || FMath::Abs(At.Y) > SoccerPitch::HalfWidth;
+				bHuddled |= GM->Confrontation->IsHuddling();
+				TArray<const ASoccerCharacter*> Party;
+				GM->Confrontation->GetArrivedMates(Party);
+				Arrived = FMath::Max(Arrived, Party.Num());
+				if (GM->Confrontation->IsHuddling() && Party.Num() == 3)
+				{
+					Apart = FMath::Max(FVector::Dist2D(At, Party[0]->GetActorLocation()), FVector::Dist2D(At, Party[1]->GetActorLocation())); // the last one counts
+				}
+				if (bPlayed && EndedAt < 0.f)
+				{
+					Ran = FVector::Dist2D(At, From);
+					if (GM->Confrontation->HasRunOff()) { EndedAt = GM->Confrontation->GetCelebrationTime(); }
+				}
+			}
+			AddInfo(FString::Printf(TEXT("%sran %.0f cm, done after %.1f s"), *Name, Ran, EndedAt));
+			TestTrue(*(Name + TEXT("the captured run plays")), bPlayed);
+			TestTrue(FString::Printf(TEXT("%sit takes him %.0f cm"), *Name, Ran), bBlocked ? Ran > 50.f && Ran < 260.f : Ran > 400.f);
+			TestTrue(FString::Printf(TEXT("%sand it is over in time, after %.1f s"), *Name, EndedAt), EndedAt > 0.f && EndedAt < (bBlocked ? 4.f : 6.5f));
+			TestFalse(*(Name + TEXT("he stays on the pitch")), bOut);
+			TestTrue(FString::Printf(TEXT("%sand all three join him (%d) for the hug"), *Name, Arrived), bHuddled && Arrived == 3);
+			TestTrue(FString::Printf(TEXT("%snear enough for an arm round each other: %.0f cm"), *Name, Apart), Apart > 60.f && Apart < 90.f);
+		}
+	}
 	return true;
 }
 
