@@ -364,6 +364,10 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugSkills(const FString& Side = TEXT("cat"));
 
+	/** QA: the Cat, then the Duck, sprints, turns 90 and 180 degrees, stops and jogs with the ball, on the same clock as the FIFA reference drills. Logs every frame ("Drill:"). */
+	UFUNCTION(Exec)
+	void SoccerDebugDrill();
+
 	/** Cuts to a camera at Position looking at LookAt, holds Hold seconds, then blends back to the broadcast camera. */
 	UFUNCTION(BlueprintCallable, Category = "Camera")
 	void PlayCinematic(FVector Position, FVector LookAt, float Hold = 2.5f);
@@ -468,7 +472,7 @@ private:
 	TObjectPtr<UUserWidget> CardWidget;
 	// QA stages
 	void TickDebugStage(float DeltaTime);
-	int32 StageKind = 0, StageStep = -1; // 1 = keeper, 2 = skills
+	int32 StageKind = 0, StageStep = -1; // 1 = keeper, 2 = skills, 3 = drill
 	float StageTime = 0.f;
 	TWeakObjectPtr<ASoccerCharacter> StageActor;
 	/** Straight back to the camera behind the player, already in place: no blend, so it never flies through a body. */

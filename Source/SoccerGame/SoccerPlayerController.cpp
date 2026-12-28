@@ -1000,6 +1000,15 @@ void ASoccerPlayerController::SoccerDebugSkills(const FString& Side)
 #endif
 }
 
+void ASoccerPlayerController::SoccerDebugDrill()
+{
+#if !UE_BUILD_SHIPPING
+	StageKind = -3; // the Cat; the Duck follows
+	StageStep = -1;
+	StageTime = 0.f;
+#endif
+}
+
 void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 {
 	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
@@ -1030,9 +1039,12 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 	ASoccerCharacter* Me = StageActor.Get();
 	if (!Me || !Ball) { return; }
 	StageTime += DeltaTime;
-	if (StageTime > (bKeeper ? 47.f : 32.f)) // ten shots, or every move four times
+	const bool bDrill = FMath::Abs(StageKind) == 3;
+	if (StageTime > (bKeeper ? 47.f : (bDrill ? 11.7f : 32.f))) // ten shots, every move four times, or one run through the drill
 	{
-		StageKind = 0;
+		StageKind = StageKind == -3 ? 3 : 0;
+		StageStep = -1;
+		StageTime = 0.f;
 		StageActor = nullptr;
 		bCameraParked = false;
 		SetDebugAIEnabled(true);
@@ -1056,6 +1068,35 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 		Ball->SetActorLocation(From, false, nullptr, ETeleportType::TeleportPhysics);
 		Ball->Kick((To - From).GetSafeNormal2D() * Shots[Step].Z + FVector(0.f, 0.f, (To.Z - From.Z) / Flight + 0.5f * Gravity * Flight), nullptr);
 		UE_LOG(LogSoccerInput, Display, TEXT("Stage: shot %d, %.0f aside, %.0f high"), Step, Shots[Step].X, Shots[Step].Y);
+		return;
+	}
+	if (bDrill)
+	{
+		const FVector Eye = Me->GetActorLocation() + FVector(0.f, -520.f, 190.f);
+		ParkedCamera = FTransform(FRotator(-20.f, 90.f, 0.f), Eye);
+		if (StageStep < 0)
+		{
+			Me->SetActorLocationAndRotation(FVector(-900.f, -300.f, Me->GetActorLocation().Z), FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+			Me->GetCharacterMovement()->bOrientRotationToMovement = true; // as under a human
+			Me->GetCharacterMovement()->RotationRate = GetDefault<ASoccerCharacter>(Me->GetClass())->GetCharacterMovement()->RotationRate;
+			Ball->Release();
+			Ball->SetActorLocation(Me->GetActorLocation() * FVector(1.f, 1.f, 0.f) + FVector(80.f, 0.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+			Ball->AttachToDribbler(Me);
+		}
+		struct FLeg { float Seconds, Yaw; int32 Pace; }; // pace 0 stands, 1 runs, 2 sprints
+		static const FLeg Legs[] = { { 1.f, 0.f, 0 }, { 1.7f, 0.f, 2 }, { 1.1f, 90.f, 2 }, { 1.3f, -90.f, 2 }, { 1.3f, 180.f, 2 }, { 1.5f, 0.f, 0 }, { 1.6f, 0.f, 1 }, { 1.f, 180.f, 1 }, { 1.2f, 0.f, 0 } };
+		int32 Leg = 0;
+		float In = StageTime;
+		while (Leg < UE_ARRAY_COUNT(Legs) - 1 && In >= Legs[Leg].Seconds) { In -= Legs[Leg++].Seconds; }
+		StageStep = Leg;
+		Me->SetSprinting(Legs[Leg].Pace == 2);
+		if (Legs[Leg].Pace) { Me->AddMovementInput(FRotator(0.f, Legs[Leg].Yaw, 0.f).Vector(), 1.f); }
+		const FVector BallAt = Ball->GetActorLocation();
+		const USkeletalMeshComponent* Body = Me->GetBodyMesh();
+		const float Foot = FMath::Min(FVector::Dist(BallAt, Body->GetBoneLocation(TEXT("ball_l"))), FVector::Dist(BallAt, Body->GetBoneLocation(TEXT("ball_r"))));
+		UE_LOG(LogSoccerInput, Display, TEXT("Drill: %d %.3f leg %d in %.3f speed %.0f way %.0f body %.0f at %.0f %.0f ball %.0f foot %.0f has %d"), StageKind, StageTime, Leg, In,
+			Me->GetVelocity().Size2D(), Me->GetVelocity().Rotation().Yaw, Me->GetActorRotation().Yaw, Me->GetActorLocation().X, Me->GetActorLocation().Y,
+			FVector::Dist2D(BallAt, Me->GetActorLocation()), Foot, Me->HasBall());
 		return;
 	}
 	const FVector Lens = Me->GetActorLocation() + FVector(60.f, -430.f, 25.f);
