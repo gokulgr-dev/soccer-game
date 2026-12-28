@@ -185,6 +185,9 @@ public:
 	/** Forgets a held Shoot press: letting go of it does nothing. */
 	void DropShootCharge() { ShootPressTime = -1.f; }
 
+	/** Shoots with this charge (0..1); if the ball is not at his feet yet, tries again for InputBufferTime. */
+	void ShootBuffered(float Charge);
+
 	/** Possesses the team-mate GetSwitchTarget names. False if there is none. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	bool SwitchPlayer();
@@ -399,10 +402,11 @@ protected:
 	virtual void PlayerTick(float DeltaTime) override;
 
 private:
-	enum class EBufferedAction : uint8 { Pass, Tackle, Aggressive };
+	enum class EBufferedAction : uint8 { Pass, Tackle, Aggressive, Shoot };
 	bool TryBuffered(EBufferedAction Action);
 	void PressBuffered(EBufferedAction Action);
-	TStaticArray<float, 3> BufferedUntil = TStaticArray<float, 3>(-1.f);
+	TStaticArray<float, 4> BufferedUntil = TStaticArray<float, 4>(-1.f);
+	float BufferedCharge = 0.f;
 
 	void OnMove(const FInputActionValue& Value);
 	void OnMoveStopped(const FInputActionValue& Value);

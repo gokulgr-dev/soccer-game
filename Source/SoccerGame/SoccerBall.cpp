@@ -39,6 +39,8 @@ ASoccerBall::ASoccerBall()
 	Mesh->BodyInstance.SetMassOverride(0.43f); // field only; SetMassOverrideInKg needs GEngine, which the CDO doesn't have
 	Mesh->SetLinearDamping(0.4f);
 	Mesh->SetAngularDamping(0.6f);
+	Mesh->BodyInstance.bOverrideMaxAngularVelocity = true;
+	Mesh->BodyInstance.MaxAngularVelocity = 7200.f; // deg/s: rolls along up to 3100 cm/s; the engine's 3600 made a faster ball slide
 	Mesh->SetNotifyRigidBodyCollision(true);
 }
 
@@ -89,6 +91,17 @@ float ASoccerBall::TickTouches()
 	return TouchCurve(Since, TouchGap);
 }
 
+void ASoccerBall::Push(const FVector& Velocity)
+{
+	Mesh->SetPhysicsLinearVelocity(Velocity);
+	Mesh->SetPhysicsAngularVelocityInRadians(FVector::CrossProduct(FVector::UpVector, Velocity) / SoccerPitch::BallRestZ);
+}
+
+bool ASoccerBall::IsAtFeetOf(const ASoccerCharacter& Player) const
+{
+	return GetActorLocation().Z - (Player.GetActorLocation().Z - Player.GetCapsuleComponent()->GetScaledCapsuleHalfHeight()) < PickupMaxHeight;
+}
+
 ASoccerCharacter* ASoccerBall::GetReceiver() const
 {
 	ASoccerCharacter* To = PassTarget.Get();
@@ -122,6 +135,9 @@ void ASoccerBall::Kick(FVector Velocity, ASoccerCharacter* Kicker)
 	LastToucher = Kicker;
 	IgnoredKicker = Kicker;
 	IgnoreKickerUntil = GetWorld()->GetTimeSeconds() + KickerIgnoreTime;
+	// It keeps the roll it had in the direction it now goes. Roll in any other direction would bend a square pass out of a sprint.
+	const FVector Way = Velocity.GetSafeNormal2D();
+	Push(Way * FMath::Max(FVector::DotProduct(Mesh->GetPhysicsLinearVelocity(), Way), 0.f));
 	Mesh->SetPhysicsLinearVelocity(Velocity);
 }
 
@@ -218,9 +234,9 @@ void ASoccerBall::Tick(float DeltaSeconds)
 		{
 			// His foot leads it: straight to where the move has it, but never faster than a ball can be pushed.
 			const FVector Want = Dribbler->GetActorLocation() + SkillFrame.RotateVector(SoccerSkill::Pose(Skill, SkillT, Dribbler->GetSkillSide()).Ball);
-			FVector Push = ((Want - BallLocation) * FVector(1.f, 1.f, 0.f) * 18.f + Dribbler->GetVelocity() * FVector(1.f, 1.f, 0.f)).GetClampedToMaxSize(1100.f);
-			Push.Z = Mesh->GetPhysicsLinearVelocity().Z;
-			Mesh->SetPhysicsLinearVelocity(Push);
+			FVector Velocity = ((Want - BallLocation) * FVector(1.f, 1.f, 0.f) * FMath::Min(18.f, 1.f / FMath::Max(DeltaSeconds, UE_KINDA_SMALL_NUMBER)) + Dribbler->GetVelocity() * FVector(1.f, 1.f, 0.f)).GetClampedToMaxSize(1100.f);
+			Velocity.Z = Mesh->GetPhysicsLinearVelocity().Z;
+			Push(Velocity);
 			LastTouch = GetWorld()->GetTimeSeconds();
 			return;
 		}
@@ -231,7 +247,7 @@ void ASoccerBall::Tick(float DeltaSeconds)
 			Dribbler->GetActorForwardVector().RotateAngleAxis(DribbleAngle, FVector::UpVector),
 			Dribbler->GetVelocity(), Lead, DribbleStiffness);
 		Velocity.Z = Mesh->GetPhysicsLinearVelocity().Z; // gravity and bounces stay physical
-		Mesh->SetPhysicsLinearVelocity(Velocity);
+		Push(Velocity);
 		return;
 	}
 
@@ -268,8 +284,7 @@ void ASoccerBall::Tick(float DeltaSeconds)
 			continue;
 		}
 		// Only at the feet: a shot or lofted pass flying past at head height is not controlled.
-		const float AboveFeet = BallLocation.Z - (It->GetActorLocation().Z - It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-		if (Dist <= BestDist && AboveFeet < PickupMaxHeight)
+		if (Dist <= BestDist && IsAtFeetOf(**It))
 		{
 			BestDist = Dist;
 			Best = *It;

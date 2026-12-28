@@ -326,7 +326,7 @@ void ASoccerPlayerController::OnPossess(APawn* InPawn)
 		SetViewTarget(FollowCamera);
 	}
 	ShootPressTime = -1.f; // a charge started on the old player doesn't carry over
-	for (float& Until : BufferedUntil) { Until = -1.f; } // nor does a buffered pass or tackle
+	for (float& Until : BufferedUntil) { Until = -1.f; } // nor does a buffered pass, shot or tackle
 }
 
 ASoccerCharacter* ASoccerPlayerController::GetSoccerPawn() const
@@ -431,6 +431,7 @@ bool ASoccerPlayerController::TryBuffered(EBufferedAction Action)
 	case EBufferedAction::Pass:       return C->Pass(GetAimDirection());
 	case EBufferedAction::Tackle:     return C->Tackle(false);
 	case EBufferedAction::Aggressive: return C->Combat->TryStomp() || C->Tackle(true); // near a downed opponent the button is the stomp
+	case EBufferedAction::Shoot:      return C->Shoot(BufferedCharge, GetAimDirection());
 	}
 	return false;
 }
@@ -470,7 +471,13 @@ void ASoccerPlayerController::OnShootReleased(const FInputActionValue&)
 	{
 		return;
 	}
-	C->Shoot(Charge, GetAimDirection());
+	ShootBuffered(Charge);
+}
+
+void ASoccerPlayerController::ShootBuffered(float Charge)
+{
+	BufferedCharge = Charge;
+	PressBuffered(EBufferedAction::Shoot);
 }
 
 bool ASoccerPlayerController::TrySkill(bool bSecondButton)

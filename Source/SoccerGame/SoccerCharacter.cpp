@@ -406,7 +406,7 @@ bool ASoccerCharacter::CanKick(const ASoccerBall* Ball) const
 	// A swing already queued means no second kick: the AI asked every frame and restarted the montage, so the ball never left.
 	// An opponent's ball can only be won by a tackle (with its cooldown), not by passing it away from them.
 	return Ball && !IsDowned() && !bKickPending && (Skill == ESoccerSkill::None || IsPlayerControlled()) && (Ball->Dribbler == this
-		|| (!Ball->Dribbler && !Ball->IsLockedOut(this) && FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach));
+		|| (!Ball->Dribbler && !Ball->IsLockedOut(this) && Ball->IsAtFeetOf(*this) && FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach));
 }
 
 void ASoccerCharacter::SetDebugRun(bool bEnable, bool bWithMontages)

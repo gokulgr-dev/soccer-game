@@ -92,6 +92,9 @@ public:
 	/** PassTarget while the ball still rolls towards him: null once it has gone past him, stopped, or he is on the ground. */
 	ASoccerCharacter* GetReceiver() const;
 
+	/** Low enough for this player's feet (PickupMaxHeight): a ball over his head is not his to trap or kick. */
+	bool IsAtFeetOf(const ASoccerCharacter& Player) const;
+
 	/** True just after this player kicked or lost the ball: they can't take or kick it again yet. */
 	bool IsLockedOut(const ASoccerCharacter* Player) const;
 
@@ -135,6 +138,8 @@ private:
 	/** Sees the running feet meet the ball: returns TouchCurve for now. */
 	float TickTouches();
 	float LastTouch = -10.f, TouchGap = 0.5f, LastFoot = 0.f;
+	/** A foot moves it over the grass: it rolls as fast as it goes, instead of sliding until friction has turned it. */
+	void Push(const FVector& Velocity);
 	void EndHold();
 	bool bHeld = false;
 	/** A human in control of the keeper may keep it in his hands this long (s); then it is at his feet. The AI throws it sooner by itself. */

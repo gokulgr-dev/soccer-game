@@ -1,0 +1,185 @@
+#include "SoccerBall.h"
+#include "AI/SoccerFormation.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMeshActor.h"
+#include "Misc/AutomationTest.h"
+#include "SoccerCharacter.h"
+#include "SoccerGameState.h"
+#include "SoccerGoal.h"
+#include "SoccerPlayerController.h"
+#include "Tests/AutomationCommon.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace
+{
+	/** A world with grass, a ball at rest and, if asked for, one player beside it. */
+	struct FBallWorld
+	{
+		FTestWorldWrapper Wrapper;
+		ASoccerBall* Ball = nullptr;
+		ASoccerCharacter* Player = nullptr;
+
+		bool Start(FAutomationTestBase& Test, const TCHAR* Side = nullptr)
+		{
+			UClass* Class = Side ? LoadClass<ASoccerCharacter>(nullptr, *FString::Printf(TEXT("/Game/Characters/Player/BP_%s_Player.BP_%s_Player_C"), Side, Side)) : nullptr;
+			if (!Test.TestTrue(TEXT("world starts"), (Class || !Side) && Wrapper.CreateTestWorld(EWorldType::Game) && Wrapper.BeginPlayInTestWorld()))
+			{
+				Wrapper.ForwardErrorMessages(&Test);
+				return false;
+			}
+			UWorld* World = Wrapper.GetTestWorld();
+			AStaticMeshActor* Floor = World->SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass(), FTransform(FVector(0.f, 0.f, -50.f)));
+			Floor->SetMobility(EComponentMobility::Movable);
+			Floor->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+			Floor->SetActorScale3D(FVector(100.f, 100.f, 1.f));
+			Ball = World->SpawnActor<ASoccerBall>(ASoccerBall::StaticClass(), FTransform(FVector(80.f, 0.f, SoccerPitch::BallRestZ)));
+			if (Class)
+			{
+				Player = World->SpawnActor<ASoccerCharacter>(Class, FTransform(FVector(0.f, 0.f, 92.f)));
+				if (Player) { Player->SpawnDefaultController(); }
+			}
+			return Test.TestTrue(TEXT("ball and player"), Ball && (Player || !Class));
+		}
+	};
+}
+
+// Issue 17: a ball over his head was trapped at once by pressing pass or shoot.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerBallHeightTest, "SoccerGame.Ball.KickHeight",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerBallHeightTest::RunTest(const FString& Parameters)
+{
+	for (const bool bShoot : { false, true })
+	{
+		for (const float Height : { SoccerPitch::BallRestZ, 45.f, 55.f, 100.f, 220.f })
+		{
+			const FString Name = FString::Printf(TEXT("%s, ball %.0f cm up: "), bShoot ? TEXT("shot") : TEXT("pass"), Height);
+			FBallWorld World;
+			if (!World.Start(*this, TEXT("Cat"))) { return false; }
+			World.Wrapper.GetTestWorld()->SpawnActor<ASoccerGoal>(ASoccerGoal::StaticClass(), FTransform(FVector(SoccerPitch::HalfLength, 0.f, 0.f)))->ScoringTeam = World.Player->Team;
+			World.Ball->Mesh->SetEnableGravity(false);
+			World.Ball->SetActorLocation(FVector(100.f, 0.f, Height), false, nullptr, ETeleportType::TeleportPhysics); // too far for a standing player to pick it up by himself
+			World.Wrapper.TickTestWorld(1.f / 60.f);
+			TestNull(Name + TEXT("nobody has it yet"), World.Ball->Dribbler.Get());
+			const bool bKicks = bShoot ? World.Player->Shoot(0.8f, FVector::ForwardVector) : World.Player->Pass(FVector::ForwardVector);
+			const bool bAtFeet = Height < World.Ball->PickupMaxHeight;
+			TestEqual(Name + TEXT("he can kick it"), bKicks, bAtFeet);
+			TestEqual(Name + TEXT("he has it"), World.Player->HasBall(), bAtFeet);
+		}
+	}
+	return true;
+}
+
+// A shot released while the ball is still dropping to his feet waits for it, as a pass does.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerBallDropShotTest, "SoccerGame.Ball.DropShot",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerBallDropShotTest::RunTest(const FString& Parameters)
+{
+	FBallWorld World;
+	if (!World.Start(*this, TEXT("Cat"))) { return false; }
+	UWorld* W = World.Wrapper.GetTestWorld();
+	W->SpawnActor<ASoccerGoal>(ASoccerGoal::StaticClass(), FTransform(FVector(SoccerPitch::HalfLength, 0.f, 0.f)))->ScoringTeam = World.Player->Team;
+	ASoccerPlayerController* PC = W->SpawnActor<ASoccerPlayerController>();
+	PC->SetAsLocalPlayerController();
+	PC->Possess(World.Player);
+	if (ASoccerGameState* GS = W->GetGameState<ASoccerGameState>()) { GS->SetMatchPhase(EMatchPhase::Playing); } // controls are frozen before a kickoff
+	World.Ball->SetActorLocation(FVector(100.f, 0.f, 65.f), false, nullptr, ETeleportType::TeleportPhysics);
+	World.Ball->Mesh->SetPhysicsLinearVelocity(FVector(0.f, 0.f, -100.f));
+	PC->ShootBuffered(0.8f);
+	TestFalse(TEXT("not while it is above his feet"), World.Player->IsKickPending());
+	for (int32 i = 0; i < 8 && !World.Player->IsKickPending(); ++i) { World.Wrapper.TickTestWorld(1.f / 60.f); }
+	TestTrue(TEXT("he shoots as it comes down"), World.Player->IsKickPending());
+	return true;
+}
+
+// The roll of the dribble must not bend the pass that ends it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerBallSquarePassTest, "SoccerGame.Ball.SquarePass",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerBallSquarePassTest::RunTest(const FString& Parameters)
+{
+	FBallWorld World;
+	if (!World.Start(*this, TEXT("Cat"))) { return false; }
+	World.Ball->AttachToDribbler(World.Player);
+	World.Player->SetSprinting(true);
+	for (int32 i = 0; i < 90; ++i)
+	{
+		World.Player->AddMovementInput(FVector::ForwardVector, 1.f);
+		World.Wrapper.TickTestWorld(1.f / 60.f);
+	}
+	TestTrue(TEXT("he sprints with the ball"), World.Player->HasBall() && World.Player->GetVelocity().X > 450.f);
+	const FVector From = World.Ball->GetActorLocation();
+	World.Ball->Kick(FVector(0.f, 1300.f, 0.f), World.Player);
+	for (int32 i = 0; i < 60; ++i) { World.Wrapper.TickTestWorld(1.f / 60.f); }
+	const FVector Way = World.Ball->GetActorLocation() - From;
+	TestTrue(FString::Printf(TEXT("it goes square: %.0f cm across, %.0f cm forward"), Way.Y, Way.X), Way.Y > 700.f && FMath::Abs(Way.X) < 0.03f * Way.Y);
+	return true;
+}
+
+// Issue 20: under 30 fps the ball was slower than the clock.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerBallClockTest, "SoccerGame.Ball.FrameRate",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerBallClockTest::RunTest(const FString& Parameters)
+{
+	float Reference = 0.f;
+	for (const int32 Fps : { 60, 30, 20, 12 })
+	{
+		FBallWorld World;
+		if (!World.Start(*this)) { return false; }
+		World.Wrapper.TickTestWorld(1.f / 60.f);
+		const float From = World.Ball->GetActorLocation().X;
+		World.Ball->Kick(FVector(900.f, 0.f, 300.f), nullptr); // a bounce on the way
+		for (int32 i = 0; i < 2 * Fps; ++i) { World.Wrapper.TickTestWorld(1.f / Fps); }
+		const float Way = World.Ball->GetActorLocation().X - From;
+		if (Fps == 60) { Reference = Way; }
+		TestTrue(FString::Printf(TEXT("%d fps: %.0f cm in 2 s, %.0f at 60 fps"), Fps, Way, Reference), Reference > 500.f && FMath::Abs(Way - Reference) < 0.03f * Reference);
+	}
+	return true;
+}
+
+// Issue 13: at a dribbler's feet the ball slid over the grass. How far it turns has to follow from how far it goes.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerBallRollTest, "SoccerGame.Ball.Rolls",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerBallRollTest::RunTest(const FString& Parameters)
+{
+	for (const int32 Fps : { 60, 30 })
+	{
+		for (const bool bSprint : { false, true })
+		{
+			FBallWorld World;
+			if (!World.Start(*this, TEXT("Cat"))) { return false; }
+			World.Ball->AttachToDribbler(World.Player);
+			World.Player->SetSprinting(bSprint);
+			float Way = 0.f, Rolled = 0.f;
+			int32 Frames = 0, Slides = 0;
+			for (int32 i = 0; i < 5 * Fps; ++i)
+			{
+				const FTransform Was = World.Ball->GetActorTransform();
+				World.Player->AddMovementInput(FRotator(0.f, i < 2 * Fps ? 0.f : (i < 4 * Fps ? 90.f : -90.f), 0.f).Vector(), 1.f); // straight on, a quarter turn, then back the way he came
+				World.Wrapper.TickTestWorld(1.f / Fps);
+				const FVector Step = (World.Ball->GetActorLocation() - Was.GetLocation()) * FVector(1.f, 1.f, 0.f);
+				if (i < Fps / 2 || Step.Size() * Fps < 100.f) { continue; } // off the mark
+				// The part of the turn that is about the axis a ball rolls round when it goes that way.
+				FQuat Turned = World.Ball->GetActorQuat() * Was.GetRotation().Inverse();
+				Turned.EnforceShortestArcWith(FQuat::Identity);
+				const FVector Turn = Turned.ToRotationVector();
+				const float Roll = FVector::DotProduct(Turn, FVector::CrossProduct(FVector::UpVector, Step.GetSafeNormal())) * SoccerPitch::BallRestZ; // backwards counts as minus
+				Way += Step.Size();
+				Rolled += Roll;
+				++Frames;
+				Slides += FMath::Abs(Roll / Step.Size() - 1.f) > 0.3f;
+			}
+			const FString Name = FString::Printf(TEXT("%s at %d fps: "), bSprint ? TEXT("sprint") : TEXT("run"), Fps);
+			TestTrue(Name + TEXT("he keeps the ball"), World.Player->HasBall());
+			TestTrue(Name + FString::Printf(TEXT("the ball rolls %.0f cm on a way of %.0f"), Rolled, Way), Way > 800.f && FMath::Abs(Rolled / FMath::Max(Way, 1.f) - 1.f) < 0.05f);
+			TestTrue(Name + FString::Printf(TEXT("it slides in %d of %d frames"), Slides, Frames), Slides * 20 <= Frames);
+		}
+	}
+	return true;
+}
+
+#endif

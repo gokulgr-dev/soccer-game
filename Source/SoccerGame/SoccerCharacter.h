@@ -334,7 +334,7 @@ public:
 	/** How far a bump or a tackle has him off balance (deg, world). */
 	const FVector& GetSway() const { return Sway; }
 
-	/** True if this character may kick the ball now: they dribble it, or it is free and within BallReach. */
+	/** True if this character may kick the ball now: they dribble it, or it is free, within BallReach and low enough for the feet. */
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	bool CanKick(const ASoccerBall* Ball) const;
 
