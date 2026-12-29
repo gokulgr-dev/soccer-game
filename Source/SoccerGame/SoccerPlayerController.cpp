@@ -2027,6 +2027,7 @@ void ASoccerPlayerController::ShootDebugGoal()
 	Ball->SetActorLocation(FVector(At.X, At.Y, 30.f), false, nullptr, ETeleportType::TeleportPhysics);
 	Ball->AttachToDribbler(Scorer);
 	DebugCutRunner = Scorer;
+	Scorer->ShotError.Scale = 0.f; // this drill films goals, not misses
 	DebugCutAim = (Goal + FVector(0.f, Random.FRandRange(-1.f, 1.f) * 300.f, 0.f) - At).GetSafeNormal2D();
 	UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts goal %02d: %s shoots at the %s goal from (%.0f, %.0f)"), DebugCut, *Scorer->GetName(), End > 0.f ? TEXT("+X") : TEXT("-X"), From.X, From.Y);
 }
@@ -2117,6 +2118,7 @@ void ASoccerPlayerController::TickDebugCuts()
 		{
 			UE_LOG(LogSoccerInput, Display, TEXT("SoccerDebugCuts RESULT: done up to goal %02d, %d checks of the scorer, %d bad"), DebugCut - 1, DebugCutChecks, DebugCutBad);
 			SetDebugAIEnabled(true);
+			for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It) { It->ShotError.Scale = It->GetClass()->GetDefaultObject<ASoccerCharacter>()->ShotError.Scale; }
 			bAutoSwitch = GetClass()->GetDefaultObject<ASoccerPlayerController>()->bAutoSwitch;
 			GetWorld()->GetAuthGameMode<ASoccerGameMode>()->KickoffDelaySeconds = GM->GetClass()->GetDefaultObject<ASoccerGameMode>()->KickoffDelaySeconds;
 			return;

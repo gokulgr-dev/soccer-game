@@ -163,6 +163,7 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 		{
 			const bool bAimsWide = Case.Key == EFreeKickCase::Idle; // the other case keeps the aim he is offered: a shot
 			if (bAimsWide) { Mode->SetPiece->TurnAim(80.f); }
+			if (ASoccerCharacter* Taker = Mode->SetPiece->GetTaker()) { Taker->ShotError.Scale = 0.f; } // the marker shows the aim, not the miss
 			const FVector Aimed = Mode->SetPiece->GetMarkerDirection(bAimsWide ? 0.f : 0.7f);
 			TMap<const ASoccerCharacter*, FVector> Stood;
 			for (TActorIterator<ASoccerCharacter> It(World); It; ++It)
@@ -192,6 +193,7 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 		{
 			Mode->SetPiece->TurnAim(80.f); // from the far corner to well wide of the near one: a shot still goes for the nearest corner, and so must the marker
 			const FVector Along = Mode->SetPiece->GetMarkerDirection(0.f), Marked = Mode->SetPiece->GetMarkerDirection(0.7f);
+			if (ASoccerCharacter* Taker = Mode->SetPiece->GetTaker()) { Taker->ShotError.Scale = 0.f; } // the marker shows the aim, not the miss
 			TestTrue(Name + TEXT("the kick is accepted"), Mode->SetPiece->RequestKick(true, 0.7f));
 			RunUntil(5.f, Playing);
 			const FVector Went = Ball->GetVelocity().GetSafeNormal2D();

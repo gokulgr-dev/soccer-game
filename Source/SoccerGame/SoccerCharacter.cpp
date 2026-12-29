@@ -820,7 +820,8 @@ bool ASoccerCharacter::Shoot(float Charge, FVector AimDir)
 	}
 	KickTarget = nullptr;
 	const FVector Run = GetVelocity().Size2D() > 150.f ? GetVelocity() : GetActorForwardVector(); // now: in the swing he turns to the goal
-	const float Length = QueueKick([this, GoalLine = Goal->GetGoalTransform().GetLocation(), AimDir, Charge, Run]() // the actor itself stands a metre behind the line
+	const float RunShare = GetVelocity().Size2D() / FMath::Max(SprintSpeed, 1.f);
+	const float Length = QueueKick([this, GoalLine = Goal->GetGoalTransform().GetLocation(), AimDir, Charge, Run, RunShare]() // the actor itself stands a metre behind the line
 	{
 		const FVector From = GetBall()->GetActorLocation();
 		const float Gravity = -GetWorld()->GetGravityZ();
@@ -839,7 +840,18 @@ bool ASoccerCharacter::Shoot(float Charge, FVector AimDir)
 			KickCurl = Bent.bCrosses ? KickCurl : 0.f; // it hardly gets there
 			Velocity = Bent.bCrosses ? Velocity.RotateAngleAxis(FMath::FindDeltaAngleDegrees((Bent.Point - From).Rotation().Yaw, (Straight.Point - From).Rotation().Yaw), FVector::UpVector) : Aim;
 		}
-		UE_LOG(LogSoccerPlayer, Display, TEXT("Shot: %s charge %.2f, %.0f cm/s, curl %.2f"), *GetName(), Charge, Velocity.Size(), KickCurl);
+		float FoeDist = ShotError.PressureRange.Y;
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+		{
+			if (It->Team != Team && !It->bIsReferee && !It->IsDowned()) { FoeDist = FMath::Min(FoeDist, float(FVector::Dist2D(It->GetActorLocation(), GetActorLocation()))); }
+		}
+		const float Error = ShotError.Degrees(Charge, RunShare, Run, Velocity, FoeDist);
+		FRandomStream Dice(FMath::Rand());
+		Velocity = Misdirect(Velocity, Error, Dice);
+		const SoccerKeeper::FCrossing End = Crossing(GoalLine, FVector(From.X - GoalLine.X, 0.f, 0.f), KickCurl);
+		UE_LOG(LogSoccerPlayer, Display, TEXT("Shot: %s charge %.2f, %.0f cm/s, curl %.2f, %.0f cm out, opponent at %.0f, error %.1f degrees: %s"), *GetName(), Charge, Velocity.Size(), KickCurl,
+			FVector::Dist2D(From, GoalLine), FoeDist, Error, !End.bCrosses ? TEXT("never over the line") : FMath::Abs(End.Point.Y) > SoccerPitch::GoalHalfWidth - ASoccerGoal::BallRadius ? TEXT("wide")
+			: End.Point.Z > SoccerPitch::GoalHeight - ASoccerGoal::BallRadius ? TEXT("over") : TEXT("on target"));
 		return Velocity;
 	}, ShotMontage, ShotContactDelay, Goal->GetActorLocation() - GetActorLocation());
 	UE_LOG(LogSoccerPlayer, Display, TEXT("Shot: %s winds up, montage %.2fs"), *GetName(), Length);
@@ -1037,6 +1049,25 @@ float ASoccerCharacter::ComputePassSpeed(float Distance, float Base, float PerCm
 float ASoccerCharacter::ComputeCurl(const FVector& Run, const FVector& Shot, float PerSwing, float Max)
 {
 	return FMath::Clamp(float(FVector::CrossProduct(Run.GetSafeNormal2D(), Shot.GetSafeNormal2D()).Z) * PerSwing, -Max, Max);
+}
+
+float FShotError::Degrees(float Charge, float RunShare, const FVector& RunWay, const FVector& ShotWay, float FoeDist) const
+{
+	const float Power01 = FMath::Clamp(Charge, 0.f, 1.f);
+	const float Across01 = FMath::Clamp(1.f - float(FVector::DotProduct(RunWay.GetSafeNormal2D(), ShotWay.GetSafeNormal2D())), 0.f, 1.f);
+	const float Pressure01 = FMath::GetMappedRangeValueClamped(PressureRange, FVector2f(1.f, 0.f), FoeDist);
+	return Scale * (Calm + Power * FMath::Square(Power01) + Run * FMath::Clamp(RunShare, 0.f, 1.f) + Across * Across01 + Pressure * Pressure01);
+}
+
+FVector ASoccerCharacter::Misdirect(const FVector& Velocity, float Degrees, FRandomStream& Dice)
+{
+	// Two normal numbers from two even ones (Box-Muller): most shots go near the line, a few well beside it.
+	const float Off = Degrees * FMath::Min(FMath::Sqrt(-2.f * FMath::Loge(FMath::Max(1.f - Dice.FRand(), UE_SMALL_NUMBER))), 2.5f);
+	const float Which = Dice.FRand() * UE_TWO_PI;
+	FRotator Way = Velocity.Rotation();
+	Way.Yaw += Off * FMath::Cos(Which);
+	Way.Pitch = FMath::Max(Way.Pitch + Off * FMath::Sin(Which), 0.0);
+	return Way.Vector() * Velocity.Size();
 }
 
 FVector ASoccerCharacter::ComputeShotVelocity(const FVector& BallLocation, const FVector& GoalCentre, const FVector& AimDir, float Charge,
