@@ -18,6 +18,11 @@ bool FSoccerHUDMathTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Only the Ducks had it"), ASoccerHUD::PossessionShare(0.f, 12.f), 0.f);
 
 	TestTrue(TEXT("The two teams have different colours"), !ASoccerHUD::TeamColor(ETeam::Cat).Equals(ASoccerHUD::TeamColor(ETeam::Duck), 0.1f));
+
+	TestEqual(TEXT("Goal minute rounds up"), ASoccerHUD::FormatMatchMinute(64.f), FString(TEXT("2'")));
+	TestEqual(TEXT("A full minute is not yet the next one"), ASoccerHUD::FormatMatchMinute(60.f), FString(TEXT("1'")));
+	TestEqual(TEXT("First minute tick"), ASoccerHUD::FormatMatchMinute(5.f), FString(TEXT("1'")));
+	TestEqual(TEXT("Keeper label"), ASoccerHUD::PlayerLabel(EFormationRole::Keeper), FString(TEXT("KEEPER")));
 	return true;
 }
 

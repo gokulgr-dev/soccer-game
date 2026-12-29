@@ -95,6 +95,7 @@ void ASoccerPlayerController::SetConfrontationPrompts(bool bShow)
 	struct { bool bShow; } Params{ bShow };
 	PromptsWidget->ProcessEvent(Function, &Params);
 	if (PaceRows) { PaceRows->SetVisibility(bShow ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible); }
+	if (!bShow) { UpdateControlsPrompts(); }
 }
 
 void ASoccerPlayerController::AddPaceRows()
@@ -230,6 +231,7 @@ void ASoccerPlayerController::BeginPlay()
 				CardWidget = Widget;
 			}
 		}
+		UpdateControlsPrompts();
 	}
 
 	if (!MappingContext)
@@ -279,6 +281,8 @@ void ASoccerPlayerController::SetupInputComponent()
 	// Full-time screen: Enter or the gamepad's bottom face button plays again.
 	InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &ASoccerPlayerController::OnRematch);
 	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Bottom, IE_Pressed, this, &ASoccerPlayerController::OnRematch);
+	InputComponent->BindKey(ControlsHelpKey(), IE_Pressed, this, &ASoccerPlayerController::OnToggleControlsHelp);
+	InputComponent->BindKey(EKeys::Gamepad_Special_Left, IE_Pressed, this, &ASoccerPlayerController::OnToggleControlsHelp);
 }
 
 void ASoccerPlayerController::OnRematch()
@@ -396,6 +400,27 @@ void ASoccerPlayerController::OnLookStick(const FInputActionValue& Value)
 void ASoccerPlayerController::OnCamera(const FInputActionValue&)
 {
 	CVarSoccerCamera->Set(CVarSoccerCamera.GetValueOnGameThread() == 0 ? 1 : 0, ECVF_SetByConsole);
+}
+
+bool ASoccerPlayerController::ShouldShowControlsHelp() const
+{
+	return ShowsPrompts(bConfrontationPromptsShown, bControlsHelpPinned, ControlsPlaySeconds);
+}
+
+void ASoccerPlayerController::OnToggleControlsHelp()
+{
+	bControlsHelpPinned = !ShowsPrompts(false, bControlsHelpPinned, ControlsPlaySeconds);
+	ControlsPlaySeconds = 60.f; // the player has chosen, so the first minute's rule is over
+	UpdateControlsPrompts();
+}
+
+void ASoccerPlayerController::UpdateControlsPrompts()
+{
+	if (!PromptsWidget || GoalShot != EGoalShot::None || CardReferee.IsValid())
+	{
+		return;
+	}
+	PromptsWidget->SetRenderOpacity(ShouldShowControlsHelp() ? 1.f : 0.f);
 }
 
 void ASoccerPlayerController::OnMoveStopped(const FInputActionValue&)
@@ -1038,6 +1063,12 @@ void ASoccerPlayerController::PlayerTick(float DeltaTime)
 	{
 		SetConfrontationPrompts(bWindowOpen);
 	}
+	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
+	if (GS && (GS->MatchPhase == EMatchPhase::Playing || GS->MatchPhase == EMatchPhase::Kickoff))
+	{
+		ControlsPlaySeconds += DeltaTime;
+	}
+	UpdateControlsPrompts();
 	if (bDebugControls)
 	{
 		TickDebugControls(DeltaTime);
@@ -1791,8 +1822,8 @@ void ASoccerPlayerController::TickCardShots()
 		CardReferee = nullptr;
 		for (const TWeakObjectPtr<ASoccerCharacter>& Who : CardHidden) { if (Who.IsValid()) { Who->SetActorHiddenInGame(false); } }
 		CardHidden.Reset();
-		if (PromptsWidget) { PromptsWidget->SetRenderOpacity(1.f); }
 		if (CardWidget) { CardWidget->SetRenderTranslation(FVector2D::ZeroVector); }
+		UpdateControlsPrompts();
 		EndCinematic();
 		return;
 	}
@@ -1904,7 +1935,7 @@ void ASoccerPlayerController::EndGoalShots()
 		return;
 	}
 	GoalShot = EGoalShot::None;
-	if (PromptsWidget) { PromptsWidget->SetRenderOpacity(1.f); }
+	UpdateControlsPrompts();
 	UpdateCamera(0.f, true);
 	SetViewTarget(FollowCamera);
 	PlayerCameraManager->SetGameCameraCutThisFrame();
@@ -2069,7 +2100,7 @@ void ASoccerPlayerController::CheckScorerView(int32 Stage) const
 	const TArray<FVector> Others = GetOthers(Scorer);
 	const bool bClear = !SoccerGoalShots::CrossesGoal(Camera, HeadAt) && !SoccerGoalShots::IsBlockedByPlayer(Camera, HeadAt, Others, 30.f) && !SoccerGoalShots::IsBlockedByPlayer(Camera, WaistAt, Others, 30.f);
 	const float Light = FVector::DotProduct((Camera - HeadAt).GetSafeNormal2D(), SoccerGoalShots::FindSun(GetWorld())); // > 0: we look at the lit side
-	const bool bUnderPanel = Waist.X * 1920.f < 60.f + ASoccerHUD::GoalPanelWidth + 60.f && Waist.Y * 1080.f > 890.f;
+	const bool bUnderPanel = Waist.X * 1920.f < ASoccerHUD::SafeMargin + ASoccerHUD::GoalPanelWidth + 60.f && Waist.Y * 1080.f > 890.f;
 	const float Front = FVector::DotProduct((Camera - HeadAt).GetSafeNormal2D(), GM->Confrontation->GetCelebrationFacing()); // 1: from straight ahead of him
 	const bool bOk = bFramed && bClear && Front > 0.5f && !bUnderPanel && Light > 0.f && Tall > (Stage >= 7 ? 0.25f : 0.4f);
 	++DebugCutChecks;

@@ -365,6 +365,15 @@ public:
 	bool IsGoalViewOn() const { return GoalShot != EGoalShot::None; }
 	bool IsCardViewOn() const { return CardReferee.IsValid(); }
 
+	/** True while WBP_Prompts should be seen (first minute of play, toggled with H / View, or a red-card choice to make). */
+	bool ShouldShowControlsHelp() const;
+
+	/** The rule itself, for the test. The Argue / Shove prompts share the widget with the controls list, so they always show. */
+	static bool ShowsPrompts(bool bRedCardChoice, bool bPinned, float PlaySeconds) { return bRedCardChoice || bPinned || PlaySeconds < 60.f; }
+
+	/** Shows or hides the controls list. Not in IMC_Soccer, so it must not be a key that is (Tab switches player). */
+	static FKey ControlsHelpKey() { return EKeys::H; }
+
 	/** QA: ten shots at a keeper and two past him, each once he is back in his place, seen from beside his goal: SoccerDebugKeeper cat | duck. */
 	UFUNCTION(Exec)
 	void SoccerDebugKeeper(const FString& Side = TEXT("duck"));
@@ -402,6 +411,8 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void SetupInputComponent() override;
+	void OnToggleControlsHelp();
+	void UpdateControlsPrompts();
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void PlayerTick(float DeltaTime) override;
 
@@ -573,6 +584,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UUserWidget> PromptsWidget;
 	bool bConfrontationPromptsShown = false;
+	bool bControlsHelpPinned = false;
+	float ControlsPlaySeconds = 0.f;
 	float ShootPressTime = -1.f;
 
 	// SoccerDebugControls

@@ -32,8 +32,20 @@ public:
 	/** Share (0..1) of the held ball time that went to the Cats; 0.5 before anyone has held it. Pure, for the test. */
 	static float PossessionShare(float CatSeconds, float DuckSeconds);
 
+	/** Broadcast minute tick for a goal lower-third, e.g. 64.2 s elapsed -> "2'". Pure, for the test. */
+	static FString FormatMatchMinute(float ElapsedSeconds);
+
+	/** Short on-screen name from formation role. Pure, for the test. */
+	static FString PlayerLabel(EFormationRole Role);
+
 	/** Width of the GOAL! panel in the bottom left corner (1080p units), which the scorer's shot keeps clear of. */
 	static constexpr float GoalPanelWidth = 460.f;
+
+	/** TV-safe inset from the 1920x1080 design edges (overscan / Steam Deck). */
+	static constexpr float SafeMargin = 48.f;
+
+	/** The top of the foul and free kick chips, above the minimap, which stays on during a stoppage. */
+	static constexpr float ChipFromBottom = 300.f;
 
 private:
 	// ---- drawing helpers (all in 1080p units; S is the viewport scale) ----
@@ -46,7 +58,8 @@ private:
 	void DrawScoreboard(float Now);
 	void DrawMinimap();
 	void DrawControlledMarker(float Now);
-	void DrawBars();
+	void DrawOffScreenTeammates() const;
+	void DrawLiveStats() const;
 	void DrawGoalBanner(float Now);
 	void DrawReplay();
 	void DrawKickoff(float Now);
@@ -69,5 +82,6 @@ private:
 	float PhaseSince = 0.f;
 	float FirstDrawTime = -1.f;
 	float CatPossession = 0.f, DuckPossession = 0.f;
+	float GoalElapsed = 0.f; // s of play, both halves
 	float LastDrawTime = 0.f;
 };
