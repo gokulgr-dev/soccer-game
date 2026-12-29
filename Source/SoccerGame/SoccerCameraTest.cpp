@@ -3,6 +3,7 @@
 #include "AI/SoccerFormation.h"
 #include "SoccerGameState.h"
 #include "SoccerLighting.h"
+#include "Engine/Scene.h"
 #include "SoccerPlayerController.h"
 #include "Components/LightComponent.h"
 #include "Engine/DirectionalLight.h"
@@ -234,6 +235,18 @@ bool FSoccerCrowdSwitchTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("%s goes on for ever, in stereo"), Name), Wave && Wave->bLooping && Wave->NumChannels == 2);
 	}
 	Switch->SetWithCurrentPriority(Before);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerGradeTest, "SoccerGame.Camera.Grade",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerGradeTest::RunTest(const FString& Parameters)
+{
+	FPostProcessSettings S;
+	FSoccerLook().ApplyGradeTo(S);
+	TestTrue(TEXT("Gameplay grade does not override depth of field"), !S.bOverride_DepthOfFieldFstop && !S.bOverride_DepthOfFieldFocalDistance);
+	TestTrue(TEXT("Exposure is authored"), S.bOverride_AutoExposureBias);
 	return true;
 }
 
