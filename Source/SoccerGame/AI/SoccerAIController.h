@@ -86,11 +86,11 @@ public:
 
 	/** With time on the ball the carrier shoots once he gives the shot this chance (0..1) of a goal; until then he takes the ball nearer. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
-	float ShotChance = 0.35f;
+	float ShotChance = 0.45f;
 
 	/** The same with a man on him, long on the ball or right in front of the goal: now or never. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
-	float PressedShotChance = 0.25f;
+	float PressedShotChance = 0.27f;
 
 	/** The carrier passes when an opponent is this close (cm). A pass takes 0.35 s to leave the foot, and a man at full sprint covers 2 m in that time. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))

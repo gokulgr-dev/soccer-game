@@ -212,6 +212,9 @@ bool FSoccerAIChooseShotTest::RunTest(const FString& Parameters)
 			Powers.Add(Shot.Charge);
 		}
 		TestTrue(Name + TEXT("not one power for everything"), Powers.Num() > 1);
+		// Nine matches with the keeper judged only where the ball passes him: 28 goals expected, 5 scored, nearly all at power 0.6.
+		TestTrue(Name + TEXT("from 12 m only a hard shot gets there before the keeper"), Choose(1200.f).Charge > 0.7f);
+		TestTrue(Name + TEXT("from 16 m he is hardly beaten"), Choose(1600.f).Chance < 0.25f);
 
 		const float Calm = Choose(1200.f).Chance;
 		TestTrue(Name + TEXT("a tight angle is worse"), Choose(300.f, 1160.f).Chance < 0.6f * Calm);

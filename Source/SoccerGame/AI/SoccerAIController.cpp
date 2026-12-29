@@ -175,10 +175,11 @@ FShotChoice ASoccerAIController::ChooseShot(const ASoccerCharacter& Shooter, con
 			const FVector Dir = Way / Dist, ToKeeper = Keeper ? (*Keeper - From) * FVector(1.f, 1.f, 0.f) : FVector::ZeroVector;
 			if (const float Ahead = ToKeeper | Dir; Ahead > 0.f) // else there is none, or he is beaten
 			{
-				// How far he gets while the ball is on its way to him, against how far it passes from him. A guess: at the edge of his reach it is one in two.
-				const float Time = Ahead / FMath::Lerp(Shooter.ShotSpeedRange.X, Shooter.ShotSpeedRange.Y, Charge);
-				const float Reach = Usual->ArmReach + Usual->MaxDivePace * FMath::Max(Time - Usual->ReactionTime, 0.f);
-				Chance *= FMath::Clamp(0.5f + (FMath::Abs(float(FVector::CrossProduct(Dir, ToKeeper).Z)) - Reach) / 600.f, 0.05f, 0.95f);
+				// How far the ball stays out of his reach: where it passes him, and at the line, for he dives back as far as that. A guess: at the edge of his reach it is one in two.
+				const float Speed = FMath::Lerp(Shooter.ShotSpeedRange.X, Shooter.ShotSpeedRange.Y, Charge);
+				auto Spare = [&](float Gap, float Flight) { return FMath::Abs(Gap) - Usual->ArmReach - Usual->MaxDivePace * FMath::Max(Flight / Speed - Usual->ReactionTime, 0.f); };
+				const float Beats = FMath::Min(Spare(FVector::CrossProduct(Dir, ToKeeper).Z, Ahead), Spare(Corner.Y - Keeper->Y, Dist));
+				Chance *= FMath::Clamp(0.5f + Beats / 400.f, 0.05f, 0.95f);
 			}
 			if (Chance > Best.Chance)
 			{
