@@ -118,6 +118,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Keeper")
 	TObjectPtr<UAnimMontage> CatchMontage;
 
+	/** Off his feet with both hands over his head. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Keeper")
+	TObjectPtr<UAnimMontage> HighCatchMontage;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Keeper")
 	TObjectPtr<UAnimMontage> ScoopMontage;
 

@@ -20,6 +20,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "AI/SoccerAIController.h"
 #include "AI/SoccerFormation.h"
+#include "AI/SoccerKeeper.h"
 #include "TimerManager.h"
 #include "SoccerBall.h"
 #include "Components/StaticMeshComponent.h"
@@ -1141,7 +1142,7 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 	if (!Me || !Ball) { return; }
 	StageTime += DeltaTime;
 	const bool bDrill = FMath::Abs(StageKind) == 3, bReceive = FMath::Abs(StageKind) == 4;
-	if (StageTime > (bKeeper ? 47.f : (bDrill ? 11.7f : (bReceive ? 10.4f : 32.f)))) // ten shots, every move four times, one run through the drill, or three passes and a shot at him
+	if (StageTime > (bKeeper ? 900.f : (bDrill ? 11.7f : (bReceive ? 10.4f : 32.f)))) // twelve shots, every move four times, one run through the drill, or three passes and a shot at him
 	{
 		StageKind = StageKind < -2 ? -StageKind : 0;
 		StageStep = -1;
@@ -1155,15 +1156,28 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 	if (bKeeper)
 	{
 		const float End = Me->HomeLocation.X > 0.f ? 1.f : -1.f, GoalX = End * SoccerPitch::HalfLength;
-		const FVector Lens(GoalX - End * 800.f, -560.f, 190.f), Aim(GoalX - End * 170.f, 0.f, 95.f);
+		const FVector Lens(GoalX - End * 1150.f, -620.f, 230.f), Aim(GoalX - End * 170.f, 20.f, 90.f);
 		ParkedCamera = FTransform((Aim - Lens).Rotation(), Lens);
 		static const FVector Shots[] = { { 0.f, 40.f, 1300.f }, { 60.f, 130.f, 1700.f }, { 170.f, 40.f, 1500.f }, { -170.f, 110.f, 1500.f }, { 250.f, 60.f, 1700.f },
-			{ -250.f, 60.f, 1700.f }, { 290.f, 180.f, 1900.f }, { -290.f, 180.f, 1900.f }, { 30.f, 190.f, 1700.f }, { -40.f, 25.f, 900.f } }; // aside, high, cm/s
-		constexpr float Gap = 4.5f;
-		const int32 Step = FMath::FloorToInt(StageTime / Gap);
-		if (Step == StageStep || Step >= UE_ARRAY_COUNT(Shots)) { return; }
-		StageStep = Step;
-		const FVector From(GoalX - End * 1600.f, 150.f, SoccerPitch::BallRestZ), To(GoalX, Shots[Step].X, Shots[Step].Y);
+			{ -250.f, 60.f, 1700.f }, { 290.f, 180.f, 1900.f }, { -290.f, 180.f, 1900.f }, { 30.f, 190.f, 1700.f }, { -40.f, 25.f, 900.f }, { 325.f, 170.f, 3200.f }, { -325.f, 60.f, 3200.f } }; // aside, high, cm/s
+		// The save, getting up and his throw first. Then the ball lies on its spot until he is back in his place and looks at it.
+		if (StageStep >= 0 && (StageTime < 4.f || (Me->HasBall() && StageTime < 9.f))) { return; }
+		if (StageStep + 1 >= UE_ARRAY_COUNT(Shots)) { StageTime = 1000.f; return; }
+		const float Out = StageStep + 1 < 10 ? 1600.f : 1080.f; // the last two from close in, out of his reach: for the net
+		const FVector From(GoalX - End * Out, 0.f, SoccerPitch::BallRestZ);
+		const FVector Off = (SoccerKeeper::Spot(From, GoalX) - Me->GetActorLocation()) * FVector(1.f, 1.f, 0.f);
+		const bool bSet = Off.Size() < 60.f && FVector::DotProduct(Me->GetActorForwardVector(), (From - Me->GetActorLocation()).GetSafeNormal2D()) > 0.98f;
+		StageSet = bSet ? StageSet + DeltaTime : 0.f;
+		if (StageSet < 0.7f && StageTime < 16.f)
+		{
+			Ball->Release();
+			Ball->SetActorLocation(From, false, nullptr, ETeleportType::TeleportPhysics);
+			Ball->Mesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
+			return;
+		}
+		const int32 Step = ++StageStep;
+		StageTime = StageSet = 0.f;
+		const FVector To(GoalX, Shots[Step].X, Shots[Step].Y);
 		const float Flight = FVector::Dist2D(From, To) / Shots[Step].Z, Gravity = -GetWorld()->GetGravityZ();
 		Ball->Release();
 		Ball->SetActorLocation(From, false, nullptr, ETeleportType::TeleportPhysics);

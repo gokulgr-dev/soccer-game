@@ -108,6 +108,8 @@ private:
 	void CheckGoal(const ASoccerBall& Ball);
 	/** Hides the art map's net and puts NetMesh in its place. False until the art level is in. */
 	bool TakeOverNet();
+	/** Puts the advertising boards that stand inside the net behind it. */
+	void ClearNet();
 	void UpdateNetMaterial();
 
 	UPROPERTY(Transient)

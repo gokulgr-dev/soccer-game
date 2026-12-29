@@ -19,7 +19,8 @@ MESH = {"Cat": ("/Game/Cat_Mdl/2N/body_lod0", 2.2), "Duck": ("/Game/MetaHumans/D
 MOVES = {
     "dive_left_montage": ("GK_DiveLeft", "GK_DiveSave", "stretch"),
     "dive_right_montage": ("GK_DiveRight", "GK_DiveSave2", "stretch"),
-    "catch_montage": ("GK_Catch", "GK_Catch", "close"),
+    "catch_montage": ("GK_ChestCatch", "GK_Catch2", "high"),  # not GK_Catch: that one folds forward onto the ball
+    "high_catch_montage": ("GK_HighCatch", "GK_Catch4", "high"),
     "scoop_montage": ("GK_Scoop", "GK_Scoop", "low"),
     "throw_montage": ("GK_Throw", "GK_Throw", "fast"),
 }
@@ -88,8 +89,8 @@ def contact(rows, how):
         return max(early, key=lambda r: abs(mid(r)[1] - r[3][1]))[0]
     if how == "low":
         return min(early, key=lambda r: mid(r)[2])[0]
-    if how == "close":  # the hands come together in front of him
-        return min(early, key=lambda r: dist(r[1], r[2]) - 0.5 * (mid(r)[0] - r[3][0]))[0]
+    if how == "high":
+        return max(early, key=lambda r: mid(r)[2])[0]
     speed = [(dist([p - h for p, h in zip(b[2], b[3])], [p - h for p, h in zip(a[2], a[3])]), b[0]) for a, b in zip(early, early[1:])]
     return max(speed)[1] - 0.1  # it leaves the hand on the way up to that, not after
 

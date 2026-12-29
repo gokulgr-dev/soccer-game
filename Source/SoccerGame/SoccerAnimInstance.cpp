@@ -210,7 +210,11 @@ bool FSoccerAnimInstanceProxy::Evaluate(FPoseContext& Output)
 	{
 		const FVector Hips = BonePosition(Output, TEXT("pelvis")), Left = BonePosition(Output, TEXT("upperarm_l")), RightArm = BonePosition(Output, TEXT("upperarm_r"));
 		const FVector Chest = (Left + RightArm) * 0.5f, Right = (RightArm - Left).GetSafeNormal(), Down = (Hips - Chest).GetSafeNormal();
-		const FVector Centre = bHolding ? ASoccerCharacter::ComputeHoldPoint(Hips, Left, RightArm, UnitsPerCm) : HandPoint;
+		FVector Centre = bHolding ? ASoccerCharacter::ComputeHoldPoint(Hips, Left, RightArm, UnitsPerCm) : HandPoint;
+		if (bHolding)
+		{
+			Centre.Z = FMath::Max(Centre.Z, 25.0 * UnitsPerCm); // lying on it: the ball stays above the grass (GetHoldPoint), so the hands do too
+		}
 		// One wrist each side of the ball, on the keeper's side of it, so the palms close on it.
 		const FVector Back = (Chest - Centre).GetSafeNormal() * (bHolding ? 4.f : 20.f) * UnitsPerCm, Apart = Right * (bHolding ? 23.f : 13.f) * UnitsPerCm;
 		ReachLimb(Output, TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l"), Centre + Back - Apart, (Down - Right) * 30.f * UnitsPerCm, Hands);

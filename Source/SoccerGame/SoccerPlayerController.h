@@ -365,7 +365,7 @@ public:
 	bool IsGoalViewOn() const { return GoalShot != EGoalShot::None; }
 	bool IsCardViewOn() const { return CardReferee.IsValid(); }
 
-	/** QA: ten shots at a keeper, one every 4.5 s, seen from beside his goal: SoccerDebugKeeper cat | duck. */
+	/** QA: ten shots at a keeper and two past him, each once he is back in his place, seen from beside his goal: SoccerDebugKeeper cat | duck. */
 	UFUNCTION(Exec)
 	void SoccerDebugKeeper(const FString& Side = TEXT("duck"));
 
@@ -488,7 +488,7 @@ private:
 	// QA stages
 	void TickDebugStage(float DeltaTime);
 	int32 StageKind = 0, StageStep = -1; // 1 = keeper, 2 = skills, 3 = drill
-	float StageTime = 0.f;
+	float StageTime = 0.f, StageSet = 0.f; // StageSet: how long the keeper has stood ready for the next shot
 	TWeakObjectPtr<ASoccerCharacter> StageActor;
 	/** Straight back to the camera behind the player, already in place: no blend, so it never flies through a body. */
 	void EndGoalShots();
