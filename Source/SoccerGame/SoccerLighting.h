@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+class ADirectionalLight;
 class UWorld;
 
 /**
@@ -12,10 +13,10 @@ struct FSoccerLook
 {
 	static const FName Tag; // on the actors Apply spawns
 
-	float Sun = 10.f;           // lux
+	float Sun = 8.f;            // lux
 	float SunKelvin = 5200.f;
-	float Sky = 1.7f;           // sky light: the captured sky alone leaves every back turned to the sun nearly black
-	float Fill = 1.3f;          // lux of a cool, shadowless light from opposite the sun, for shape on the shaded side
+	float Sky = 2.5f;           // sky light: the captured sky alone leaves every back turned to the sun nearly black
+	float Fill = 4.f;           // lux of a cool, shadowless light from opposite the sun: the stadium roof puts half the pitch in shade, and play must be easy to follow there
 	float Contact = 0.04f;      // contact shadow length (share of the screen): feet and ball sit on the grass
 	float Exposure = 0.85f;     // stops; 1 is what the level had. The Cats' white suits were burnt out
 	float Shoulder = 0.32f;     // film curve: how softly highlights roll off
@@ -24,6 +25,9 @@ struct FSoccerLook
 	float Occlusion = 0.6f;     // ambient occlusion in creases and under bodies
 	float Vignette = 0.3f;
 	float Bloom = 0.35f;
+
+	/** The level's own sun: not our fill light, and not the moon a night match would use. Null in a test world. */
+	static ADirectionalLight* FindSun(const UWorld* World);
 
 	/** Applies it. Returns false if the level has no sun (a test world). */
 	bool Apply(UWorld* World) const;

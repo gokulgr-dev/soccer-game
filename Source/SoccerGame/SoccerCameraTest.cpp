@@ -1,7 +1,15 @@
 #include "Camera/SoccerCrowdManager.h"
 #include "Camera/SoccerCrowdSection.h"
 #include "AI/SoccerFormation.h"
+#include "SoccerGameState.h"
+#include "SoccerLighting.h"
 #include "SoccerPlayerController.h"
+#include "Components/LightComponent.h"
+#include "Engine/DirectionalLight.h"
+#include "Sound/SoundWave.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationCommon.h"
@@ -54,6 +62,9 @@ bool FSoccerCrowdMoodTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Whistle: every stand idle"), M[i], ECrowdMood::Idle);
 	}
 
+	TestEqual(TEXT("Ball in midfield: a calm crowd"), ASoccerCrowdManager::Excitement(FVector::ZeroVector), 0.f);
+	TestEqual(TEXT("Ball in front of the -X goal: a loud one"), ASoccerCrowdManager::Excitement(FVector(-HL + 500.f, 100.f, 0.f)), 1.f);
+	TestTrue(TEXT("Ball in the corner: in between"), FMath::IsWithin(ASoccerCrowdManager::Excitement(FVector(HL, SoccerPitch::HalfWidth, 0.f)), 0.05f, 0.5f));
 	TestEqual(TEXT("Nearest stand to the +X line"), ASoccerCrowdManager::NearestStand(FVector(HL - 10.f, 0.f, 0.f)), EStand::East);
 	TestEqual(TEXT("Nearest stand to the -Y line"), ASoccerCrowdManager::NearestStand(FVector(0.f, -SoccerPitch::HalfWidth + 10.f, 0.f)), EStand::South);
 	return true;
@@ -192,8 +203,64 @@ bool FSoccerCrowdSwitchTest::RunTest(const FString& Parameters)
 		if (!TestTrue(TEXT("world starts"), World.CreateTestWorld(EWorldType::Game) && World.BeginPlayInTestWorld())) { break; }
 		const ASoccerCrowdSection* Stand = World.GetTestWorld()->SpawnActor<ASoccerCrowdSection>();
 		TestEqual(TEXT("The stand is hidden exactly when the crowd is off"), Stand->IsHidden(), On == 0);
+
+		// The bowl of L_Match_Art: a plain actor with one instanced mesh, a fan behind the +X goal and one behind the -X goal.
+		AActor* Holder = World.GetTestWorld()->SpawnActor<AStaticMeshActor>();
+		UHierarchicalInstancedStaticMeshComponent* Bowl = NewObject<UHierarchicalInstancedStaticMeshComponent>(Holder);
+		Bowl->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Crowd/Dude/SM_DudeFan.SM_DudeFan")));
+		Bowl->SetNumCustomDataFloats(6);
+		Bowl->RegisterComponent();
+		Holder->AddInstanceComponent(Bowl);
+		Bowl->AddInstance(FTransform(FVector(SoccerPitch::HalfLength + 600.f, 0.f, 90.f)), true);
+		Bowl->AddInstance(FTransform(FVector(-SoccerPitch::HalfLength - 600.f, 0.f, 90.f)), true);
+		const int32 Sat = ASoccerCrowdSection::ClipFor(ECrowdMood::Idle, 0);
+		Bowl->SetCustomDataValue(0, 3, float(Sat), false);
+		ASoccerCrowdManager* Manager = World.GetTestWorld()->SpawnActor<ASoccerCrowdManager>();
+		TestEqual(TEXT("So is the bowl"), Bowl->bHiddenInGame != 0, On == 0);
+		ASoccerGameState* GS = World.GetTestWorld()->GetGameState<ASoccerGameState>();
+		if (!TestNotNull(TEXT("a match state"), GS)) { break; }
+		GS->OnMatchEvent.Broadcast(EMatchEvent::Goal, FVector(SoccerPitch::HalfLength, 0.f, 50.f));
+		TestEqual(TEXT("Cat goal: the Cat end cheers"), int32(Bowl->PerInstanceSMCustomData[3]), ASoccerCrowdSection::ClipFor(ECrowdMood::Cheer, 0));
+		TestEqual(TEXT("they come out of the clip they were in"), int32(Bowl->PerInstanceSMCustomData[2]), Sat);
+		TestTrue(TEXT("within a second"), FMath::IsWithin(Bowl->PerInstanceSMCustomData[1], World.GetTestWorld()->GetTimeSeconds(), World.GetTestWorld()->GetTimeSeconds() + 1.f));
+		TestEqual(TEXT("Cat goal: the Duck end boos"), int32(Bowl->PerInstanceSMCustomData[9]), int32(ASoccerCrowdSection::Boo));
+		for (float Time = 0.f; Time < Manager->MoodHoldSeconds + 0.3f; Time += 0.1f) { World.TickTestWorld(0.1f); }
+		TestEqual(TEXT("and later they sit again"), int32(Bowl->PerInstanceSMCustomData[3]), Sat);
+	}
+	TestEqual(TEXT("The game is played with a crowd"), Before, 1);
+	for (const TCHAR* Name : { TEXT("SW_CrowdCalm"), TEXT("SW_CrowdAttack") })
+	{
+		const USoundWave* Wave = LoadObject<USoundWave>(nullptr, *FString::Printf(TEXT("/Game/Audio/Waves/%s.%s"), Name, Name));
+		TestTrue(FString::Printf(TEXT("%s goes on for ever, in stereo"), Name), Wave && Wave->bLooping && Wave->NumChannels == 2);
 	}
 	Switch->SetWithCurrentPriority(Before);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerSunTest, "SoccerGame.Camera.Sun",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// The map has a moon for night matches as well: it must never be taken for the sun.
+bool FSoccerSunTest::RunTest(const FString& Parameters)
+{
+	for (const bool bMoonFirst : { true, false })
+	{
+		FTestWorldWrapper World;
+		if (!TestTrue(TEXT("world"), World.CreateTestWorld(EWorldType::Game))) { return false; }
+		ADirectionalLight* Lights[2] = { World.GetTestWorld()->SpawnActor<ADirectionalLight>(), World.GetTestWorld()->SpawnActor<ADirectionalLight>() };
+		ADirectionalLight* Moon = Lights[bMoonFirst ? 0 : 1];
+		ADirectionalLight* Sun = Lights[bMoonFirst ? 1 : 0];
+		for (ADirectionalLight* Light : Lights) { Light->SetMobility(EComponentMobility::Movable); }
+		Moon->GetLightComponent()->SetIntensity(0.f);
+		Sun->GetLightComponent()->SetIntensity(3.f);
+		for (int32 Match = 0; Match < 2; ++Match) // a rematch applies the light again
+		{
+			TestTrue(TEXT("the level has a sun"), FSoccerLook().Apply(World.GetTestWorld()));
+			TestTrue(TEXT("it is the sun"), FSoccerLook::FindSun(World.GetTestWorld()) == Sun);
+			TestEqual(TEXT("it got the light"), Sun->GetLightComponent()->Intensity, FSoccerLook().Sun);
+			TestEqual(TEXT("the moon stays dark"), Moon->GetLightComponent()->Intensity, 0.f);
+		}
+	}
 	return true;
 }
 #endif
