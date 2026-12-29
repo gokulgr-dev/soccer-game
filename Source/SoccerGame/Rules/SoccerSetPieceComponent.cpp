@@ -976,7 +976,7 @@ void USoccerSetPieceComponent::EndPlay(const EEndPlayReason::Type Reason)
 FVector USoccerSetPieceComponent::GetMarkerDirection(float Charge) const
 {
 	const ASoccerGoal* Attacked = Charge > 0.f && Taker.IsValid() ? Taker->GetAttackedGoal() : nullptr;
-	return Attacked ? ASoccerCharacter::ComputeShotVelocity(Foul.Spot, Attacked->GetActorLocation(), AimDir, Charge,
+	return Attacked ? ASoccerCharacter::ComputeShotVelocity(Foul.Spot, Attacked->GetGoalTransform().GetLocation(), AimDir, Charge,
 		Taker->ShotCornerOffset, Taker->ShotSpeedRange, Taker->ShotHeightRange, -GetWorld()->GetGravityZ()).GetSafeNormal2D() : AimDir;
 }
 
@@ -989,7 +989,7 @@ bool USoccerSetPieceComponent::IsAimOffGoal() const
 	}
 	auto OffCorner = [this, Attacked](float Side)
 	{
-		const FVector Corner = Attacked->GetActorLocation() + FVector(0.f, Side * Taker->ShotCornerOffset, 0.f);
+		const FVector Corner = Attacked->GetGoalTransform().GetLocation() + FVector(0.f, Side * Taker->ShotCornerOffset, 0.f);
 		return FMath::FindDeltaAngleDegrees(AimDir.Rotation().Yaw, (Corner - Foul.Spot).Rotation().Yaw);
 	};
 	return OffCorner(-1.f) * OffCorner(1.f) > 0.0; // both corners on the same side of the aim

@@ -1,9 +1,11 @@
 #include "SoccerBall.h"
 #include "SoccerGameMode.h"
+#include "AI/SoccerAIController.h"
 #include "AI/SoccerFormation.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMeshActor.h"
+#include "EngineUtils.h"
 #include "Misc/AutomationTest.h"
 #include "SoccerCharacter.h"
 #include "SoccerGameState.h"
@@ -369,6 +371,101 @@ bool FSoccerBallCurlTest::RunTest(const FString& Parameters)
 
 			TestTrue(Name + TEXT("it comes to the corner he aimed at"), Way.Last().X >= SoccerPitch::HalfLength - 60.f && FMath::Abs(End.Y - Corner.Y) < 40.f);
 		}
+	}
+	return true;
+}
+
+// The goal actors of L_Match stand at X = +-3200, a metre behind the line they guard. Shots were aimed there, so they crossed the line beside the corner: short of it from the middle, wide of it from the wing.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerShotAimTest, "SoccerGame.Ball.ShotAim",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerShotAimTest::RunTest(const FString& Parameters)
+{
+	// Seen by the attacker: how far the run-up starts from the goal line, how far to his right, and which corner (+1 = his right).
+	struct FCase { const TCHAR* Name; float Out, Right, Corner, Charge; bool bTight = false; }; // tight: the target is further in than the corner
+	const FCase Cases[] = {
+		{ TEXT("central, 22 m, right corner"), 2200.f, 0.f, 1.f, 0.8f }, { TEXT("central, 15 m, left corner"), 1500.f, 0.f, -1.f, 0.5f }, { TEXT("central, 10 m, right corner"), 1000.f, 0.f, 1.f, 1.f },
+		{ TEXT("left, 17 m, near post"), 1700.f, -900.f, -1.f, 0.8f }, { TEXT("left, 17 m, far post"), 1700.f, -900.f, 1.f, 0.8f },
+		{ TEXT("left wing, 19 m, near post"), 1900.f, -1400.f, -1.f, 0.6f }, { TEXT("left wing, 21 m, far post"), 2100.f, -1300.f, 1.f, 1.f },
+		{ TEXT("right, 17 m, near post"), 1700.f, 900.f, 1.f, 0.4f }, { TEXT("right, 17 m, far post"), 1700.f, 900.f, -1.f, 0.8f },
+		{ TEXT("right wing, 19 m, near post"), 1900.f, 1400.f, 1.f, 1.f }, { TEXT("right wing, 21 m, far post"), 2100.f, 1300.f, -1.f, 0.6f },
+		{ TEXT("right of the box, 12 m, near post"), 1200.f, 600.f, 1.f, 0.3f },
+		{ TEXT("right wing, tight, near post"), 750.f, 1400.f, 1.f, 0.8f, true }, { TEXT("right wing, tight, far post"), 1000.f, 1400.f, -1.f, 0.8f, true }, { TEXT("central, point-blank"), 400.f, 0.f, -1.f, 0.8f, true } };
+	for (const int32 Fps : { 60, 30 })
+	{
+		for (const float End : { 1.f, -1.f })
+		{
+			for (const FCase& Case : Cases)
+			{
+				const FString Name = FString::Printf(TEXT("%s, attacking %sX, %d fps: "), Case.Name, End > 0.f ? TEXT("+") : TEXT("-"), Fps);
+				FBallWorld World;
+				if (!World.Start(*this, TEXT("Cat"))) { return false; }
+				World.StartRun(Fps);
+				World.Wrapper.GetTestWorld()->SpawnActor<ASoccerGoal>(ASoccerGoal::StaticClass(), FTransform(FVector(End * 3200.f, 0.f, 122.f)))->ScoringTeam = World.Player->Team; // as in L_Match
+				const FVector Start(End * (SoccerPitch::HalfLength - Case.Out), End * Case.Right, 0.f), Run(End, 0.f, 0.f);
+				World.Ball->Release();
+				World.Player->SetActorLocationAndRotation(FVector(Start.X, Start.Y, World.Player->GetActorLocation().Z), Run.Rotation(), false, nullptr, ETeleportType::TeleportPhysics);
+				World.Ball->SetActorLocation(Start + Run * 60.f + FVector(0.f, 0.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+				World.Ball->AttachToDribbler(World.Player);
+				auto Step = [&]() { World.Player->AddMovementInput(Run, 1.f); World.Wrapper.TickTestWorld(1.f / Fps); };
+				for (int32 i = 0; i < Fps / 3; ++i) { Step(); }
+				const FVector Corner(End * SoccerPitch::HalfLength, End * Case.Corner * World.Player->ShotCornerOffset, 0.f);
+				TestTrue(Name + TEXT("he shoots"), World.Player->Shoot(Case.Charge, Corner - World.Player->GetActorLocation()));
+				for (int32 i = 0; i < 2 * Fps && World.Player->HasBall(); ++i) { Step(); }
+				const FVector From = World.Ball->GetActorLocation();
+				float Target = Corner.Y;
+				if (Case.bTight)
+				{
+					const FVector Way = ASoccerCharacter::ComputeShotVelocity(From, FVector(Corner.X, 0.f, 0.f), Corner - From, Case.Charge, World.Player->ShotCornerOffset, World.Player->ShotSpeedRange, World.Player->ShotHeightRange, 980.f);
+					Target = From.Y + Way.Y / Way.X * (Corner.X - From.X);
+					TestTrue(FString::Printf(TEXT("%sthe target is further in than the corner (%.0f)"), *Name, Target), FMath::Abs(Target) < World.Player->ShotCornerOffset - 5.f);
+				}
+				FVector Before = From, After = From;
+				for (int32 i = 0; i < 3 * Fps && After.X * End < SoccerPitch::HalfLength; ++i)
+				{
+					Before = After;
+					World.Wrapper.TickTestWorld(1.f / Fps);
+					After = World.Ball->GetActorLocation();
+				}
+				if (!TestTrue(Name + TEXT("it gets to the goal line"), After.X * End >= SoccerPitch::HalfLength && After.X != Before.X)) { continue; }
+				const FVector AtLine = FMath::Lerp(Before, After, (End * SoccerPitch::HalfLength - Before.X) / (After.X - Before.X));
+				const float Miss = AtLine.Y - Target;
+				AddInfo(FString::Printf(TEXT("%sfrom %.0f %.0f, crosses the line at %.0f, aimed at %.0f, off by %.1f cm, %.0f cm high"), *Name, From.X, From.Y, AtLine.Y, Target, Miss, AtLine.Z));
+				TestTrue(FString::Printf(TEXT("%sit crosses the goal line within 15 cm of its target (%.1f)"), *Name, Miss), FMath::Abs(Miss) <= 15.f);
+				TestTrue(FString::Printf(TEXT("%sand under the bar (%.0f)"), *Name, AtLine.Z), AtLine.Z < SoccerPitch::GoalHeight - ASoccerGoal::BallRadius);
+			}
+		}
+	}
+	return true;
+}
+
+// The AI counts its shooting distance from the goal line too, not from the actor a metre behind it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerAIShootRangeTest, "SoccerGame.AI.ShootRange",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerAIShootRangeTest::RunTest(const FString& Parameters)
+{
+	for (const float End : { 1.f, -1.f })
+	{
+		const FString Name = FString::Printf(TEXT("attacking %sX: "), End > 0.f ? TEXT("+") : TEXT("-"));
+		FBallWorld World;
+		if (!World.Start(*this, TEXT("Cat"))) { return false; }
+		World.StartRun(60);
+		UWorld* W = World.Wrapper.GetTestWorld();
+		W->SpawnActor<ASoccerGoal>(ASoccerGoal::StaticClass(), FTransform(FVector(End * 3200.f, 0.f, 122.f)))->ScoringTeam = World.Player->Team;
+		if (ASoccerGameState* GS = W->GetGameState<ASoccerGameState>()) { GS->SetMatchPhase(EMatchPhase::Playing); }
+		for (TActorIterator<ASoccerCharacter> It(W); It; ++It) { if (*It != World.Player) { It->Destroy(); } } // nobody to pass to: all he can do is shoot
+		World.Player->DetachFromControllerPendingDestroy(); // a plain AAIController
+		World.Player->AIControllerClass = ASoccerAIController::StaticClass();
+		World.Player->SpawnDefaultController();
+		World.Ball->Release();
+		World.Player->SetActorLocationAndRotation(FVector(End * (SoccerPitch::HalfLength - 2150.f), 0.f, World.Player->GetActorLocation().Z), FRotator(0.f, End > 0.f ? 0.f : 180.f, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+		World.Ball->SetActorLocation(World.Player->GetActorLocation() * FVector(1.f, 1.f, 0.f) + FVector(End * 60.f, 0.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+		World.Ball->AttachToDribbler(World.Player);
+		for (int32 i = 0; i < 240 && !World.Player->IsKickPending(); ++i) { World.Wrapper.TickTestWorld(1.f / 60.f); }
+		const float Left = SoccerPitch::HalfLength - World.Player->GetActorLocation().X * End;
+		TestTrue(Name + TEXT("he shoots"), World.Player->IsKickPending());
+		TestTrue(FString::Printf(TEXT("%sfrom 20 m of the line (%.0f cm)"), *Name, Left), Left > 1940.f && Left <= 2000.f);
 	}
 	return true;
 }

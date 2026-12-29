@@ -1,5 +1,7 @@
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
+#include "SoccerGoal.h"
+#include "AI/SoccerFormation.h"
 #include "SoccerPlayerController.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
@@ -92,6 +94,33 @@ bool FSoccerShotVelocityTest::RunTest(const FString& Parameters)
 	const float T = (5250.f - 3250.f) / Hard.X;
 	const float ZAtLine = 11.f + Hard.Z * T - 0.5f * G * T * T;
 	TestTrue(FString::Printf(TEXT("Full-power shot is under the bar at the line (%.0f cm)"), ZAtLine), ZAtLine > 0.f && ZAtLine < 244.f);
+
+	// From everywhere near the goal, point-blank and tight angles too, the whole ball passes between the posts (12 cm deep, from the line back).
+	constexpr float Post = SoccerPitch::GoalHalfWidth, Radius = ASoccerGoal::BallRadius;
+	for (const float End : { 1.f, -1.f })
+	{
+		for (const float Out : { -20.f, 0.f, 20.f, 60.f, 120.f, 200.f, 350.f, 600.f, 1000.f })
+		{
+			for (float Y = -1400.f; Y <= 1400.f; Y += 100.f)
+			{
+				if (FMath::Abs(Y) > Post && Post * Out < 40.f * FMath::Abs(Y)) { continue; } // beside the goal: there is no way in
+				for (const float Corner : { -300.f, 300.f })
+				{
+					const FVector From(End * (SoccerPitch::HalfLength - Out), Y, Radius), Line(End * SoccerPitch::HalfLength, 0.f, 0.f);
+					const FVector V = ASoccerCharacter::ComputeShotVelocity(From, Line, Line + FVector(End * 25.f, Corner, 0.f) - From, 0.8f, 300.f, Speed, Height, G);
+					const FString At = FString::Printf(TEXT("%.0f cm out, Y %.0f, corner %.0f, end %.0f"), Out, Y, Corner, End);
+					if (!TestTrue(TEXT("The shot goes at the goal: ") + At, V.X * End > 0.f)) { continue; }
+					const FVector2D Start(-Out, Y), Way = FVector2D(V.X * End, V.Y).GetSafeNormal(); // X = 0 on the line, + behind it
+					double Room = Post - FMath::Abs(Y + Way.Y / Way.X * (Out + Radius)); // wholly over the line
+					for (const FVector2D& Edge : { FVector2D(0.f, Post), FVector2D(12.f, Post), FVector2D(0.f, -Post), FVector2D(12.f, -Post) })
+					{
+						Room = FMath::Min(Room, FVector2D::Distance(Edge, Start + Way * FMath::Clamp((Edge - Start) | Way, 0.0, (Out + Radius) / Way.X)) - Radius); // up to the goal
+					}
+					TestTrue(FString::Printf(TEXT("The ball passes inside the posts (%.0f cm to spare): %s"), Room, *At), Room > 0.f);
+				}
+			}
+		}
+	}
 	return true;
 }
 

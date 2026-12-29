@@ -424,7 +424,7 @@ public:
 	static float ComputePassSpeed(float Distance, float Base, float PerCm, const FVector2f& Range);
 	/** Curl (rad/s, + = right) of a shot struck in the direction Shot by a man running along Run: the way his leg swings across. */
 	static float ComputeCurl(const FVector& Run, const FVector& Shot, float PerSwing, float Max);
-	/** Launch velocity from BallLocation to the goal corner (GoalCentre +-CornerOffset in Y) nearest AimDir, ignoring drag. */
+	/** Launch velocity from BallLocation to the goal corner (GoalCentre, on the goal line, +-CornerOffset in Y) nearest AimDir, ignoring drag. Further in than the corner from a tight angle. */
 	static FVector ComputeShotVelocity(const FVector& BallLocation, const FVector& GoalCentre, const FVector& AimDir, float Charge,
 		float CornerOffset, const FVector2f& SpeedRange, const FVector2f& HeightRange, float Gravity);
 
