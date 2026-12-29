@@ -126,6 +126,7 @@ bool FSoccerKeeperSavesTest::RunTest(const FString& Side)
 	const FShot Shots[] = { { 1300.f, 0.f, 40.f, 1300.f }, { 1300.f, 40.f, 130.f, 1800.f }, { 1600.f, 30.f, 190.f, 1700.f }, { 1500.f, 150.f, 40.f, 1500.f }, { 1500.f, -150.f, 100.f, 1500.f }, { 1500.f, 240.f, 60.f, 1700.f },
 		{ 1500.f, -240.f, 60.f, 1700.f }, { 1700.f, 300.f, 180.f, 2000.f }, { 1700.f, -300.f, 180.f, 2000.f }, { 1080.f, 330.f, 60.f, 3000.f }, { 1080.f, -330.f, 60.f, 3000.f } };
 	int32 Saved = 0, Held = 0, Rockets = 0;
+	float HandUp[2] = { 0.f, 0.f }; // how high his upper hand is at the high wide ones: [0] to Y > 0, [1] to Y < 0
 	for (int32 i = 0; i < UE_ARRAY_COUNT(Shots); ++i)
 	{
 		const FShot& Shot = Shots[i];
@@ -168,6 +169,10 @@ bool FSoccerKeeperSavesTest::RunTest(const FString& Side)
 		const float Across = FMath::Abs(FVector::DotProduct(Gone, FVector::CrossProduct(FVector::UpVector, Toward))), Forward = FVector::DotProduct(Gone, Toward);
 		AddInfo(Name + FString::Printf(TEXT("he went %.0f across and %.0f forward"), Across, Forward));
 		const bool bSave = Ball->LastToucher == Keeper;
+		if (FMath::Abs(Shot.Y) == 300.f)
+		{
+			HandUp[Shot.Y < 0.f] = FMath::Max(Body->GetBoneLocation(TEXT("hand_l")).Z, Body->GetBoneLocation(TEXT("hand_r")).Z);
+		}
 		if (Shot.Speed < 3000.f)
 		{
 			TestTrue(Name + TEXT("one he can reach does not get past"), bSave);
@@ -204,6 +209,8 @@ bool FSoccerKeeperSavesTest::RunTest(const FString& Side)
 	}
 	AddInfo(FString::Printf(TEXT("%s keeper: %d of %d saved, %d held"), *Side, Saved, int32(UE_ARRAY_COUNT(Shots)), Held));
 	TestTrue(TEXT("he holds some"), Held >= 2);
+	TestTrue(FString::Printf(TEXT("he reaches as high to one side as to the other (%.0f and %.0f)"), HandUp[0], HandUp[1]), FMath::Abs(HandUp[0] - HandUp[1]) < 5.f);
+	AddInfo(FString::Printf(TEXT("%s keeper: upper hand %.0f and %.0f high"), *Side, HandUp[0], HandUp[1]));
 	TestTrue(TEXT("a rocket into the corner from close in still goes in"), Rockets >= 1);
 
 	// A human in his place: the ball stays in his hands in the box only, and not for ever.
