@@ -41,6 +41,14 @@ bool FSoccerPromptLabelsTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
+
+	for (const FEnhancedActionKeyMapping& Mapping : IMC->GetMappings())
+	{
+		TestTrue(TEXT("The help key does nothing else: ") + Mapping.Key.ToString(), Mapping.Key != ASoccerPlayerController::ControlsHelpKey() && Mapping.Key != EKeys::Gamepad_Special_Left);
+	}
+	TestTrue(TEXT("The controls show in the first minute"), ASoccerPlayerController::ShowsPrompts(false, false, 10.f));
+	TestFalse(TEXT("and are gone after it"), ASoccerPlayerController::ShowsPrompts(false, false, 61.f));
+	TestTrue(TEXT("A red card's choices show even then"), ASoccerPlayerController::ShowsPrompts(true, false, 61.f));
 	auto Label = [IMC](const UInputAction* Action, bool bGamepad) { return ASoccerPlayerController::GetPromptLabel(IMC, Action, bGamepad).ToString(); };
 	TestEqual(TEXT("Argue, keyboard"), Label(Pass, false), TEXT("E"));
 	TestEqual(TEXT("Argue, gamepad"), Label(Pass, true), TEXT("A"));

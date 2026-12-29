@@ -48,8 +48,7 @@ float ASoccerHUD::PossessionShare(float CatSeconds, float DuckSeconds)
 
 FString ASoccerHUD::FormatMatchMinute(float ElapsedSeconds)
 {
-	const int32 Whole = FMath::Max(0, FMath::CeilToInt(ElapsedSeconds));
-	return FString::Printf(TEXT("%d'"), FMath::Max(1, Whole / 60));
+	return FString::Printf(TEXT("%d'"), FMath::Max(1, FMath::CeilToInt(ElapsedSeconds / 60.f)));
 }
 
 FString ASoccerHUD::PlayerLabel(EFormationRole Role)
@@ -153,17 +152,18 @@ void ASoccerHUD::Track(float Now, float DeltaTime)
 	}
 	const ASoccerGameMode* GM = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
 	const float HalfLength = GM ? GM->HalfLengthSeconds : 180.f;
+	const float Elapsed = HalfLength * (GS->bSidesSwapped ? 2.f : 1.f) - GS->MatchTime; // the clock counts down in each half
 	if (GS->CatsScore > LastCats)
 	{
 		CatScoreFlash = GoalTime = Now;
 		GoalTeam = ETeam::Cat;
-		GoalElapsedInHalf = HalfLength - GS->MatchTime;
+		GoalElapsed = Elapsed;
 	}
 	if (GS->DucksScore > LastDucks)
 	{
 		DuckScoreFlash = GoalTime = Now;
 		GoalTeam = ETeam::Duck;
-		GoalElapsedInHalf = HalfLength - GS->MatchTime;
+		GoalElapsed = Elapsed;
 	}
 	LastCats = GS->CatsScore;
 	LastDucks = GS->DucksScore;
@@ -374,7 +374,8 @@ void ASoccerHUD::DrawOffScreenTeammates() const
 		return;
 	}
 	const float DH = Canvas->ClipY / S;
-	constexpr float MinX = SafeMargin, MaxX = 1920.f - SafeMargin, MinY = 120.f, MaxY = 1080.f - SafeMargin;
+	constexpr float MinX = SafeMargin, MaxX = 1920.f - SafeMargin, MinY = 120.f;
+	const float MaxY = DH - SafeMargin; // DH is more than 1080 on a 16:10 screen
 	const FVector2D Centre(960.f, DH * 0.5f);
 	auto Edge = [&](FVector2D Dir) -> FVector2D
 	{
@@ -395,7 +396,7 @@ void ASoccerHUD::DrawOffScreenTeammates() const
 
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		if (It->bIsReferee || It->Team != Me->Team || *It == Me || It->FormationRole == EFormationRole::Keeper)
+		if (It->bIsReferee || It->Team != Me->Team || *It == Me || (It->FormationRole == EFormationRole::Keeper && *It != PC->GetSwitchTarget()))
 		{
 			continue;
 		}
@@ -430,6 +431,11 @@ void ASoccerHUD::DrawLiveStats() const
 	if (!GS || GS->MatchPhase != EMatchPhase::Playing || CatPossession + DuckPossession < 2.f)
 	{
 		return;
+	}
+	const ASoccerPlayerController* PC = Cast<ASoccerPlayerController>(GetOwningPlayerController());
+	if (PC && PC->ShouldShowControlsHelp())
+	{
+		return; // the controls list is in this corner
 	}
 	const float DH = Canvas->ClipY / S;
 	const float Share = PossessionShare(CatPossession, DuckPossession);
@@ -516,8 +522,7 @@ void ASoccerHUD::DrawFoul(float Now)
 	{
 		const ASoccerCharacter* Taker = GM->SetPiece->GetTaker();
 		const FLinearColor Col = Taker ? TeamColor(Taker->Team) : White;
-		const float DH = Canvas->ClipY / S;
-		const float Y = DH - 168.f;
+		const float Y = Canvas->ClipY / S - ChipFromBottom;
 		Slab(SafeMargin, Y, 360.f, 52.f, 14.f, Ink, Ink);
 		Slab(SafeMargin, Y, 360.f, 4.f, 14.f, Col, Col);
 		Label(TEXT("FREE KICK"), SafeMargin + 180.f, Y + 10.f, 28.f, White, 1, false);
@@ -544,8 +549,7 @@ void ASoccerHUD::DrawFoul(float Now)
 	const float In = EaseOut((Now - PhaseSince) / 0.25f);
 	const float Pulse = 0.75f + 0.25f * FMath::Sin(Now * 8.f);
 	const FLinearColor Warn(1.f, 0.78f, 0.1f);
-	const float DH = Canvas->ClipY / S;
-	const float Y = DH - 168.f;
+	const float Y = Canvas->ClipY / S - ChipFromBottom;
 	const float W = 400.f * In;
 	Slab(SafeMargin, Y, W, 52.f, 14.f, WithAlpha(Warn, 0.95f * Pulse), WithAlpha(Scaled(Warn, 0.6f), 0.95f * Pulse));
 	if (In > 0.9f)
@@ -614,7 +618,7 @@ void ASoccerHUD::DrawGoalBanner(float Now)
 	Slab(X, Y, GoalPanelWidth, 88.f, 24.f, WithAlpha(Scaled(Col, 1.05f), 0.97f), WithAlpha(Scaled(Col, 0.55f), 0.97f));
 	Slab(X, Y, GoalPanelWidth, 4.f, 24.f, FLinearColor(1.f, 1.f, 1.f, 0.6f), FLinearColor(1.f, 1.f, 1.f, 0.1f));
 	Label(TEXT("GOAL!"), X + 40.f, Y + 6.f, 78.f, White, 0);
-	Label(FormatMatchMinute(GoalElapsedInHalf), X + GoalPanelWidth - 42.f, Y + 18.f, 34.f, White, 2);
+	Label(FormatMatchMinute(GoalElapsed), X + GoalPanelWidth - 42.f, Y + 18.f, 34.f, White, 2);
 	Slab(X, Y + 92.f, GoalPanelWidth, 48.f, 11.f, InkTop, Ink);
 	const FString Who = GoalTeam == ETeam::Cat ? TEXT("CATSTANBUL") : TEXT("DUBLIN DUCKS");
 	const ASoccerCharacter* Scorer = GM->LastScorer.Get();

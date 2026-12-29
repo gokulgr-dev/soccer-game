@@ -281,7 +281,7 @@ void ASoccerPlayerController::SetupInputComponent()
 	// Full-time screen: Enter or the gamepad's bottom face button plays again.
 	InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &ASoccerPlayerController::OnRematch);
 	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Bottom, IE_Pressed, this, &ASoccerPlayerController::OnRematch);
-	InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &ASoccerPlayerController::OnToggleControlsHelp);
+	InputComponent->BindKey(ControlsHelpKey(), IE_Pressed, this, &ASoccerPlayerController::OnToggleControlsHelp);
 	InputComponent->BindKey(EKeys::Gamepad_Special_Left, IE_Pressed, this, &ASoccerPlayerController::OnToggleControlsHelp);
 }
 
@@ -404,18 +404,19 @@ void ASoccerPlayerController::OnCamera(const FInputActionValue&)
 
 bool ASoccerPlayerController::ShouldShowControlsHelp() const
 {
-	return bControlsHelpPinned || ControlsPlaySeconds < 60.f;
+	return ShowsPrompts(bConfrontationPromptsShown, bControlsHelpPinned, ControlsPlaySeconds);
 }
 
 void ASoccerPlayerController::OnToggleControlsHelp()
 {
-	bControlsHelpPinned = !bControlsHelpPinned;
+	bControlsHelpPinned = !ShowsPrompts(false, bControlsHelpPinned, ControlsPlaySeconds);
+	ControlsPlaySeconds = 60.f; // the player has chosen, so the first minute's rule is over
 	UpdateControlsPrompts();
 }
 
 void ASoccerPlayerController::UpdateControlsPrompts()
 {
-	if (!PromptsWidget || bConfrontationPromptsShown || GoalShot != EGoalShot::None || CardReferee.IsValid())
+	if (!PromptsWidget || GoalShot != EGoalShot::None || CardReferee.IsValid())
 	{
 		return;
 	}

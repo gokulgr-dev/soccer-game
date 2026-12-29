@@ -44,6 +44,9 @@ public:
 	/** TV-safe inset from the 1920x1080 design edges (overscan / Steam Deck). */
 	static constexpr float SafeMargin = 48.f;
 
+	/** The top of the foul and free kick chips, above the minimap, which stays on during a stoppage. */
+	static constexpr float ChipFromBottom = 300.f;
+
 private:
 	// ---- drawing helpers (all in 1080p units; S is the viewport scale) ----
 	void Quad(FVector2D A, FVector2D B, FVector2D C, FVector2D D, FLinearColor CA, FLinearColor CB, FLinearColor CC, FLinearColor CD) const;
@@ -79,6 +82,6 @@ private:
 	float PhaseSince = 0.f;
 	float FirstDrawTime = -1.f;
 	float CatPossession = 0.f, DuckPossession = 0.f;
-	float GoalElapsedInHalf = 0.f;
+	float GoalElapsed = 0.f; // s of play, both halves
 	float LastDrawTime = 0.f;
 };
