@@ -717,8 +717,11 @@ void ASoccerAIController::ActCarry(ASoccerCharacter& Me)
 	}
 
 	// A shot needs room to swing: not with an opponent at his feet, unless the goal is right there.
-	if (!bBuildUp && GoalDist <= ShootRange && (FoeDist > 120.f || GoalDist < 600.f) && FVector::DotProduct(Me.GetActorForwardVector(), Dir) > 0.7f
-		&& (GoalDist < 800.f || LaneGap(At, Goal->GetActorLocation(), FoesAt) > 100.f) && Me.Shoot(0.8f, Dir))
+	// It is judged to the goal line. He runs at the actor, a metre behind it, so he carries on into the goal.
+	const FVector GoalLine = Goal->GetGoalTransform().GetLocation(), ShotDir = (GoalLine - At).GetSafeNormal2D();
+	const float ShotDist = FVector::Dist2D(GoalLine, At);
+	if (!bBuildUp && ShotDist <= ShootRange && (FoeDist > 120.f || ShotDist < 600.f) && FVector::DotProduct(Me.GetActorForwardVector(), ShotDir) > 0.7f
+		&& (ShotDist < 800.f || LaneGap(At, GoalLine, FoesAt) > 100.f) && Me.Shoot(0.8f, ShotDir))
 	{
 		return;
 	}

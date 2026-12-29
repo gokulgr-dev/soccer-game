@@ -9,6 +9,7 @@
 #include "Animation/AnimMontage.h"
 #include "AnimationRuntime.h"
 #include "SoccerAnimNotifies.h"
+#include "AI/SoccerFormation.h"
 #include "AI/SoccerKeeper.h"
 #include "SoccerBall.h"
 #include "SoccerGoal.h"
@@ -819,11 +820,11 @@ bool ASoccerCharacter::Shoot(float Charge, FVector AimDir)
 	}
 	KickTarget = nullptr;
 	const FVector Run = GetVelocity().Size2D() > 150.f ? GetVelocity() : GetActorForwardVector(); // now: in the swing he turns to the goal
-	const float Length = QueueKick([this, GoalLocation = Goal->GetActorLocation(), AimDir, Charge, Run]()
+	const float Length = QueueKick([this, GoalLine = Goal->GetGoalTransform().GetLocation(), AimDir, Charge, Run]() // the actor itself stands a metre behind the line
 	{
 		const FVector From = GetBall()->GetActorLocation();
 		const float Gravity = -GetWorld()->GetGravityZ();
-		FVector Velocity = ComputeShotVelocity(From, GoalLocation, AimDir, Charge, ShotCornerOffset, ShotSpeedRange, ShotHeightRange, Gravity);
+		FVector Velocity = ComputeShotVelocity(From, GoalLine, AimDir, Charge, ShotCornerOffset, ShotSpeedRange, ShotHeightRange, Gravity);
 		KickCurl = ComputeCurl(Run, Velocity, ShotCurl, ASoccerBall::MaxCurl);
 		// It starts off beside the corner by as much as it will bend. Measured square to the shot: along the goal line a shot from the wing would be put wide.
 		const FVector Aim = Velocity;
@@ -831,7 +832,7 @@ bool ASoccerCharacter::Shoot(float Charge, FVector AimDir)
 		{
 			return SoccerKeeper::PredictCrossing(From, Velocity, Plane, Facing, GetBall()->Mesh->GetLinearDamping(), Gravity, 3.f, Curl);
 		};
-		const SoccerKeeper::FCrossing Straight = Crossing(GoalLocation, FVector(From.X - GoalLocation.X, 0.f, 0.f), 0.f);
+		const SoccerKeeper::FCrossing Straight = Crossing(GoalLine, FVector(From.X - GoalLine.X, 0.f, 0.f), 0.f);
 		for (int32 i = 0; i < 2 && KickCurl != 0.f; ++i) // the second time for what the first turn changed
 		{
 			const SoccerKeeper::FCrossing Bent = Straight.bCrosses ? Crossing(Straight.Point, From - Straight.Point, KickCurl) : Straight;
@@ -1049,6 +1050,14 @@ FVector ASoccerCharacter::ComputeShotVelocity(const FVector& BallLocation, const
 	const float DotLeft = FVector::DotProduct(Aim, (Left - BallLocation).GetSafeNormal2D());
 	const float DotRight = FVector::DotProduct(Aim, (Right - BallLocation).GetSafeNormal2D());
 	FVector Target = DotRight > DotLeft ? Right : Left;
+	// Past about 56 degrees off straight (tight angles, point-blank) the ball needs more room beside the post, which is 12 cm deep: bring the target in until
+	// a straight shot passes. Curl is not in this sum: a bent one can still touch the post.
+	const float End = GoalCentre.X < 0.f ? -1.f : 1.f;
+	const float Ahead = FMath::Max((GoalCentre.X - BallLocation.X) * End, ASoccerGoal::BallRadius); // a ball on the line still goes forward
+	const float Room = (ASoccerGoal::BallRadius + 12.f) * FMath::Sqrt(1.f + FMath::Square((Target.Y - BallLocation.Y) / Ahead));
+	const float Widest = FMath::Clamp(SoccerPitch::GoalHalfWidth - Room, 0.f, CornerOffset);
+	Target.X = BallLocation.X + End * Ahead;
+	Target.Y = GoalCentre.Y + FMath::Clamp(Target.Y - GoalCentre.Y, -Widest, Widest);
 	Target.Z = FMath::Lerp(HeightRange.X, HeightRange.Y, Charge);
 
 	const float Speed = FMath::Lerp(SpeedRange.X, SpeedRange.Y, Charge);
