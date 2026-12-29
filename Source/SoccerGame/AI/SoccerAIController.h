@@ -22,6 +22,14 @@ enum class EAIState : uint8
 	Cover
 };
 
+/** A shot as the carrier weighs it up. */
+struct FShotChoice
+{
+	FVector Aim = FVector::ZeroVector; // at the corner: along the goal line, to its side
+	float Charge = 0.f;
+	float Chance = 0.f; // of a goal, his own guess, 0..1
+};
+
 /** Everything ChooseState needs, so the decision table can be tested without a world. */
 struct FAIContext
 {
@@ -75,6 +83,14 @@ public:
 	/** The carrier shoots from this far (cm) when facing the goal with no opponent in the way of the ball. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
 	float ShootRange = 2000.f;
+
+	/** With time on the ball the carrier shoots once he gives the shot this chance (0..1) of a goal; until then he takes the ball nearer. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
+	float ShotChance = 0.35f;
+
+	/** The same with a man on him, long on the ball or right in front of the goal: now or never. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
+	float PressedShotChance = 0.25f;
 
 	/** The carrier passes when an opponent is this close (cm). A pass takes 0.35 s to leave the foot, and a man at full sprint covers 2 m in that time. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
@@ -180,6 +196,11 @@ public:
 	static bool IsOpen(const FVector& From, const FVector& Mate, const TArray<FVector>& Foes);
 	/** The team-mate worth a pass: open, at least MinGain (cm) further up the pitch. INDEX_NONE if nobody is. */
 	static int32 ChoosePass(const FVector& From, float AttackSign, const TArray<FVector>& Mates, const TArray<FVector>& Foes, float MinGain);
+	/**
+	 * The best shot from here: either corner, four powers. Chance = on target by the shooter's own ShotError, times past the keeper, and 0 with an outfield opponent (Foes) in the lane.
+	 * Keeper is where he stands, null = nobody in goal. Run, RunShare and FoeDist as in FShotError::Degrees.
+	 */
+	static FShotChoice ChooseShot(const ASoccerCharacter& Shooter, const FVector& From, const FVector& GoalLine, const FVector* Keeper, const TArray<FVector>& Foes, const FVector& Run, float RunShare, float FoeDist);
 	/** The place with the most room and the clearest lane from the carrier. Current (or INDEX_NONE) gets a head start, so nobody dithers between two. */
 	static int32 ChooseSupportSpot(const FVector& Carrier, const TArray<FVector>& Spots, const TArray<FVector>& Foes, const TArray<FVector>& Mates, int32 Current);
 

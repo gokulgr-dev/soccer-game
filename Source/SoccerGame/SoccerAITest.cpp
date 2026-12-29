@@ -1,6 +1,8 @@
 #include "AI/SoccerAIController.h"
 #include "AI/SoccerFormation.h"
+#include "AI/SoccerKeeper.h"
 #include "Misc/AutomationTest.h"
+#include "SoccerCharacter.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -171,6 +173,65 @@ bool FSoccerAIChaseTest::RunTest(const FString& Parameters)
 	// A tie must have exactly one winner, whichever side asks.
 	TestTrue(TEXT("Tie: lower name wins"), ASoccerAIController::WinsChase(100.f, TEXT("A"), 100.f, TEXT("B")));
 	TestFalse(TEXT("Tie: higher name loses"), ASoccerAIController::WinsChase(100.f, TEXT("B"), 100.f, TEXT("A")));
+	return true;
+}
+
+// Issue 24: the AI shot from 20 m, always at 0.8 and never with a look at the keeper.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerAIChooseShotTest, "SoccerGame.AI.ChooseShot",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerAIChooseShotTest::RunTest(const FString& Parameters)
+{
+	const ASoccerCharacter& Me = *GetDefault<ASoccerCharacter>();
+	for (const float End : { 1.f, -1.f })
+	{
+		const FString Name = FString::Printf(TEXT("attacking %sX: "), End > 0.f ? TEXT("+") : TEXT("-"));
+		const FVector Line(End * SoccerPitch::HalfLength, 0.f, 0.f), Ahead(End, 0.f, 0.f);
+		auto From = [&](float Out, float Aside) { return FVector(End * (SoccerPitch::HalfLength - Out), Aside, SoccerPitch::BallRestZ); };
+		// A jog at the goal, nobody near, the keeper where he would stand; KeeperAside moves him off it.
+		auto Choose = [&](float Out, float Aside = 0.f, float KeeperAside = 0.f, const TArray<FVector>& Foes = {}, float RunShare = 0.6f, float FoeDist = 1000.f)
+		{
+			const FVector Keeper = SoccerKeeper::Spot(From(Out, Aside), Line.X) + FVector(0.f, KeeperAside, 0.f);
+			return ASoccerAIController::ChooseShot(Me, From(Out, Aside), Line, &Keeper, Foes, Ahead, RunShare, FoeDist);
+		};
+		TestTrue(Name + TEXT("keeper off to +Y: the other corner"), Choose(1200.f, 0.f, 120.f).Aim.Y < -100.f);
+		TestTrue(Name + TEXT("keeper off to -Y: the other corner"), Choose(1200.f, 0.f, -120.f).Aim.Y > 100.f);
+		const FVector InLane = FMath::Lerp(From(1200.f, 0.f), Line + FVector(0.f, -300.f, 0.f), 0.5f);
+		TestTrue(Name + TEXT("a man in that lane: not there"), Choose(1200.f, 0.f, 120.f, { InLane }).Aim.Y > 100.f);
+		const FVector InOther = FMath::Lerp(From(1200.f, 0.f), Line + FVector(0.f, 300.f, 0.f), 0.5f);
+		TestEqual(Name + TEXT("both lanes shut: no shot"), Choose(1200.f, 0.f, 0.f, { InLane, InOther }).Chance, 0.f);
+
+		TSet<float> Powers;
+		float Last = 1.f;
+		for (float Out = 400.f; Out <= 2000.f; Out += 200.f)
+		{
+			const FShotChoice Shot = Choose(Out);
+			AddInfo(FString::Printf(TEXT("%s%.0f m out: chance %.2f at power %.1f; sprinting with a man on him %.2f"), *Name, Out / 100.f, Shot.Chance, Shot.Charge, Choose(Out, 0.f, 0.f, {}, 1.f, 150.f).Chance));
+			TestTrue(Name + FString::Printf(TEXT("%.0f m out is no better than nearer"), Out / 100.f), Shot.Chance > 0.f && Shot.Chance <= Last + 0.02f); // level right in front, where the keeper comes out to him
+			Last = Shot.Chance;
+			Powers.Add(Shot.Charge);
+		}
+		TestTrue(Name + TEXT("not one power for everything"), Powers.Num() > 1);
+
+		const float Calm = Choose(1200.f).Chance;
+		TestTrue(Name + TEXT("a tight angle is worse"), Choose(300.f, 1160.f).Chance < 0.6f * Calm);
+		TestTrue(Name + TEXT("at a sprint worse"), Choose(1200.f, 0.f, 0.f, {}, 1.f).Chance < Calm);
+		TestTrue(Name + TEXT("with a man on him worse"), Choose(1200.f, 0.f, 0.f, {}, 0.6f, 100.f).Chance < Calm);
+		const FVector Set = SoccerKeeper::Spot(From(1200.f, 0.f), Line.X);
+		TestTrue(Name + TEXT("across his run worse"), ASoccerAIController::ChooseShot(Me, From(1200.f, 0.f), Line, &Set, {}, FVector::RightVector, 0.6f, 1000.f).Chance < Calm);
+		// Cutting in, the ball is 3 m further on when the foot meets it: still the corner he looked at.
+		const FVector Wide = From(900.f, 850.f), WideKeeper = SoccerKeeper::Spot(Wide, Line.X), Later = From(655.f, 678.f);
+		for (const float Shut : { -300.f, 300.f })
+		{
+			const FShotChoice Cut = ASoccerAIController::ChooseShot(Me, Wide, Line, &WideKeeper, { FMath::Lerp(Wide, Line + FVector(0.f, Shut, 0.f), 0.5f) + FVector(0.f, Shut * 0.1f, 0.f) }, Ahead, 0.6f, 1000.f);
+			const FVector Struck = ASoccerCharacter::ComputeShotVelocity(Later, Line, Cut.Aim, Cut.Charge, Me.ShotCornerOffset, Me.ShotSpeedRange, Me.ShotHeightRange, 980.f);
+			const float Lands = Later.Y + Struck.Y * (Line.X - Later.X) / Struck.X;
+			TestTrue(Name + FString::Printf(TEXT("%+.0f shut: struck at the corner he chose (%.0f, lands %.0f)"), Shut, Cut.Aim.Y, Lands), Cut.Chance > 0.f && Cut.Aim.Y * Shut < 0.f && Lands * Cut.Aim.Y > 0.f);
+		}
+		const FVector Beaten = From(1350.f, 0.f);
+		TestEqual(Name + TEXT("a beaten keeper is no keeper"), ASoccerAIController::ChooseShot(Me, From(1200.f, 0.f), Line, &Beaten, {}, Ahead, 0.6f, 1000.f).Chance, ASoccerAIController::ChooseShot(Me, From(1200.f, 0.f), Line, nullptr, {}, Ahead, 0.6f, 1000.f).Chance);
+		TestTrue(Name + TEXT("an empty goal is better"), ASoccerAIController::ChooseShot(Me, From(1200.f, 0.f), Line, nullptr, {}, Ahead, 0.6f, 1000.f).Chance > Calm);
+	}
 	return true;
 }
 
