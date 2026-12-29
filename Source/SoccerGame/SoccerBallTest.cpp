@@ -2,6 +2,7 @@
 #include "SoccerGameMode.h"
 #include "AI/SoccerAIController.h"
 #include "AI/SoccerFormation.h"
+#include "AI/SoccerKeeper.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMeshActor.h"
@@ -349,6 +350,7 @@ bool FSoccerBallCurlTest::RunTest(const FString& Parameters)
 			auto Step = [&]() { World.Player->AddMovementInput(Run, 1.f); World.Wrapper.TickTestWorld(1.f / Fps); };
 			for (int32 i = 0; i < Fps / 2; ++i) { Step(); }
 			const FVector Corner(SoccerPitch::HalfLength, Case.AimY * World.Player->ShotCornerOffset, 0.f);
+			World.Player->ShotError.Scale = 0.f; // this is about the aim
 			TestTrue(Name + TEXT("he shoots"), World.Player->Shoot(Case.Charge, Corner - World.Player->GetActorLocation()));
 			for (int32 i = 0; i < 2 * Fps && World.Player->HasBall(); ++i) { Step(); }
 			TArray<FVector> Way = { World.Ball->GetActorLocation() };
@@ -410,6 +412,7 @@ bool FSoccerShotAimTest::RunTest(const FString& Parameters)
 				auto Step = [&]() { World.Player->AddMovementInput(Run, 1.f); World.Wrapper.TickTestWorld(1.f / Fps); };
 				for (int32 i = 0; i < Fps / 3; ++i) { Step(); }
 				const FVector Corner(End * SoccerPitch::HalfLength, End * Case.Corner * World.Player->ShotCornerOffset, 0.f);
+				World.Player->ShotError.Scale = 0.f; // this is about the aim
 				TestTrue(Name + TEXT("he shoots"), World.Player->Shoot(Case.Charge, Corner - World.Player->GetActorLocation()));
 				for (int32 i = 0; i < 2 * Fps && World.Player->HasBall(); ++i) { Step(); }
 				const FVector From = World.Ball->GetActorLocation();
@@ -467,6 +470,123 @@ bool FSoccerAIShootRangeTest::RunTest(const FString& Parameters)
 		TestTrue(Name + TEXT("he shoots"), World.Player->IsKickPending());
 		TestTrue(FString::Printf(TEXT("%sfrom 20 m of the line (%.0f cm)"), *Name, Left), Left > 1940.f && Left <= 2000.f);
 	}
+	return true;
+}
+
+// Issue 22: no shot ever missed. How often one does now, over the game's own flight sum.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerShotErrorTest, "SoccerGame.Ball.ShotError",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerShotErrorTest::RunTest(const FString& Parameters)
+{
+	const ASoccerCharacter* Me = GetDefault<ASoccerCharacter>();
+	const FShotError& Error = Me->ShotError;
+	const FVector Ahead = FVector::ForwardVector;
+	const float Calm = Error.Degrees(0.5f, 0.f, Ahead, Ahead, 1000.f);
+	TestTrue(TEXT("a calm shot is not perfect either"), Calm > 0.f);
+	TestTrue(TEXT("more power, less sure"), Error.Degrees(1.f, 0.f, Ahead, Ahead, 1000.f) > Calm);
+	TestTrue(TEXT("at a sprint, less sure"), Error.Degrees(0.5f, 1.f, Ahead, Ahead, 1000.f) > Calm);
+	TestTrue(TEXT("across his run, less sure"), Error.Degrees(0.5f, 0.f, FVector::RightVector, Ahead, 1000.f) > Calm);
+	TestTrue(TEXT("with a man on him, less sure"), Error.Degrees(0.5f, 0.f, Ahead, Ahead, 100.f) > Error.Degrees(0.5f, 0.f, Ahead, Ahead, 180.f) && Error.Degrees(0.5f, 0.f, Ahead, Ahead, 180.f) > Calm);
+	TestEqual(TEXT("a man 3 m off is no bother"), Error.Degrees(0.5f, 0.f, Ahead, Ahead, 300.f), Calm);
+	TestEqual(TEXT("charge over full counts as full"), Error.Degrees(3.f, 0.f, Ahead, Ahead, 1000.f), Error.Degrees(1.f, 0.f, Ahead, Ahead, 1000.f));
+	FShotError Exact = Error;
+	Exact.Scale = 0.f;
+	TestEqual(TEXT("scale 0 is exact"), Exact.Degrees(1.f, 1.f, FVector::RightVector, Ahead, 0.f), 0.f);
+
+	struct FCase { const TCHAR* Name; float Out, Right, Charge, RunShare, Turn, FoeDist; FVector2f OnTarget; }; // Turn: degrees between his run and the shot; OnTarget: per cent
+	for (const FCase& Case : { FCase{ TEXT("calm, 11 m, half power"), 1100.f, 0.f, 0.5f, 0.3f, 0.f, 1000.f, FVector2f(85.f, 99.f) },
+		FCase{ TEXT("the AI's usual one, 18 m, man at 2 m"), 1800.f, 300.f, 0.8f, 0.9f, 18.f, 200.f, FVector2f(45.f, 70.f) },
+		FCase{ TEXT("rushed, 20 m, full power, man on him"), 2000.f, 300.f, 1.f, 1.f, 53.f, 90.f, FVector2f(25.f, 45.f) } })
+	{
+		for (const float End : { 1.f, -1.f })
+		{
+			FRandomStream Dice(22);
+			const FVector Line(End * SoccerPitch::HalfLength, 0.f, 0.f), From(End * (SoccerPitch::HalfLength - Case.Out), End * Case.Right, SoccerPitch::BallRestZ);
+			const FVector Straight = ASoccerCharacter::ComputeShotVelocity(From, Line, Line + FVector(0.f, End * 300.f, 0.f) - From, Case.Charge, Me->ShotCornerOffset, Me->ShotSpeedRange, Me->ShotHeightRange, 980.f);
+			const float Degrees = Error.Degrees(Case.Charge, Case.RunShare, Straight.RotateAngleAxis(Case.Turn, FVector::UpVector), Straight, Case.FoeDist);
+			constexpr int32 Shots = 2000;
+			int32 On = 0, Wide = 0, Over = 0;
+			float Turned = 0.f;
+			bool bSameSpeed = true, bUpward = true;
+			for (int32 i = 0; i < Shots; ++i)
+			{
+				const FVector V = ASoccerCharacter::Misdirect(Straight, Degrees, Dice);
+				Turned = FMath::Max(Turned, float(FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(V.GetSafeNormal() | Straight.GetSafeNormal(), -1.0, 1.0)))));
+				bSameSpeed &= FMath::IsNearlyEqual(V.Size(), Straight.Size(), 1.0);
+				bUpward &= V.Z >= -0.1;
+				const SoccerKeeper::FCrossing At = SoccerKeeper::PredictCrossing(From, V, Line, FVector(-End, 0.f, 0.f), 0.4f, 980.f, 3.f);
+				if (!At.bCrosses || FMath::Abs(At.Point.Y) > SoccerPitch::GoalHalfWidth - ASoccerGoal::BallRadius) { ++Wide; }
+				else if (At.Point.Z > SoccerPitch::GoalHeight - ASoccerGoal::BallRadius) { ++Over; }
+				else { ++On; }
+			}
+			const float Share = 100.f * On / Shots;
+			const FString Name = FString::Printf(TEXT("%s, attacking %sX: "), Case.Name, End > 0.f ? TEXT("+") : TEXT("-"));
+			AddInfo(FString::Printf(TEXT("%serror %.2f degrees, on target %.0f%%, wide %.0f%%, over %.0f%%, at most %.1f degrees off"), *Name, Degrees, Share, 100.f * Wide / Shots, 100.f * Over / Shots, Turned));
+			TestTrue(FString::Printf(TEXT("%son target %.0f%%, wanted %.0f to %.0f"), *Name, Share, Case.OnTarget.X, Case.OnTarget.Y), Share >= Case.OnTarget.X && Share <= Case.OnTarget.Y);
+			TestTrue(Name + TEXT("no wild ones"), Turned <= 2.5f * Degrees + 0.1f);
+			TestTrue(Name + TEXT("as hard as before, and never into the grass"), bSameSpeed && bUpward);
+		}
+	}
+	return true;
+}
+
+// The same in a world: the shots of a man with an opponent on him spread wider than those he takes in peace.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerShotPressureTest, "SoccerGame.Ball.ShotPressure",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerShotPressureTest::RunTest(const FString& Parameters)
+{
+	enum class EBeside { Opponent, Mate, Referee };
+	auto Spread = [this](const TCHAR* Name, float At, float Scale, bool bSprints = false, EBeside Who = EBeside::Opponent)
+	{
+		FBallWorld World; // a new match each time: 24 shots are a fifth of a half
+		if (!World.Start(*this, TEXT("Cat"))) { return -1.f; }
+		World.StartRun(60);
+		UWorld* W = World.Wrapper.GetTestWorld();
+		for (TActorIterator<ASoccerCharacter> It(W); It; ++It) { if (*It != World.Player) { It->Destroy(); } }
+		W->SpawnActor<ASoccerGoal>(ASoccerGoal::StaticClass(), FTransform(FVector(3200.f, 0.f, 122.f)))->ScoringTeam = World.Player->Team;
+		ASoccerCharacter* Other = W->SpawnActor<ASoccerCharacter>(World.Player->GetClass(), FTransform(FVector(0.f, 1500.f, 92.f)));
+		if (!TestNotNull(TEXT("the other man"), Other)) { return -1.f; }
+		Other->Team = (World.Player->Team == ETeam::Cat) == (Who == EBeside::Mate) ? ETeam::Cat : ETeam::Duck;
+		Other->bIsReferee = Who == EBeside::Referee;
+		World.Player->ShotError.Scale = Scale;
+		FMath::RandInit(22);
+		TArray<FVector> Ways;
+		for (int32 Shot = 0; Shot < 24; ++Shot)
+		{
+			World.Ball->Release();
+			World.Player->SetActorLocationAndRotation(FVector(bSprints ? 800.f : 1300.f, 0.f, World.Player->GetActorLocation().Z), FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+			Other->SetActorLocation(FVector(1300.f - At, 0.f, Other->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+			World.Ball->SetActorLocation(World.Player->GetActorLocation() * FVector(1.f, 1.f, 0.f) + FVector(80.f, 0.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+			World.Ball->AttachToDribbler(World.Player);
+			World.Player->SetSprinting(bSprints);
+			for (int32 i = 0; i < 60; ++i)
+			{
+				if (bSprints) { World.Player->AddMovementInput(FVector::ForwardVector, 1.f); }
+				World.Wrapper.TickTestWorld(1.f / 60.f);
+			}
+			if (!TestTrue(FString::Printf(TEXT("%s, shot %d"), Name, Shot), World.Player->Shoot(0.5f, FVector(1.f, 0.2f, 0.f)))) { return -1.f; }
+			for (int32 i = 0; i < 120 && World.Player->IsKickPending(); ++i) { World.Wrapper.TickTestWorld(1.f / 60.f); }
+			Ways.Add(World.Ball->GetVelocity().GetSafeNormal());
+		}
+		FVector Mean = FVector::ZeroVector;
+		for (const FVector& Way : Ways) { Mean += Way; }
+		Mean.Normalize();
+		float Sum = 0.f;
+		for (const FVector& Way : Ways) { Sum += FMath::Square(FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Way | Mean, -1.0, 1.0)))); }
+		const float Result = FMath::Sqrt(Sum / Ways.Num());
+		AddInfo(FString::Printf(TEXT("%s: 24 shots spread %.2f degrees"), Name, Result));
+		return Result;
+	};
+	const float Exact = Spread(TEXT("scale 0"), 100.f, 0.f), Free = Spread(TEXT("in peace"), 1000.f, 1.f), Pressed = Spread(TEXT("a man on him"), 100.f, 1.f);
+	TestTrue(FString::Printf(TEXT("scale 0 sends every shot the same way (%.2f)"), Exact), Exact >= 0.f && Exact < 0.5f);
+	TestTrue(FString::Printf(TEXT("in peace they spread a little (%.2f)"), Free), Free > 0.8f && Free < 3.f);
+	TestTrue(FString::Printf(TEXT("with a man on him clearly more (%.2f)"), Pressed), Pressed > 1.5f * Free);
+	const float SprintExact = Spread(TEXT("at a sprint, scale 0"), 3000.f, 0.f, true), Sprint = Spread(TEXT("at a sprint"), 3000.f, 1.f, true);
+	TestTrue(FString::Printf(TEXT("and at a sprint (%.2f; %.2f of it from where the ball is in his stride)"), Sprint, SprintExact), SprintExact >= 0.f && SprintExact < 1.f && Sprint > 1.25f * Free);
+	const float Referee = Spread(TEXT("the referee beside him"), 100.f, 1.f, false, EBeside::Referee), Mate = Spread(TEXT("a team-mate beside him"), 100.f, 1.f, false, EBeside::Mate);
+	TestTrue(FString::Printf(TEXT("the referee (%.2f) and a team-mate (%.2f) are no pressure"), Referee, Mate), Referee > 0.f && Referee < 1.2f * Free && Mate > 0.f && Mate < 1.2f * Free);
 	return true;
 }
 

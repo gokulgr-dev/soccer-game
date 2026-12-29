@@ -293,6 +293,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
 	float ShotCurl = 0.6f;
 
+	/** Why shots miss. The same for both teams, human or AI. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball")
+	FShotError ShotError;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float TackleLungeSpeed = 1100.f;
 
@@ -424,6 +428,8 @@ public:
 	static float ComputePassSpeed(float Distance, float Base, float PerCm, const FVector2f& Range);
 	/** Curl (rad/s, + = right) of a shot struck in the direction Shot by a man running along Run: the way his leg swings across. */
 	static float ComputeCurl(const FVector& Run, const FVector& Shot, float PerSwing, float Max);
+	/** Velocity, turned at random by about Degrees (one standard deviation, at most 2.5 of them) sideways and up or down, never into the grass. As fast as before. */
+	static FVector Misdirect(const FVector& Velocity, float Degrees, FRandomStream& Dice);
 	/** Launch velocity from BallLocation to the goal corner (GoalCentre, on the goal line, +-CornerOffset in Y) nearest AimDir, ignoring drag. Further in than the corner from a tight angle. */
 	static FVector ComputeShotVelocity(const FVector& BallLocation, const FVector& GoalCentre, const FVector& AimDir, float Charge,
 		float CornerOffset, const FVector2f& SpeedRange, const FVector2f& HeightRange, float Gravity);
