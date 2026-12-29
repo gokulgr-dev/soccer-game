@@ -134,7 +134,12 @@ public:
 
 	/** Releases the ball from any dribbler and sets its velocity (cm/s). Kicker, if given, can't regain it for KickerIgnoreTime. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
-	void Kick(FVector Velocity, ASoccerCharacter* Kicker = nullptr);
+	void Kick(FVector Velocity, ASoccerCharacter* Kicker = nullptr, float Curl = 0.f);
+
+	/** How fast its side spin turns its flight now (rad/s, + = to the right). */
+	float GetCurl() const;
+	static constexpr float MaxCurl = 0.35f;
+	static constexpr float CurlPerSpin = 0.01f; // 35 rad/s, five and a half turns a second, for the most curl
 
 	/** Character starts dribbling the ball (soft attach; the ball keeps simulating). */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")

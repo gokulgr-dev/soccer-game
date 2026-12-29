@@ -321,6 +321,58 @@ bool FSoccerBallBodyTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// Issue 19: a shot struck across his run bends the way he swings, and still comes to the corner he aimed at.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerBallCurlTest, "SoccerGame.Ball.Curl",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerBallCurlTest::RunTest(const FString& Parameters)
+{
+	struct FCase { const TCHAR* Name; float RunY, AimY, Bend; FVector2f From = FVector2f(1000.f, 0.f); float Charge = 0.8f; }; // Bend: which way, + = right
+	for (const int32 Fps : { 60, 20 })
+	{
+		for (const FCase& Case : { FCase{ TEXT("runs right, shoots left"), 1.f, -1.f, -1.f }, FCase{ TEXT("runs left, shoots right"), -1.f, 1.f, 1.f }, FCase{ TEXT("runs at the corner he shoots at"), 0.18f, 1.f, 0.f },
+			FCase{ TEXT("up the wing, near corner"), 0.f, 1.f, -1.f, FVector2f(2000.f, 1500.f), 0.3f }, FCase{ TEXT("up the wing, near corner, hard"), 0.f, 1.f, -1.f, FVector2f(2300.f, 1500.f) },
+			FCase{ TEXT("up the wing, far corner"), 0.f, -1.f, -1.f, FVector2f(1700.f, 1300.f), 0.3f } })
+		{
+			const FString Name = FString::Printf(TEXT("%s, %d fps: "), Case.Name, Fps);
+			FBallWorld World;
+			if (!World.Start(*this, TEXT("Cat"))) { return false; }
+			World.StartRun(Fps);
+			ASoccerGoal* Goal = World.Wrapper.GetTestWorld()->SpawnActor<ASoccerGoal>(ASoccerGoal::StaticClass(), FTransform(FVector(SoccerPitch::HalfLength, 0.f, 0.f)));
+			Goal->ScoringTeam = World.Player->Team;
+			World.Player->SetActorLocation(FVector(Case.From.X, Case.From.Y, World.Player->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+			World.Ball->SetActorLocation(FVector(Case.From.X + 60.f, Case.From.Y, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+			World.Ball->AttachToDribbler(World.Player);
+			const FVector Run = FVector(1.f, Case.RunY, 0.f).GetSafeNormal();
+			auto Step = [&]() { World.Player->AddMovementInput(Run, 1.f); World.Wrapper.TickTestWorld(1.f / Fps); };
+			for (int32 i = 0; i < Fps / 2; ++i) { Step(); }
+			const FVector Corner(SoccerPitch::HalfLength, Case.AimY * World.Player->ShotCornerOffset, 0.f);
+			TestTrue(Name + TEXT("he shoots"), World.Player->Shoot(Case.Charge, Corner - World.Player->GetActorLocation()));
+			for (int32 i = 0; i < 2 * Fps && World.Player->HasBall(); ++i) { Step(); }
+			TArray<FVector> Way = { World.Ball->GetActorLocation() };
+			for (int32 i = 0; i < 2 * Fps && Way.Last().X < SoccerPitch::HalfLength - 60.f; ++i)
+			{
+				World.Wrapper.TickTestWorld(1.f / Fps);
+				Way.Add(World.Ball->GetActorLocation());
+			}
+			const FVector Chord = (Way.Last() - Way[0]).GetSafeNormal2D();
+			const float Length = FVector::Dist2D(Way.Last(), Way[0]);
+			float Bow = 0.f; // how far the flight is from a straight line, + = it bends to the right
+			for (const FVector& At : Way)
+			{
+				const float Off = -FVector::DotProduct(At - Way[0], FVector(-Chord.Y, Chord.X, 0.f));
+				if (FMath::Abs(Off) > FMath::Abs(Bow)) { Bow = Off; }
+			}
+			const FVector Last = Way.Num() > 1 ? Way.Last() - Way.Last(1) : FVector::ForwardVector, End = Way.Last() + Last * ((SoccerPitch::HalfLength - Way.Last().X) / FMath::Max(Last.X, 0.1f));
+			AddInfo(FString::Printf(TEXT("%sfrom %.0f %.0f, bow %.0f cm, crosses at %.0f, aimed at %.0f"), *Name, Way[0].X, Way[0].Y, Bow, End.Y, Corner.Y));
+			TestTrue(Name + TEXT("it bends the way he swings"), Case.Bend == 0.f ? FMath::Abs(Bow) < 0.005f * Length : Bow * Case.Bend > 0.01f * Length && Bow * Case.Bend < 0.06f * Length); // a short shot has less time to bend
+
+			TestTrue(Name + TEXT("it comes to the corner he aimed at"), Way.Last().X >= SoccerPitch::HalfLength - 60.f && FMath::Abs(End.Y - Corner.Y) < 40.f);
+		}
+	}
+	return true;
+}
+
 // Issue 16: a pass rolls on until it is at his feet, a normal one is under control at once, a very hard one gets away from him.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerBallFirstTouchTest, "SoccerGame.Ball.FirstTouch",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

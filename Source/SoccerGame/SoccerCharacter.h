@@ -289,6 +289,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float ShotCornerOffset = 300.f;
 
+	/** Curl (rad/s) of a shot struck square across his run. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float ShotCurl = 0.6f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float TackleLungeSpeed = 1100.f;
 
@@ -418,6 +422,8 @@ public:
 	static int32 ChoosePassTarget(const FVector& From, const FVector& AimDir, const TArray<FVector>& Candidates, float MinDot);
 	/** Clamp(Base + PerCm * Distance, Range.X, Range.Y). */
 	static float ComputePassSpeed(float Distance, float Base, float PerCm, const FVector2f& Range);
+	/** Curl (rad/s, + = right) of a shot struck in the direction Shot by a man running along Run: the way his leg swings across. */
+	static float ComputeCurl(const FVector& Run, const FVector& Shot, float PerSwing, float Max);
 	/** Launch velocity from BallLocation to the goal corner (GoalCentre +-CornerOffset in Y) nearest AimDir, ignoring drag. */
 	static FVector ComputeShotVelocity(const FVector& BallLocation, const FVector& GoalCentre, const FVector& AimDir, float Charge,
 		float CornerOffset, const FVector2f& SpeedRange, const FVector2f& HeightRange, float Gravity);
@@ -524,6 +530,7 @@ private:
 	int32 KickMontageID = INDEX_NONE; // the montage instance swinging for the queued kick
 	float KickContactTime = -1.f; // montage position of its KickContact notify, -1 = none
 	TFunction<FVector()> PendingKickVelocity;
+	float KickCurl = 0.f; // of the kick that is being struck; the shot sets it with its velocity
 	TWeakObjectPtr<ASoccerCharacter> KickTarget; // the team-mate the queued kick is meant for; null for a shot or a pass into space
 	FVector KickFacing = FVector::ForwardVector;
 	float KickPressTime = 0.f;

@@ -10,6 +10,7 @@ namespace SoccerPitch
 {
 	constexpr float HalfLength = 3100.f;
 	constexpr float HalfWidth = 1950.f;
+	constexpr float BallSpinDamping = 0.6f; // 1/s
 	/** Goal mouth (7.32 m x 2.44 m, the ASoccerGoal trigger) and the Z the ball rests at on the grass (50 cm arcade ball). */
 	constexpr float GoalHalfWidth = 366.f;
 	constexpr float GoalHeight = 244.f;

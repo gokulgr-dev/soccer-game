@@ -3,7 +3,7 @@
 
 namespace SoccerKeeper
 {
-	FCrossing PredictCrossing(const FVector& Ball, const FVector& Velocity, const FVector& Plane, const FVector& Facing, float Damping, float Gravity, float MaxTime)
+	FCrossing PredictCrossing(const FVector& Ball, const FVector& Velocity, const FVector& Plane, const FVector& Facing, float Damping, float Gravity, float MaxTime, float Turn)
 	{
 		constexpr float Step = 1.f / 120.f;
 		constexpr float Bounce = 0.5f; // about what the ball keeps of its fall on the grass
@@ -19,6 +19,8 @@ namespace SoccerKeeper
 		{
 			V.Z -= Gravity * Step;
 			V *= FMath::Max(1.f - Damping * Step, 0.f);
+			V += FVector(-V.Y, V.X, 0.f) * (Turn * Step);
+			Turn *= 1.f - SoccerPitch::BallSpinDamping * Step;
 			const FVector Next = P + V * Step;
 			const float NextAhead = FVector::DotProduct(Next - Plane, Out);
 			if (NextAhead <= 0.f)
@@ -42,14 +44,14 @@ namespace SoccerKeeper
 		return Result;
 	}
 
-	bool IsShotOnGoal(const FVector& Ball, const FVector& Velocity, float GoalX, float Damping, float Gravity)
+	bool IsShotOnGoal(const FVector& Ball, const FVector& Velocity, float GoalX, float Damping, float Gravity, float Turn)
 	{
 		const float Side = GoalX >= 0.f ? 1.f : -1.f;
 		if (Velocity.X * Side < 300.f)
 		{
 			return false;
 		}
-		const FCrossing AtLine = PredictCrossing(Ball, Velocity, FVector(GoalX, 0.f, 0.f), FVector(-Side, 0.f, 0.f), Damping, Gravity, 2.5f);
+		const FCrossing AtLine = PredictCrossing(Ball, Velocity, FVector(GoalX, 0.f, 0.f), FVector(-Side, 0.f, 0.f), Damping, Gravity, 2.5f, Turn);
 		return AtLine.bCrosses && FMath::Abs(AtLine.Point.Y) < SoccerPitch::GoalHalfWidth + 40.f && AtLine.Point.Z < SoccerPitch::GoalHeight + 40.f;
 	}
 

@@ -39,7 +39,7 @@ ASoccerBall::ASoccerBall()
 	Mesh->SetSimulatePhysics(true);
 	Mesh->BodyInstance.SetMassOverride(0.43f); // field only; SetMassOverrideInKg needs GEngine, which the CDO doesn't have
 	Mesh->SetLinearDamping(0.4f);
-	Mesh->SetAngularDamping(0.6f);
+	Mesh->SetAngularDamping(SoccerPitch::BallSpinDamping);
 	Mesh->BodyInstance.bOverrideMaxAngularVelocity = true;
 	Mesh->BodyInstance.MaxAngularVelocity = 7200.f; // deg/s: rolls along up to 3100 cm/s; the engine's 3600 made a faster ball slide
 	Mesh->SetNotifyRigidBodyCollision(true);
@@ -229,7 +229,12 @@ void ASoccerBall::SetDead(ASoccerCharacter* Taker)
 	DeadBallTaker = Taker;
 }
 
-void ASoccerBall::Kick(FVector Velocity, ASoccerCharacter* Kicker)
+float ASoccerBall::GetCurl() const
+{
+	return FMath::Clamp(float(Mesh->GetPhysicsAngularVelocityInRadians().Z) * CurlPerSpin, -MaxCurl, MaxCurl);
+}
+
+void ASoccerBall::Kick(FVector Velocity, ASoccerCharacter* Kicker, float Curl)
 {
 	Release();
 	LastToucher = Shooter = Kicker;
@@ -239,6 +244,7 @@ void ASoccerBall::Kick(FVector Velocity, ASoccerCharacter* Kicker)
 	const FVector Way = Velocity.GetSafeNormal2D();
 	Push(Way * FMath::Max(FVector::DotProduct(Mesh->GetPhysicsLinearVelocity(), Way), 0.f));
 	Mesh->SetPhysicsLinearVelocity(Velocity);
+	Mesh->SetPhysicsAngularVelocityInRadians(FVector(0.f, 0.f, Curl / CurlPerSpin), true);
 }
 
 bool ASoccerBall::IsLockedOut(const ASoccerCharacter* Player) const
@@ -379,6 +385,11 @@ void ASoccerBall::Tick(float DeltaSeconds)
 	if (bDead)
 	{
 		return; // it lies still until the free kick is struck; not even the taker dribbles it
+	}
+	if (const float Curl = GetCurl(); FMath::Abs(Curl) > 0.01f)
+	{
+		const FVector Velocity = Mesh->GetPhysicsLinearVelocity();
+		Mesh->AddForce(FVector(-Velocity.Y, Velocity.X, 0.f) * Curl, NAME_None, true); // the air pushes a spinning ball aside
 	}
 
 	// After a goal the ball lies in the net: nobody walking past picks it up.
