@@ -84,7 +84,24 @@ namespace SoccerKeeper
 		{
 			return Lateral > 0.f ? ESave::DiveRight : ESave::DiveLeft;
 		}
-		return Height < 70.f ? ESave::Scoop : ESave::Catch;
+		return Height < 70.f ? ESave::Scoop : (Height < 125.f ? ESave::Catch : ESave::HighCatch); // up to his chest he stands for it, above that he jumps
+	}
+
+	constexpr float DiveAngle = 75.f; // degrees off straight ahead: across the goal and a little towards the ball
+
+	float DiveAhead(float Sideways)
+	{
+		return Sideways / FMath::Tan(FMath::DegreesToRadians(DiveAngle));
+	}
+
+	FDive AimDive(const FVector& ClipTravel, float Sideways, float MaxScale)
+	{
+		const float Side = ClipTravel.Y >= 0.f ? 1.f : -1.f;
+		const float Angle = FMath::RadiansToDegrees(FMath::Atan2(FMath::Abs(ClipTravel.Y), ClipTravel.X));
+		FDive Dive;
+		Dive.Yaw = Side * FMath::Clamp(DiveAngle - Angle, -45.f, 45.f);
+		Dive.Scale = FMath::Clamp(Sideways / FMath::Sin(FMath::DegreesToRadians(DiveAngle)) / FMath::Max(ClipTravel.Size2D(), 1.f), 0.2f, MaxScale);
+		return Dive;
 	}
 
 	bool CanHold(float Speed, float Lateral)

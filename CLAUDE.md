@@ -78,3 +78,24 @@ Before calling a change done, check it at close camera in a real match:
 - No debug text, placeholder UI, blank prompts or log errors.
 - Holds the performance budget (target 60 fps; say which machine was measured).
 - David's complaints (camera, shaking, shooting speed, replays) come before polish.
+
+## Record and visual checks
+
+After every fix you can see on screen, add an entry here, newest first: what was wrong, what changed, and what the film showed, right or not right.
+Film the running game, cut close-ups frame by frame, look at both teams and at left against right. A passing test is not a visual check.
+
+### 2026-12-29: goalkeeper saves and the goal net
+
+Film: `SoccerDebugKeeper cat` and `SoccerDebugKeeper duck` (twelve shots: ten he can reach, two rockets into the corners he cannot).
+
+| What was wrong | What changed | What the film shows now |
+|---|---|---|
+| Advertising boards stood inside both goals and hid the ball and the net | `ASoccerGoal::ClearNet` moves that row behind the net when play begins (the art map is not edited) | Right: boards behind the net, ball seen all the way in, net gives where it hits |
+| Dives went as far forward as sideways, so the ball passed behind him | He turns into the dive, and the save is timed for where the dive takes him (`SoccerKeeper::AimDive`) | Right: across the goal, the same to both sides |
+| Left dive kept its hands at the knees, high balls went over his back | Left dive is now the right one mirrored (`Tools/ue_keeper_setup.py`) | Right for low and chest-high balls. **Not perfect:** on the highest wide balls the ball slides past his head or shoulder before his arms have it |
+| Head-high ball straight at him: he folded forward and it went in | A standing catch at chest height, a jumping catch above it | Right: he stays upright, the ball comes into his hands |
+| He bent down for loose balls out of reach | Only when the ball will be within a step of him | Not seen on film: no rebound happened in the drill |
+| The drill shot again while he was still getting up | It waits until he is back in his place and facing the ball | Right |
+
+Result: both keepers held 10 of the 10 shots they can reach, and both rockets went in. Tests: `SoccerGame.Keeper`, `SoccerGame.Goal.Boards`.
+Still to look at: a whole match on screen with this keeper, and rebounds.

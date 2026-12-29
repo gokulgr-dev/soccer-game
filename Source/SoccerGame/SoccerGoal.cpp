@@ -104,10 +104,29 @@ bool ASoccerGoal::TakeOverNet()
 			Old->SetVisibility(false);
 			NetMesh->SetWorldTransform(Old->GetComponentTransform());
 			NetMesh->SetVisibility(true);
+			ClearNet();
 			return true;
 		}
 	}
 	return false;
+}
+
+void ASoccerGoal::ClearNet()
+{
+	// The art map has its row of boards 70 cm behind the line, straight through the goal: they hid the ball and the net it hits.
+	constexpr float Room = 120.f; // the net gives about 95 cm to the hardest shot
+	const FTransform Goal = GetGoalTransform();
+	for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
+	{
+		const UStaticMesh* Mesh = It->GetStaticMeshComponent() ? It->GetStaticMeshComponent()->GetStaticMesh() : nullptr;
+		FVector At = Goal.InverseTransformPosition(It->GetActorLocation());
+		if (Mesh && Mesh->GetFName() == TEXT("SM_LedBoard") && At.X < 0.f && At.X > -NetDepth - Room)
+		{
+			At.X = -NetDepth - Room; // the whole row, so it stays straight
+			It->SetMobility(EComponentMobility::Movable);
+			It->SetActorLocation(Goal.TransformPosition(At));
+		}
+	}
 }
 
 FVector ASoccerGoal::PanelOut(int32 Panel)

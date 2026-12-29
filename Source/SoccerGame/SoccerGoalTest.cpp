@@ -446,6 +446,39 @@ bool FSoccerNetWorldTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// The art map puts its row of advertising boards through the goal, 70 cm behind the line. With the moving net they stand behind it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerNetBoardsTest, "SoccerGame.Goal.Boards",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerNetBoardsTest::RunTest(const FString& Parameters)
+{
+	FTestWorldWrapper Wrapper;
+	if (!MakeGoalWorld(*this, Wrapper)) { return false; }
+	UWorld* World = Wrapper.GetTestWorld();
+	auto Put = [World](const TCHAR* Path, const FVector& At)
+	{
+		AStaticMeshActor* Actor = World->SpawnActor<AStaticMeshActor>(At, FRotator::ZeroRotator);
+		Actor->SetMobility(EComponentMobility::Movable);
+		Actor->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, Path));
+		Actor->SetActorLocation(At);
+		Actor->SetMobility(EComponentMobility::Static); // as in the map
+		return Actor;
+	};
+	const TCHAR* Board = TEXT("/Game/Environments/Stadium/SM_LedBoard.SM_LedBoard");
+	for (const float End : { 1.f, -1.f })
+	{
+		Put(TEXT("/Game/Environments/Stadium/SM_GoalNet.SM_GoalNet"), FVector(End * SoccerPitch::HalfLength, 0.f, 0.f));
+		const AStaticMeshActor* InGoal = Put(Board, FVector(End * (SoccerPitch::HalfLength + 70.f), 200.f, 0.f));
+		const AStaticMeshActor* Touchline = Put(Board, FVector(End * 3000.f, 2020.f, 0.f));
+		for (int32 i = 0; i < 40; ++i) { Wrapper.TickTestWorld(1.f / 30.f); } // the goal looks for its net twice a second
+		const float Behind = End * InGoal->GetActorLocation().X - SoccerPitch::HalfLength;
+		TestTrue(FString::Printf(TEXT("end %.0f: the board stands behind the net and the room it needs (%.0f cm)"), End, Behind), Behind > ASoccerGoal::NetDepth + 100.f && Behind < 450.f);
+		TestEqual(TEXT("it stays where it was across the goal"), InGoal->GetActorLocation().Y, 200.0);
+		TestEqual(TEXT("a board along the touchline stays"), Touchline->GetActorLocation(), FVector(End * 3000.f, 2020.f, 0.f));
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerReplayRulesTest, "SoccerGame.Replay.Rules",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

@@ -203,7 +203,8 @@ private:
 	void ActTackle(ASoccerCharacter& Me);
 	void ActKeeper(ASoccerCharacter& Me);
 	/** Turns him, eased, to look along Look. */
-	void FaceTo(ASoccerCharacter& Me, const FVector& Look);
+	/** Ease 0: the unhurried TurnEase. */
+	void FaceTo(ASoccerCharacter& Me, const FVector& Look, float Ease = 0.f);
 	/** Into or out of the crouch he waits for a shot in. */
 	void SetReady(ASoccerCharacter& Me, bool bWanted);
 	/** Goes for a ball that will be at Point in Time seconds. False if it is still too early for the clip, so he can move first. */
@@ -249,7 +250,10 @@ private:
 	bool bSaving = false;      // a save clip is running, until SaveEnds
 	bool bTouched = false;     // ...and he has already met the ball in it
 	float SaveContact = 0.f, SaveEnds = 0.f, SaveLift = 0.f;
+	float SaveMiss = 1000.f;   // how near (cm) his hands have come to the ball in it, for the log...
+	bool bMissTold = false;    // ...which has it once
 	FVector SavePoint = FVector::ZeroVector;
+	FVector SaveFacing = FVector::ZeroVector; // he turns into the dive, until he meets the ball
 	FVector LastBall = FVector::ZeroVector;
 	float ShotSince = -1.f;    // since when a shot is on its way; -1 = none
 	float NextSmother = 0.f;
