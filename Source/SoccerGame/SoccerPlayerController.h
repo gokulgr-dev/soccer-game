@@ -185,6 +185,9 @@ public:
 	/** Forgets a held Shoot press: letting go of it does nothing. */
 	void DropShootCharge() { ShootPressTime = -1.f; }
 
+	/** Shoots with this charge (0..1); if the ball is not at his feet yet, tries again for InputBufferTime. */
+	void ShootBuffered(float Charge);
+
 	/** Possesses the team-mate GetSwitchTarget names. False if there is none. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	bool SwitchPlayer();
@@ -374,6 +377,10 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugDrill();
 
+	/** QA: the Cat, then the Duck, gets a normal pass standing, one on the run, a very hard one and a shot at his body, seen from the side. */
+	UFUNCTION(Exec)
+	void SoccerDebugReceive();
+
 	/** Cuts to a camera at Position looking at LookAt, holds Hold seconds, then blends back to the broadcast camera. */
 	UFUNCTION(BlueprintCallable, Category = "Camera")
 	void PlayCinematic(FVector Position, FVector LookAt, float Hold = 2.5f);
@@ -399,10 +406,11 @@ protected:
 	virtual void PlayerTick(float DeltaTime) override;
 
 private:
-	enum class EBufferedAction : uint8 { Pass, Tackle, Aggressive };
+	enum class EBufferedAction : uint8 { Pass, Tackle, Aggressive, Shoot };
 	bool TryBuffered(EBufferedAction Action);
 	void PressBuffered(EBufferedAction Action);
-	TStaticArray<float, 3> BufferedUntil = TStaticArray<float, 3>(-1.f);
+	TStaticArray<float, 4> BufferedUntil = TStaticArray<float, 4>(-1.f);
+	float BufferedCharge = 0.f;
 
 	void OnMove(const FInputActionValue& Value);
 	void OnMoveStopped(const FInputActionValue& Value);

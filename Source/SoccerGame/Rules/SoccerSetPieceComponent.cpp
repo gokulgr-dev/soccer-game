@@ -27,8 +27,6 @@ namespace
 {
 	constexpr float WalkSpeed = 160.f;        // cm/s
 	constexpr float ManSpacing = 95.f;        // shoulder to shoulder in the wall; closer and ASoccerCharacter's soft separation pushes them apart
-	constexpr float ManRadius = 60.f;         // half a body plus the ball's radius (25)
-	constexpr float ManHeight = 185.f;
 	constexpr float CloseUp = 150.f;          // inside this a player turns to face the ball and side-steps the rest of the way
 	constexpr float RunUpTimeout = 3.f;       // s
 	constexpr float FlightSeconds = 0.8f;
@@ -230,15 +228,6 @@ FVector USoccerSetPieceComponent::ComputeMark(const FVector& Plant, const FVecto
 		}
 	}
 	return Plant + Back * FMath::Max(Distance, 0.f);
-}
-
-bool USoccerSetPieceComponent::HitsMan(const FVector& From, const FVector& To, const FVector& Man)
-{
-	const FVector Flat = (To - From) * FlatXY;
-	const double Length = Flat.SizeSquared();
-	const double Alpha = Length > UE_SMALL_NUMBER ? FMath::Clamp(FVector::DotProduct((Man - From) * FlatXY, Flat) / Length, 0.0, 1.0) : 0.0;
-	const FVector Closest = FMath::Lerp(From, To, Alpha);
-	return FVector::Dist2D(Closest, Man) < ManRadius && Closest.Z < ManHeight;
 }
 
 float USoccerSetPieceComponent::ApproachSpeed(float Distance, float TimeLeft, float SprintSpeed)
@@ -902,8 +891,6 @@ void USoccerSetPieceComponent::OnKicked()
 	OpenDip(); // nobody to take it: the cut never came
 	ReleasePlayers();
 	UpdateMarker(false);
-	const ASoccerBall* Ball = Taker.IsValid() ? Taker->GetBall() : nullptr;
-	LastBall = Ball ? Ball->GetActorLocation() : Foul.Spot;
 	Stage = EStage::Flight;
 	StageTime = 0.f;
 	if (ASoccerReferee* R = Referee.Get())
@@ -927,21 +914,6 @@ void USoccerSetPieceComponent::TickFlight()
 		Stop();
 		return;
 	}
-	const FVector Now = Ball->GetActorLocation();
-	for (const TWeakObjectPtr<ASoccerCharacter>& Man : Wall)
-	{
-		if (Man.IsValid() && HitsMan(LastBall, Now, Man->GetActorLocation()))
-		{
-			const FVector In = Ball->Mesh->GetPhysicsLinearVelocity();
-			FVector Out = -In * 0.3f + FVector(0.f, FMath::FRandRange(-250.f, 250.f), 0.f);
-			Out.Z = FMath::Abs(In.Z) * 0.3f + 150.f;
-			UE_LOG(LogSoccerSetPiece, Display, TEXT("Free kick: %s blocks it in the wall"), *Man->GetName());
-			Ball->Kick(Out, Man.Get());
-			Stop();
-			return;
-		}
-	}
-	LastBall = Now;
 }
 
 void USoccerSetPieceComponent::ReleasePlayers() const

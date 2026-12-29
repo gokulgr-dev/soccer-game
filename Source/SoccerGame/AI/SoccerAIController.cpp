@@ -849,7 +849,7 @@ void ASoccerAIController::ActKeeper(ASoccerCharacter& Me)
 	const bool bFree = !Ball->Dribbler && !Ball->IsLockedOut(&Me);
 	const float Damping = Ball->Mesh->GetLinearDamping(), Gravity = -GetWorld()->GetGravityZ();
 	const FVector Facing = (BallLoc - At).GetSafeNormal2D(UE_SMALL_NUMBER, Me.GetActorForwardVector());
-	const bool bShot = bFree && SoccerKeeper::IsShotOnGoal(BallLoc, BallVel, GoalX, Damping, Gravity);
+	const bool bShot = bFree && SoccerKeeper::IsShotOnGoal(BallLoc, BallVel, GoalX, Damping, Gravity, Ball->GetCurl());
 	if (!bShot)
 	{
 		ShotSince = -1.f;
@@ -862,7 +862,7 @@ void ASoccerAIController::ActKeeper(ASoccerCharacter& Me)
 	// 1. A shot, once he has seen it: get across while there is time, then the save.
 	if (bShot && Now - ShotSince >= ReactionTime)
 	{
-		const SoccerKeeper::FCrossing Pass = SoccerKeeper::PredictCrossing(BallLoc, BallVel, At, Facing, Damping, Gravity, 2.5f);
+		const SoccerKeeper::FCrossing Pass = SoccerKeeper::PredictCrossing(BallLoc, BallVel, At, Facing, Damping, Gravity, 2.5f, Ball->GetCurl());
 		if (Pass.bCrosses)
 		{
 			const FVector Aside = (Pass.Point - At) * FVector(1.f, 1.f, 0.f);
@@ -1011,7 +1011,7 @@ void ASoccerAIController::ReachForSave(ASoccerCharacter& Me, const FVector& Ball
 	const float Left = SaveContact - Now;
 	if (Left > 0.05f && !Ball->Dribbler)
 	{
-		const SoccerKeeper::FCrossing Pass = SoccerKeeper::PredictCrossing(BallLoc, BallVel, Me.GetActorLocation(), BallLoc - Me.GetActorLocation(), Ball->Mesh->GetLinearDamping(), -GetWorld()->GetGravityZ(), 1.5f);
+		const SoccerKeeper::FCrossing Pass = SoccerKeeper::PredictCrossing(BallLoc, BallVel, Me.GetActorLocation(), BallLoc - Me.GetActorLocation(), Ball->Mesh->GetLinearDamping(), -GetWorld()->GetGravityZ(), 1.5f, Ball->GetCurl());
 		if (Pass.bCrosses)
 		{
 			SavePoint = Pass.Point;

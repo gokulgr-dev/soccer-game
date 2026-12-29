@@ -326,7 +326,7 @@ void ASoccerPlayerController::OnPossess(APawn* InPawn)
 		SetViewTarget(FollowCamera);
 	}
 	ShootPressTime = -1.f; // a charge started on the old player doesn't carry over
-	for (float& Until : BufferedUntil) { Until = -1.f; } // nor does a buffered pass or tackle
+	for (float& Until : BufferedUntil) { Until = -1.f; } // nor does a buffered pass, shot or tackle
 }
 
 ASoccerCharacter* ASoccerPlayerController::GetSoccerPawn() const
@@ -431,6 +431,7 @@ bool ASoccerPlayerController::TryBuffered(EBufferedAction Action)
 	case EBufferedAction::Pass:       return C->Pass(GetAimDirection());
 	case EBufferedAction::Tackle:     return C->Tackle(false);
 	case EBufferedAction::Aggressive: return C->Combat->TryStomp() || C->Tackle(true); // near a downed opponent the button is the stomp
+	case EBufferedAction::Shoot:      return C->Shoot(BufferedCharge, GetAimDirection());
 	}
 	return false;
 }
@@ -470,7 +471,13 @@ void ASoccerPlayerController::OnShootReleased(const FInputActionValue&)
 	{
 		return;
 	}
-	C->Shoot(Charge, GetAimDirection());
+	ShootBuffered(Charge);
+}
+
+void ASoccerPlayerController::ShootBuffered(float Charge)
+{
+	BufferedCharge = Charge;
+	PressBuffered(EBufferedAction::Shoot);
 }
 
 bool ASoccerPlayerController::TrySkill(bool bSecondButton)
@@ -1094,6 +1101,15 @@ void ASoccerPlayerController::SoccerDebugDrill()
 #endif
 }
 
+void ASoccerPlayerController::SoccerDebugReceive()
+{
+#if !UE_BUILD_SHIPPING
+	StageKind = -4; // the Cat; the Duck follows
+	StageStep = -1;
+	StageTime = 0.f;
+#endif
+}
+
 void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 {
 	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
@@ -1124,10 +1140,10 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 	ASoccerCharacter* Me = StageActor.Get();
 	if (!Me || !Ball) { return; }
 	StageTime += DeltaTime;
-	const bool bDrill = FMath::Abs(StageKind) == 3;
-	if (StageTime > (bKeeper ? 47.f : (bDrill ? 11.7f : 32.f))) // ten shots, every move four times, or one run through the drill
+	const bool bDrill = FMath::Abs(StageKind) == 3, bReceive = FMath::Abs(StageKind) == 4;
+	if (StageTime > (bKeeper ? 47.f : (bDrill ? 11.7f : (bReceive ? 10.4f : 32.f)))) // ten shots, every move four times, one run through the drill, or three passes and a shot at him
 	{
-		StageKind = StageKind == -3 ? 3 : 0;
+		StageKind = StageKind < -2 ? -StageKind : 0;
 		StageStep = -1;
 		StageTime = 0.f;
 		StageActor = nullptr;
@@ -1207,6 +1223,24 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 		Ball->AttachToDribbler(Me);
 	}
 	const float In = FMath::Fmod(StageTime, Gap);
+	if (bReceive)
+	{
+		Me->GetCharacterMovement()->bOrientRotationToMovement = true; // as under a human
+		if (In - DeltaTime <= 0.5f && In > 0.5f)
+		{
+			Ball->Release();
+			Ball->SetActorLocation(Me->GetActorLocation() * FVector(1.f, 1.f, 0.f) + FVector(900.f, 0.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+			static const FVector Balls[] = { { -1100.f, 0.f, 0.f }, { -900.f, 0.f, 0.f }, { -1750.f, 0.f, 0.f }, { -2400.f, 0.f, 350.f } };
+			Ball->Kick(Balls[FMath::Min(Step, 3)], nullptr);
+			Ball->PassTarget = Me;
+		}
+		if (In < 0.5f) { Ball->Release(); Ball->SetActorLocation(FVector(0.f, 1500.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics); }
+		if (Step == 1 && In > 0.5f) { Me->AddMovementInput(FVector::ForwardVector, 1.f); }
+		const FVector BallAt = Ball->GetActorLocation(), ToeL = Me->GetBodyMesh()->GetBoneLocation(TEXT("ball_l"));
+		UE_LOG(LogSoccerInput, Display, TEXT("Receive: %d pass %d %.3f ball %.0f cm off at %.0f cm/s, left toe %.0f cm from it, has %d"), StageKind, Step, In,
+			FVector::Dist2D(BallAt, Me->GetActorLocation()), Ball->Mesh->GetPhysicsLinearVelocity().Size2D(), FVector::Dist(BallAt, ToeL), Me->HasBall());
+		return;
+	}
 	static const ESoccerSkill Moves[] = { ESoccerSkill::StepOver, ESoccerSkill::DragBack, ESoccerSkill::BallRoll };
 	const ESoccerSkill Skill = Moves[Step / 2 % 3];
 	const float Side = Step % 2 ? -1.f : 1.f;

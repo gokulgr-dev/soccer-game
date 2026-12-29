@@ -203,6 +203,7 @@ void ASoccerGoal::Tick(float DeltaSeconds)
 	{
 		TActorIterator<ASoccerBall> It(GetWorld());
 		Ball = It ? *It : nullptr;
+		AddTickPrerequisiteActor(Ball.Get()); // it may still come off a man in this frame, in front of the line
 		bHasLastBall = false;
 	}
 	const FTransform Goal = GetGoalTransform();

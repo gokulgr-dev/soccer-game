@@ -44,12 +44,34 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
 	float PickupMaxBallSpeed = 1800.f;
 
-	/** Where the ball is steered to: this far ahead of the dribbler (cm), further while sprinting. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
-	float DribbleLead = 90.f;
+	/** A ball that comes to him is first touched this near (cm, from his centre): a toe's reach and the ball's radius. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float FirstTouchReach = 55.f;
 
+	/** Meeting it faster than this (cm/s, his own run included) makes a heavy touch: the ball comes off him with HeavyTouchBounce of that speed. In AI matches half the balls come under 850, one in 15 over this. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float HeavyTouchSpeed = 1150.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float HeavyTouchBounce = 0.15f;
+
+	/** A man as the ball meets him (cm): how wide from his middle, how high, and how much of the speed into him comes back. With the ball it is just wide enough to close a wall of men 95 cm apart. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float BodyRadius = 23.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float BodyHeight = 170.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float BodyBounce = 0.25f;
+
+	/** Standing, turning on the spot: the ball lies this far in front of him (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
-	float SprintDribbleLead = 150.f;
+	float DribbleLead = 62.f;
+
+	/** While he swings for a pass or shot: where the kicking foot of the clips arrives (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
+	float KickLead = 75.f;
 
 	/** The ball runs this many degrees to the right of straight ahead: on the right foot, and in view of the camera behind the player. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble")
@@ -59,16 +81,25 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
 	float DribbleStiffness = 6.f;
 
-	/** Running, each touch of the foot sends the ball this much (cm) further ahead before he catches up with it. 0 = it glides at a fixed distance. */
+	/** Running, a toe this close to the ball (cm, to its surface) on its way forward plays it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
-	float TouchRoll = 55.f;
+	float TouchReach = 9.f;
 
-	/** Seconds from one touch to the next at a run, at most: he then nudges it anyway. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0.1"))
-	float MaxTouchGap = 0.75f;
+	/** Between touches the grass takes this much off its speed (cm/s2), on top of the damping. More = knocked further ahead. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
+	float TouchDrag = 250.f;
 
-	/** How far (0..1 of TouchRoll) the ball is ahead of its nearest, Since seconds after a touch with the next one Gap seconds after that. */
-	static float TouchCurve(float Since, float Gap) { return FMath::Sin(PI * FMath::Clamp(Since / FMath::Max(Gap, 0.05f), 0.f, 1.f)); }
+	/** The most the grass may take off it (cm/s2) when he runs slower than he did at the touch. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
+	float MaxTouchDrag = 900.f;
+
+	/** Ground velocity that takes the ball from Ball to Meet in Gap seconds while it loses Drag cm/s2. */
+	static FVector ComputeTouchVelocity(const FVector& Ball, const FVector& Meet, float Gap, float Drag);
+
+	/** The last touch of a running foot, and whether the ball now rolls free (nothing steers it). For the tests and the drill. */
+	struct FTouch { float Time = -10.f; bool bRight = false; bool bFoot = false; };
+	const FTouch& GetTouch() const { return Touch; }
+	bool IsRollingFree() const { return Dribbler && bRolling; }
 
 	/** The dribble is lost when the ball gets this far (2D, cm) from the dribbler. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
@@ -92,12 +123,23 @@ public:
 	/** PassTarget while the ball still rolls towards him: null once it has gone past him, stopped, or he is on the ground. */
 	ASoccerCharacter* GetReceiver() const;
 
+	/** Low enough for this player's feet (PickupMaxHeight): a ball over his head is not his to trap or kick. */
+	bool IsAtFeetOf(const ASoccerCharacter& Player) const;
+
 	/** True just after this player kicked or lost the ball: they can't take or kick it again yet. */
 	bool IsLockedOut(const ASoccerCharacter* Player) const;
 
+	/** Who kicked it, until somebody has it at his feet. Not changed when it comes off a man: a deflected shot is still his goal. */
+	ASoccerCharacter* GetLastKicker() const { return Shooter.Get(); }
+
 	/** Releases the ball from any dribbler and sets its velocity (cm/s). Kicker, if given, can't regain it for KickerIgnoreTime. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
-	void Kick(FVector Velocity, ASoccerCharacter* Kicker = nullptr);
+	void Kick(FVector Velocity, ASoccerCharacter* Kicker = nullptr, float Curl = 0.f);
+
+	/** How fast its side spin turns its flight now (rad/s, + = to the right). */
+	float GetCurl() const;
+	static constexpr float MaxCurl = 0.35f;
+	static constexpr float CurlPerSpin = 0.01f; // 35 rad/s, five and a half turns a second, for the most curl
 
 	/** Character starts dribbling the ball (soft attach; the ball keeps simulating). */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
@@ -124,17 +166,32 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
-#if !UE_BUILD_SHIPPING
-	void LogBodyPass(const FVector& Now);
-	FVector PassFrom = FVector::ZeroVector;
-	TWeakObjectPtr<ASoccerCharacter> LastPassed;
-	float LastPassTime = -10.f;
-#endif
+	/** In his own box the AI keeper has it with his hands (ASoccerAIController::ActKeeper). */
+	static bool IsKeepersBall(const ASoccerCharacter& Player, const FVector& At);
+	/** Stops it at the first body on its way in this frame and lets it come off him. False = nobody was in the way. */
+	bool ComeOffBody(float DeltaSeconds);
+	FVector LastAt = FVector::ZeroVector;
+	TWeakObjectPtr<ASoccerCharacter> Shooter;
 	TWeakObjectPtr<ASoccerCharacter> IgnoredKicker;
 	float IgnoreKickerUntil = 0.f;
-	/** Sees the running feet meet the ball: returns TouchCurve for now. */
-	float TickTouches();
-	float LastTouch = -10.f, TouchGap = 0.5f, LastFoot = 0.f;
+	/** Running: a foot plays it to where a foot will be some steps on, and until then it rolls free. */
+	void TickDribble(float DeltaSeconds);
+	/** Where a foot meets the ball Seconds from now, if he runs on as he does. */
+	FVector MeetPoint(float Seconds, bool bRight) const;
+	/** Another man, or a skill move in between: nothing of the run so far counts for the next touch. */
+	void ForgetRun();
+	FTouch Touch;
+	bool bRolling = false;
+	FVector Nudge = FVector::ZeroVector; // part of its velocity that is only a foot shoving it out of the way
+	float NextTouch = 0.f;    // when a foot should be there again
+	float StepTime = 0.27f;   // s from one foot coming through to the other
+	float LastStep = -10.f;
+	float ToeReach = 26.f;    // how far a toe gets in front of him, cm: learnt from his steps, and the Duck's until then (the Cat's is 20)
+	float LastToe[2] = { 0.f, 0.f };
+	bool bToeRises[2] = { false, false };
+	float TurnRate = 0.f, LastWay = 0.f; // deg/s, deg: how his run bends
+	/** A foot moves it over the grass: it rolls as fast as it goes, instead of sliding until friction has turned it. */
+	void Push(const FVector& Velocity);
 	void EndHold();
 	bool bHeld = false;
 	/** A human in control of the keeper may keep it in his hands this long (s); then it is at his feet. The AI throws it sooner by itself. */

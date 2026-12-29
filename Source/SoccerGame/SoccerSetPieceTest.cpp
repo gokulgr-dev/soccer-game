@@ -45,22 +45,24 @@ bool FSoccerSetPieceWallTest::RunTest(const FString& Parameters)
 	// 15 m out, a little to the +Y side: the near post is covered and the far corner is open.
 	const FVector Spot(1600.f, 300.f, 25.f);
 	const TArray<FVector> Wall = SP::ComputeWall(Spot, EastGoal, 3, Distance);
-	auto Blocked = [&Wall, &Spot](float GoalY)
+	const float Reach = GetDefault<ASoccerBall>()->BodyRadius + SoccerPitch::BallRestZ; // how the ball meets a man: SoccerGame.Ball.Body
+	auto Blocked = [&Wall, &Spot, Reach](float GoalY)
 	{
-		for (const FVector& Man : Wall)
+		return Wall.ContainsByPredicate([&](const FVector& Man)
 		{
-			if (SP::HitsMan(Spot, FVector(SoccerPitch::HalfLength, GoalY, 25.f), Man)) { return true; }
-		}
-		return false;
+			return FMath::PointDistToSegment(Man * FVector(1.f, 1.f, 0.f), Spot * FVector(1.f, 1.f, 0.f), FVector(SoccerPitch::HalfLength, GoalY, 0.f)) < Reach;
+		});
 	};
+	for (int32 i = 1; i < Wall.Num(); ++i)
+	{
+		TestTrue(TEXT("No ball fits between two men of the wall"), FVector::Dist2D(Wall[i - 1], Wall[i]) < 2.f * Reach);
+	}
 	TestTrue(TEXT("The first man stands on the line to the goal"), FMath::PointDistToSegment(Wall[0], FVector(Spot.X, Spot.Y, 0.f), EastGoal) < 25.f);
 	TestEqual(TEXT("...at the wall distance"), float(FVector::Dist2D(Wall[0], Spot)), FMath::Sqrt(400.f * 400.f + 20.f * 20.f), 1.f);
 	TestTrue(TEXT("A low shot at the near corner hits the wall"), Blocked(300.f));
 	TestFalse(TEXT("A shot at the far corner passes it"), Blocked(-300.f));
 	TestTrue(TEXT("The keeper covers the far side"), SP::ComputeKeeperSpot(Spot, EastGoal).Y < 0.f);
 	TestTrue(TEXT("...in front of his line"), SP::ComputeKeeperSpot(Spot, EastGoal).X < SoccerPitch::HalfLength);
-	TestFalse(TEXT("A ball over their heads is not blocked"), SP::HitsMan(FVector(0.f, 0.f, 250.f), FVector(400.f, 0.f, 260.f), FVector(200.f, 0.f, 92.f)));
-	TestTrue(TEXT("A fast ball does not skip through between two frames"), SP::HitsMan(FVector(0.f, 0.f, 50.f), FVector(400.f, 0.f, 50.f), FVector(200.f, 30.f, 92.f)));
 	return true;
 }
 

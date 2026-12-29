@@ -17,11 +17,11 @@ namespace SoccerKeeper
 
 	enum class ESave : uint8 { None, Scoop, Catch, DiveLeft, DiveRight };
 
-	/** Follows a free ball (air drag Damping 1/s, gravity, bounces) until it passes the plane through Plane that faces Facing (2D, towards the ball). */
-	FCrossing PredictCrossing(const FVector& Ball, const FVector& Velocity, const FVector& Plane, const FVector& Facing, float Damping, float Gravity, float MaxTime);
+	/** Follows a free ball (air drag Damping 1/s, gravity, bounces, curl Turn rad/s) until it passes the plane through Plane that faces Facing (2D, towards the ball). */
+	FCrossing PredictCrossing(const FVector& Ball, const FVector& Velocity, const FVector& Plane, const FVector& Facing, float Damping, float Gravity, float MaxTime, float Turn = 0.f);
 
 	/** Is this free ball on its way into the goal at GoalX = +-HalfLength, posts and bar included? */
-	bool IsShotOnGoal(const FVector& Ball, const FVector& Velocity, float GoalX, float Damping, float Gravity);
+	bool IsShotOnGoal(const FVector& Ball, const FVector& Velocity, float GoalX, float Damping, float Gravity, float Turn = 0.f);
 
 	/** Where to stand for a ball there: on the line from the ball to the middle of the goal, further out the further away the ball is, close in for a near one. */
 	FVector Spot(const FVector& Ball, float GoalX);

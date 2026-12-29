@@ -9,6 +9,7 @@
 #include "Animation/AnimMontage.h"
 #include "AnimationRuntime.h"
 #include "SoccerAnimNotifies.h"
+#include "AI/SoccerKeeper.h"
 #include "SoccerBall.h"
 #include "SoccerGoal.h"
 #include "SoccerGameState.h"
@@ -280,6 +281,7 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 
 	UpdatePendingKick();
 	TickSkill();
+	TickReceive();
 
 	// Standing tackle: the first frame inside the window that an opponent's ball is within reach knocks it loose.
 	const float Now = GetWorld()->GetTimeSeconds();
@@ -406,7 +408,7 @@ bool ASoccerCharacter::CanKick(const ASoccerBall* Ball) const
 	// A swing already queued means no second kick: the AI asked every frame and restarted the montage, so the ball never left.
 	// An opponent's ball can only be won by a tackle (with its cooldown), not by passing it away from them.
 	return Ball && !IsDowned() && !bKickPending && (Skill == ESoccerSkill::None || IsPlayerControlled()) && (Ball->Dribbler == this
-		|| (!Ball->Dribbler && !Ball->IsLockedOut(this) && FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach));
+		|| (!Ball->Dribbler && !Ball->IsLockedOut(this) && Ball->IsAtFeetOf(*this) && FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach));
 }
 
 void ASoccerCharacter::SetDebugRun(bool bEnable, bool bWithMontages)
@@ -524,7 +526,9 @@ float ASoccerCharacter::QueueKick(TFunction<FVector()> Velocity, UAnimMontage* M
 		// No montage to wait for: the ball goes now.
 		if (ASoccerBall* Ball = GetBall())
 		{
-			Ball->Kick(Velocity(), this);
+			KickCurl = 0.f;
+			const FVector Launch = Velocity(); // sets the curl too
+			Ball->Kick(Launch, this, KickCurl);
 			Ball->PassTarget = KickTarget;
 		}
 		return 0.f;
@@ -659,6 +663,42 @@ void ASoccerCharacter::ApplyBraking()
 	Move->BrakingFriction = Braking > 0.f ? 0.f : Usual->BrakingFriction; // steady, so he stands where the feet are planted
 }
 
+void ASoccerCharacter::TickReceive()
+{
+	constexpr float MaxSpeed = 150.f, Lead = 0.3f, After = 0.45f; // cm/s; s of the clip before and after the ball meets the foot
+	UAnimInstance* Anim = GetBodyMesh() ? GetBodyMesh()->GetAnimInstance() : nullptr;
+	if (!ReceiveMontage || !Anim)
+	{
+		return;
+	}
+	const float Contact = GetContactTime(ReceiveMontage), Speed = GetVelocity().Size2D();
+	if (Anim->Montage_IsPlaying(ReceiveMontage))
+	{
+		if (Speed > MaxSpeed || Anim->Montage_GetPosition(ReceiveMontage) > Contact + After)
+		{
+			Anim->Montage_Stop(0.2f, ReceiveMontage);
+		}
+		return;
+	}
+	const ASoccerBall* Ball = GetBall();
+	if (!Ball || Speed > MaxSpeed || Ball->GetReceiver() != this || !Ball->IsAtFeetOf(*this) || Ball->IsLockedOut(this) || bKickPending || Skill != ESoccerSkill::None || Anim->IsAnyMontagePlaying()
+		|| Footwork.GetMove() != FSoccerFootwork::EMove::Run || FMath::Max(Footwork.Left.Weight, Footwork.Right.Weight) > 0.1f) // his feet are still planted from a stop
+	{
+		return;
+	}
+	const FVector ToBall = (Ball->GetActorLocation() - GetActorLocation()) * FVector(1.f, 1.f, 0.f), Way = ToBall.GetSafeNormal(), Flight = Ball->Mesh->GetPhysicsLinearVelocity();
+	if (Flight.Z > 100.f || Flight.Size2D() > Ball->PickupMaxBallSpeed)
+	{
+		return; // it comes at his body, or too hard for a foot
+	}
+	const float Closing = FVector::DotProduct(GetVelocity() - Flight, Way);
+	const float Left = (ToBall.Size() - Ball->FirstTouchReach) / FMath::Max(Closing, 1.f);
+	if (Left > 0.f && Left < Lead && FVector::DotProduct(GetActorForwardVector(), Way) > 0.7f)
+	{
+		PlaySoccerMontage(ReceiveMontage, 1.f, NAME_None, Contact - Left, 0.f);
+	}
+}
+
 void ASoccerCharacter::OnKickContact(int32 MontageInstanceID)
 {
 	// An older swing still blending out must not release this one.
@@ -709,7 +749,9 @@ void ASoccerCharacter::ReleaseKick()
 	ASoccerBall* Ball = GetBall();
 	if (Ball && CanKick(Ball))
 	{
-		Ball->Kick(PendingKickVelocity(), this);
+		KickCurl = 0.f;
+		const FVector Launch = PendingKickVelocity(); // sets the curl too
+		Ball->Kick(Launch, this, KickCurl);
 		Ball->PassTarget = KickTarget;
 		UE_LOG(LogSoccerPlayer, Display, TEXT("KickContact: %s released the ball %.2fs after the press"), *GetName(), GetWorld()->GetTimeSeconds() - KickPressTime);
 	}
@@ -776,11 +818,27 @@ bool ASoccerCharacter::Shoot(float Charge, FVector AimDir)
 		AimDir = GetActorForwardVector();
 	}
 	KickTarget = nullptr;
-	const float Length = QueueKick([this, GoalLocation = Goal->GetActorLocation(), AimDir, Charge]()
+	const FVector Run = GetVelocity().Size2D() > 150.f ? GetVelocity() : GetActorForwardVector(); // now: in the swing he turns to the goal
+	const float Length = QueueKick([this, GoalLocation = Goal->GetActorLocation(), AimDir, Charge, Run]()
 	{
-		const FVector Velocity = ComputeShotVelocity(GetBall()->GetActorLocation(), GoalLocation, AimDir, Charge,
-			ShotCornerOffset, ShotSpeedRange, ShotHeightRange, -GetWorld()->GetGravityZ());
-		UE_LOG(LogSoccerPlayer, Display, TEXT("Shot: %s charge %.2f, %.0f cm/s"), *GetName(), Charge, Velocity.Size());
+		const FVector From = GetBall()->GetActorLocation();
+		const float Gravity = -GetWorld()->GetGravityZ();
+		FVector Velocity = ComputeShotVelocity(From, GoalLocation, AimDir, Charge, ShotCornerOffset, ShotSpeedRange, ShotHeightRange, Gravity);
+		KickCurl = ComputeCurl(Run, Velocity, ShotCurl, ASoccerBall::MaxCurl);
+		// It starts off beside the corner by as much as it will bend. Measured square to the shot: along the goal line a shot from the wing would be put wide.
+		const FVector Aim = Velocity;
+		auto Crossing = [&](const FVector& Plane, const FVector& Facing, float Curl)
+		{
+			return SoccerKeeper::PredictCrossing(From, Velocity, Plane, Facing, GetBall()->Mesh->GetLinearDamping(), Gravity, 3.f, Curl);
+		};
+		const SoccerKeeper::FCrossing Straight = Crossing(GoalLocation, FVector(From.X - GoalLocation.X, 0.f, 0.f), 0.f);
+		for (int32 i = 0; i < 2 && KickCurl != 0.f; ++i) // the second time for what the first turn changed
+		{
+			const SoccerKeeper::FCrossing Bent = Straight.bCrosses ? Crossing(Straight.Point, From - Straight.Point, KickCurl) : Straight;
+			KickCurl = Bent.bCrosses ? KickCurl : 0.f; // it hardly gets there
+			Velocity = Bent.bCrosses ? Velocity.RotateAngleAxis(FMath::FindDeltaAngleDegrees((Bent.Point - From).Rotation().Yaw, (Straight.Point - From).Rotation().Yaw), FVector::UpVector) : Aim;
+		}
+		UE_LOG(LogSoccerPlayer, Display, TEXT("Shot: %s charge %.2f, %.0f cm/s, curl %.2f"), *GetName(), Charge, Velocity.Size(), KickCurl);
 		return Velocity;
 	}, ShotMontage, ShotContactDelay, Goal->GetActorLocation() - GetActorLocation());
 	UE_LOG(LogSoccerPlayer, Display, TEXT("Shot: %s winds up, montage %.2fs"), *GetName(), Length);
@@ -973,6 +1031,11 @@ int32 ASoccerCharacter::ChoosePassTarget(const FVector& From, const FVector& Aim
 float ASoccerCharacter::ComputePassSpeed(float Distance, float Base, float PerCm, const FVector2f& Range)
 {
 	return FMath::Clamp(Base + PerCm * Distance, Range.X, Range.Y);
+}
+
+float ASoccerCharacter::ComputeCurl(const FVector& Run, const FVector& Shot, float PerSwing, float Max)
+{
+	return FMath::Clamp(float(FVector::CrossProduct(Run.GetSafeNormal2D(), Shot.GetSafeNormal2D()).Z) * PerSwing, -Max, Max);
 }
 
 FVector ASoccerCharacter::ComputeShotVelocity(const FVector& BallLocation, const FVector& GoalCentre, const FVector& AimDir, float Charge,

@@ -1,5 +1,6 @@
 #include "AI/SoccerAIController.h"
 #include "AI/SoccerFormation.h"
+#include "AI/SoccerKeeper.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Combat/SoccerCombatComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -143,6 +144,15 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 			else if (ASoccerCharacter* Taker = Mode->SetPiece->GetTaker()) { Taker->Destroy(); }
 			Wrapper.TickTestWorld(Dt);
 		}
+		// Seen from the spot, where it will cross the goal line: a curling shot starts off beside its aim. Short of the line: the way it goes now.
+		auto Comes = [&]()
+		{
+			const FVector At = Ball->GetActorLocation(), Velocity = Ball->GetVelocity();
+			const float End = Velocity.X > 0.f ? 1.f : -1.f;
+			const SoccerKeeper::FCrossing Line = SoccerKeeper::PredictCrossing(At, Velocity, FVector(End * SoccerPitch::HalfLength, 0.f, 0.f), FVector(-End, 0.f, 0.f),
+				Ball->Mesh->GetLinearDamping(), -World->GetGravityZ(), 3.f, Ball->GetCurl());
+			return Line.bCrosses ? (Line.Point - USoccerFoulRules::ComputeFreeKickSpot(Spot)).GetSafeNormal2D() : Velocity.GetSafeNormal2D();
+		};
 		if (Case.Key == EFreeKickCase::RestartInDip)
 		{
 			TestTrue(Name + TEXT("the screen goes black for the cut"), RunUntil(15.f, [Camera]() { return Camera->bEnableFading && Camera->FadeAmount > 0.5f; }));
@@ -170,7 +180,7 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 			const ASoccerCharacter* Kicker = Mode->SetPiece->GetTaker();
 			RunUntil(5.f, Playing);
 			TestTrue(FString::Printf(TEXT("%sthe kick is taken for him (ball at %.0f cm/s)"), *Name, Ball->GetVelocity().Size()), Kicker && Ball->LastToucher.Get() == Kicker && Ball->GetVelocity().Size() > 300.f);
-			const float AimOff = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Aimed, Ball->GetVelocity().GetSafeNormal2D()), -1.0, 1.0)));
+			const float AimOff = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Aimed, Comes()), -1.0, 1.0)));
 			TestTrue(FString::Printf(TEXT("%sand it goes where he aimed (%.0f degrees off)"), *Name, AimOff), AimOff < (bAimsWide ? 45.f : 5.f)); // a pass bends to a team-mate
 			if (bAimsWide)
 			{
@@ -185,7 +195,7 @@ bool FSoccerFreeKickWorldTest::RunTest(const FString& Parameters)
 			TestTrue(Name + TEXT("the kick is accepted"), Mode->SetPiece->RequestKick(true, 0.7f));
 			RunUntil(5.f, Playing);
 			const FVector Went = Ball->GetVelocity().GetSafeNormal2D();
-			const float Off = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Marked, Went), -1.0, 1.0)));
+			const float Off = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Marked, Comes()), -1.0, 1.0)));
 			TestTrue(FString::Printf(TEXT("%sthe ball goes where the marker pointed (%.1f degrees off)"), *Name, Off), Off < 2.f);
 			TestTrue(Name + TEXT("which is not where the aim pointed here"), FVector::DotProduct(Along, Marked) < 0.99f);
 			const ASoccerCharacter* Kicker = Mode->SetPiece->GetTaker();

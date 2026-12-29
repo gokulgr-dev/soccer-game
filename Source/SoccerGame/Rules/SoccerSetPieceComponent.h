@@ -174,9 +174,6 @@ public:
 	/** Where the run-up starts. Shortened if it would start in the goal or in the stands. */
 	static FVector ComputeMark(const FVector& Plant, const FVector& AimDir, float Distance, float Angle);
 
-	/** True if a ball that moved From -> To this frame hit a player standing at Man. */
-	static bool HitsMan(const FVector& From, const FVector& To, const FVector& Man);
-
 	/** Speed (cm/s) that covers Distance in TimeLeft, never slower than a walk or faster than a sprint, easing in at the end. */
 	static float ApproachSpeed(float Distance, float TimeLeft, float SprintSpeed);
 
@@ -239,7 +236,6 @@ private:
 	float DipTime = -1.f; // since the dip to black began; negative = no dip
 	bool bKickIsShot = false;
 	float ShotWaits = -1.f;                // seconds since the human let go of Shoot and the taker still has to come round; -1 = no shot asked for
-	FVector LastBall = FVector::ZeroVector; // ball position last frame, for the wall
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> MarkerMaterial;

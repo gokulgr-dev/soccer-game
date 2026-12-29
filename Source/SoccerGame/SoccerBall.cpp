@@ -1,6 +1,7 @@
 #include "SoccerBall.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "EngineUtils.h"
 #include "AI/SoccerFormation.h"
 #include "AI/SoccerKeeper.h"
@@ -38,7 +39,9 @@ ASoccerBall::ASoccerBall()
 	Mesh->SetSimulatePhysics(true);
 	Mesh->BodyInstance.SetMassOverride(0.43f); // field only; SetMassOverrideInKg needs GEngine, which the CDO doesn't have
 	Mesh->SetLinearDamping(0.4f);
-	Mesh->SetAngularDamping(0.6f);
+	Mesh->SetAngularDamping(SoccerPitch::BallSpinDamping);
+	Mesh->BodyInstance.bOverrideMaxAngularVelocity = true;
+	Mesh->BodyInstance.MaxAngularVelocity = 7200.f; // deg/s: rolls along up to 3100 cm/s; the engine's 3600 made a faster ball slide
 	Mesh->SetNotifyRigidBodyCollision(true);
 }
 
@@ -46,9 +49,23 @@ void ASoccerBall::AttachToDribbler(ASoccerCharacter* Character)
 {
 	EndHold();
 	bDead = false;
+	if (Dribbler != Character) { ToeReach = GetClass()->GetDefaultObject<ASoccerBall>()->ToeReach; } // other legs
 	Dribbler = Character;
+	Shooter = nullptr;
+	ForgetRun();
 	LastToucher = Character;
 	PassTarget = nullptr;
+}
+
+void ASoccerBall::ForgetRun()
+{
+	bRolling = false;
+	Nudge = FVector::ZeroVector;
+	Touch.Time = GetWorld()->GetTimeSeconds();
+	TurnRate = 0.f;
+	LastWay = Dribbler ? Dribbler->GetVelocity().Rotation().Yaw : 0.f;
+	LastStep = -10.f;
+	LastToe[0] = LastToe[1] = 1000.f; // no foot is on its way yet
 }
 
 void ASoccerBall::HoldBy(ASoccerCharacter* Keeper)
@@ -71,22 +88,118 @@ void ASoccerBall::EndHold()
 	}
 }
 
-float ASoccerBall::TickTouches()
+FVector ASoccerBall::ComputeTouchVelocity(const FVector& Ball, const FVector& Meet, float Gap, float Drag)
 {
-	const float Now = GetWorld()->GetTimeSeconds();
+	const FVector Way = (Meet - Ball) * FVector(1.f, 1.f, 0.f);
+	return Way.GetSafeNormal() * (Way.Size() / FMath::Max(Gap, 0.05f) + 0.5f * Drag * Gap);
+}
+
+FVector ASoccerBall::MeetPoint(float Seconds, bool bRight) const
+{
+	const FVector Run = Dribbler->GetVelocity() * FVector(1.f, 1.f, 0.f);
+	const float Bend = FMath::Clamp(TurnRate * Seconds, -120.f, 120.f);
+	const FVector Ahead = Dribbler->GetActorForwardVector().RotateAngleAxis(Bend, FVector::UpVector);
+	// Off the mark he gets faster on the way there: without that he runs over the ball. Too far is no harm, the grass can slow it.
+	const UCharacterMovementComponent* Move = Dribbler->GetCharacterMovement();
+	const float Gain = FMath::Clamp(float(Move->GetCurrentAcceleration().Size2D()) * Seconds, 0.f, FMath::Max(Move->GetMaxSpeed() - float(Run.Size()), 0.f));
+	return Dribbler->GetActorLocation() + (Run + Run.GetSafeNormal() * Gain * 0.7f).RotateAngleAxis(0.5f * Bend, FVector::UpVector) * Seconds
+		+ Ahead * (ToeReach + 15.f) + FVector(-Ahead.Y, Ahead.X, 0.f) * (bRight ? 7.f : -7.f); // the toe a little under the ball, on the foot's own side
+}
+
+void ASoccerBall::TickDribble(float DeltaSeconds)
+{
+	const float Now = GetWorld()->GetTimeSeconds(), Dt = FMath::Max(DeltaSeconds, UE_KINDA_SMALL_NUMBER);
+	const FVector At = Dribbler->GetActorLocation(), Ahead = Dribbler->GetActorForwardVector(), BallAt = GetActorLocation();
+	const FVector Run = Dribbler->GetVelocity() * FVector(1.f, 1.f, 0.f);
+	const float Speed = Run.Size(), Way = Run.Rotation().Yaw;
+	TurnRate = FMath::Lerp(TurnRate, Speed > 100.f ? FMath::FindDeltaAngleDegrees(LastWay, Way) / Dt : 0.f, FMath::Min(1.f, 10.f * Dt));
+	LastWay = Way;
+
+	// The feet: when each comes through, how far it gets, and whether one reaches the ball.
+	FVector Now3 = Mesh->GetPhysicsLinearVelocity();
+	if (FVector::DotProduct(Now3, Nudge) > 0.f) { Now3 -= Nudge; } // not if it has come back off a post since
 	const USkeletalMeshComponent* Body = Dribbler->GetBodyMesh();
-	// How far the right foot is ahead of the hips; the touch is where its swing forward ends.
-	const float Foot = Body ? FVector::DotProduct(Body->GetBoneLocation(TEXT("foot_r")) - Body->GetBoneLocation(TEXT("pelvis")), Dribbler->GetActorForwardVector()) : 0.f;
-	const bool bSwung = LastFoot < 18.f && Foot >= 18.f;
-	LastFoot = Foot;
-	const float Since = Now - LastTouch;
-	if ((bSwung && Since > 0.22f) || Since > MaxTouchGap)
+	int32 Foot = INDEX_NONE;
+	float Nearest = SoccerPitch::BallRestZ + TouchReach, Inside = 0.f; // Inside: how deep a toe would be in the ball by the next frame, cm, and 2 more: off the mark he gets faster within the frame
+	for (int32 i = 0; Body && i < 2; ++i)
 	{
-		TouchGap = FMath::Clamp(Since, 0.25f, MaxTouchGap); // the next stride takes as long as this one
-		LastTouch = Now;
-		return 0.f;
+		const FVector Toe = Body->GetBoneLocation(i ? TEXT("ball_r") : TEXT("ball_l"));
+		const float Forward = FVector::DotProduct(Toe - At, Ahead), Gap = FVector::Dist(Toe, BallAt);
+		if (Forward > LastToe[i] && Gap < Nearest) { Foot = i; Nearest = Gap; }
+		if (FVector::DotProduct(BallAt - Toe, Ahead) > 0.f)
+		{
+			const FVector ToeNext = Toe + Run * Dt + Ahead * FMath::Clamp(Forward - LastToe[i], 0.f, 15.f);
+			Inside = FMath::Max(Inside, SoccerPitch::BallRestZ + 2.f - float(FVector::Dist(ToeNext, BallAt + Now3 * Dt)));
+		}
+		if (LastToe[i] < 0.f && Forward >= 0.f)
+		{
+			if (Now - LastStep > 0.15f && Now - LastStep < 0.5f) { StepTime = FMath::Lerp(StepTime, Now - LastStep, 0.5f); }
+			LastStep = Now;
+		}
+		if (bToeRises[i] && Forward < LastToe[i] && LastToe[i] > 12.f && LastToe[i] < 45.f) { ToeReach = FMath::Lerp(ToeReach, LastToe[i], 0.5f); } // it has just been furthest out
+		bToeRises[i] = Forward > LastToe[i];
+		LastToe[i] = Forward;
 	}
-	return TouchCurve(Since, TouchGap);
+
+	// A foot shoves the ball out of its way instead of going through it. Only for this frame: the speed of the touch stays what it was.
+	Nudge = Ahead * FMath::Min(Inside / Dt, 300.f);
+	auto Send = [&](FVector Velocity)
+	{
+		Velocity.Z = Now3.Z; // gravity and bounces stay physical
+		Push(Velocity + Nudge);
+	};
+	const bool bRuns = Speed > 150.f && Dribbler->GetFootwork().GetMove() == FSoccerFootwork::EMove::Run && !Dribbler->IsKickPending();
+	if (!bRuns)
+	{
+		bRolling = false;
+		Touch.Time = Now; // the next run starts with a new touch
+		Send(ComputeDribbleVelocity(BallAt, At, Ahead.RotateAngleAxis(DribbleAngle, FVector::UpVector), Run, Dribbler->IsKickPending() ? KickLead : DribbleLead, DribbleStiffness));
+		return;
+	}
+
+	const float Since = Now - Touch.Time;
+	const bool bPlays = Foot != INDEX_NONE && Since > 0.15f;
+	// Unseen players have no moving feet, and a bouncing ball can miss them: then the clock does it.
+	const bool bOverdue = bRolling ? Now > NextTouch + 0.6f * StepTime : Since > 0.6f;
+	const bool bUnderHim = bRolling && Since > 0.15f && FVector::DotProduct(BallAt - At, Ahead) < 20.f;
+	if (bPlays || bOverdue || bUnderHim)
+	{
+		Touch = { Now, bPlays ? Foot == 1 : !Touch.bRight, bPlays };
+		// The third step on is the other foot's again; in a curve he keeps it close and plays it every step.
+		const float Gap = StepTime * (FMath::Abs(TurnRate) > 50.f ? 1.f : 3.f);
+		NextTouch = Now + Gap;
+		bRolling = true;
+		Send(ComputeTouchVelocity(BallAt, MeetPoint(Gap, !Touch.bRight), Gap, TouchDrag + Mesh->GetLinearDamping() * Speed).GetClampedToMaxSize(1400.f));
+		return;
+	}
+	const FVector Flat = Now3 * FVector(1.f, 1.f, 0.f);
+	if (bRolling)
+	{
+		// He ran another way than he meant when he played it: if no foot will get there, he goes and fetches it.
+		// The grass only ever slows it, on its own line: just so much that it is there on the right step.
+		const float Left = FMath::Max(NextTouch - Now, 0.f), Roll = Flat.Size() * Left, Most = 0.5f * MaxTouchDrag * Left * Left;
+		const FVector Line = Flat.GetSafeNormal(), Meet = MeetPoint(Left, !Touch.bRight);
+		const float Travel = FMath::Clamp(float(FVector::DotProduct(Meet - BallAt, Line)), Roll - Most, Roll);
+		if (FVector::Dist2D(BallAt + Line * Travel, Meet) < 60.f)
+		{
+			const float Drag = Left > 0.06f ? 2.f * (Roll - Travel) / (Left * Left) - Mesh->GetLinearDamping() * Flat.Size() : TouchDrag;
+			Send(Line * FMath::Max(Flat.Size() - FMath::Max(Drag, 0.f) * Dt, 0.f));
+			return;
+		}
+		bRolling = false;
+	}
+	Send(Run + ((MeetPoint(0.f, !Touch.bRight) - BallAt) * FVector(1.f, 1.f, 0.f)) * DribbleStiffness);
+}
+
+void ASoccerBall::Push(const FVector& Velocity)
+{
+	Mesh->SetPhysicsLinearVelocity(Velocity);
+	Mesh->SetPhysicsAngularVelocityInRadians(FVector::CrossProduct(FVector::UpVector, Velocity) / SoccerPitch::BallRestZ);
+}
+
+bool ASoccerBall::IsAtFeetOf(const ASoccerCharacter& Player) const
+{
+	return GetActorLocation().Z - (Player.GetActorLocation().Z - Player.GetCapsuleComponent()->GetScaledCapsuleHalfHeight()) < PickupMaxHeight;
 }
 
 ASoccerCharacter* ASoccerBall::GetReceiver() const
@@ -116,13 +229,22 @@ void ASoccerBall::SetDead(ASoccerCharacter* Taker)
 	DeadBallTaker = Taker;
 }
 
-void ASoccerBall::Kick(FVector Velocity, ASoccerCharacter* Kicker)
+float ASoccerBall::GetCurl() const
+{
+	return FMath::Clamp(float(Mesh->GetPhysicsAngularVelocityInRadians().Z) * CurlPerSpin, -MaxCurl, MaxCurl);
+}
+
+void ASoccerBall::Kick(FVector Velocity, ASoccerCharacter* Kicker, float Curl)
 {
 	Release();
-	LastToucher = Kicker;
+	LastToucher = Shooter = Kicker;
 	IgnoredKicker = Kicker;
 	IgnoreKickerUntil = GetWorld()->GetTimeSeconds() + KickerIgnoreTime;
+	// It keeps the roll it had in the direction it now goes. Roll in any other direction would bend a square pass out of a sprint.
+	const FVector Way = Velocity.GetSafeNormal2D();
+	Push(Way * FMath::Max(FVector::DotProduct(Mesh->GetPhysicsLinearVelocity(), Way), 0.f));
 	Mesh->SetPhysicsLinearVelocity(Velocity);
+	Mesh->SetPhysicsAngularVelocityInRadians(FVector(0.f, 0.f, Curl / CurlPerSpin), true);
 }
 
 bool ASoccerBall::IsLockedOut(const ASoccerCharacter* Player) const
@@ -146,42 +268,74 @@ FVector ASoccerBall::ComputeDribbleVelocity(const FVector& BallLocation, const F
 	return DribblerVelocity * FVector(1.f, 1.f, 0.f) + Error * Stiffness;
 }
 
-#if !UE_BUILD_SHIPPING
-/** QA: a free ball whose middle goes through the middle of a player. Nothing stops it there: only a pick-up, a tackle or a save does. */
-void ASoccerBall::LogBodyPass(const FVector& Now)
+bool ASoccerBall::IsKeepersBall(const ASoccerCharacter& Player, const FVector& At)
 {
-	const FVector From = PassFrom;
-	PassFrom = Now;
-	const float Speed = Mesh->GetPhysicsLinearVelocity().Size();
-	if (Dribbler || Speed < 300.f || FVector::Dist(From, Now) > 300.f)
+	return Player.FormationRole == EFormationRole::Keeper && !Player.IsPlayerControlled()
+		&& SoccerKeeper::IsInBox(At, Player.HomeLocation.X >= 0.f ? SoccerPitch::HalfLength : -SoccerPitch::HalfLength);
+}
+
+bool ASoccerBall::ComeOffBody(float DeltaSeconds)
+{
+	const FVector Flat(1.f, 1.f, 0.f), From = LastAt, Now = GetActorLocation(), Velocity = Mesh->GetPhysicsLinearVelocity();
+	LastAt = Now;
+	if (Dribbler || bDead || Velocity.Size() < 300.f || FVector::Dist(From, Now) > FMath::Max(6000.f * DeltaSeconds, 150.f)) // further in a frame is a restart, not a flight
 	{
-		return;
+		return false;
 	}
+	const float Reach = BodyRadius + SoccerPitch::BallRestZ;
+	ASoccerCharacter* Man = nullptr;
+	float First = 1.f; // how far along this frame's way it meets him
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 	{
-		const float Feet = It->GetActorLocation().Z - It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-		if (It->IsDowned() || IsLockedOut(*It) || Now.Z - Feet > 170.f || (*It == LastPassed.Get() && GetWorld()->GetTimeSeconds() - LastPassTime < 0.5f)
-			|| FMath::PointDistToSegment(It->GetActorLocation() * FVector(1.f, 1.f, 0.f), From * FVector(1.f, 1.f, 0.f), Now * FVector(1.f, 1.f, 0.f)) > 25.f)
+		// Low and not too fast is a ball for his feet (first touch). A tackler's leg and a keeper's hands have their own rules.
+		if (It->IsDowned() || It->IsTackling() || IsLockedOut(*It) || IsKeepersBall(**It, From) || (IsAtFeetOf(**It) && Velocity.Size2D() <= PickupMaxBallSpeed))
 		{
 			continue;
 		}
-		LastPassed = *It;
-		LastPassTime = GetWorld()->GetTimeSeconds();
-		const UAnimInstance* Anim = It->GetBodyMesh()->GetAnimInstance();
-		UE_LOG(LogTemp, Display, TEXT("BodyPass: %.2f %s%s, %.0f cm/s, %.0f above his feet, clip %s"), LastPassTime, *It->GetName(),
-			It->bIsReferee ? TEXT(" (referee)") : (It->FormationRole == EFormationRole::Keeper ? TEXT(" (keeper)") : TEXT("")), Speed, Now.Z - Feet, *GetNameSafe(Anim ? Anim->GetCurrentActiveMontage() : nullptr));
+		const FVector Start = (From - It->GetActorLocation()) * Flat, Way = (Now - From) * Flat;
+		const float A = Way.SizeSquared(), B = FVector::DotProduct(Start, Way), Root = B * B - A * (Start.SizeSquared() - Reach * Reach);
+		if (B >= 0.f || Root < 0.f || FVector::DotProduct(Velocity - It->GetVelocity(), Start) >= 0.f)
+		{
+			continue; // away from him, past him, or no faster than he runs himself
+		}
+		const float When = FMath::Max((-B - FMath::Sqrt(Root)) / A, 0.f);
+		const float Height = FMath::Lerp(From.Z, Now.Z, When) - (It->GetActorLocation().Z - It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+		if (When < First && Height < BodyHeight)
+		{
+			First = When;
+			Man = *It;
+		}
 	}
+	if (!Man)
+	{
+		return false;
+	}
+	const FVector At = FMath::Lerp(From, Now, First), Out = ((At - Man->GetActorLocation()) * Flat).GetSafeNormal(), Run = Man->GetVelocity() * Flat;
+	const FVector Meets = Velocity - Run;
+	const float Into = FMath::Max(-float(FVector::DotProduct(Meets, Out)), 0.f);
+	const FVector Along = Meets + Out * Into;
+	UE_LOG(LogTemp, Display, TEXT("Block: it comes off %s at %.0f cm/s, %.0f high"), *Man->GetName(), Meets.Size(), At.Z);
+	SetActorLocation(At, false, nullptr, ETeleportType::TeleportPhysics);
+	LastAt = At;
+	Push(Run + Along * 0.8f + Out * Into * BodyBounce);
+	if (!Man->bIsReferee)
+	{
+		LastToucher = Man; // not Shooter: a deflected shot is still his
+	}
+	PassTarget = nullptr;
+	Man->Stagger(-Out * FMath::Min(Into * 0.08f, 200.f), false);
+	return true;
 }
-#endif
 
 void ASoccerBall::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
 	const FVector BallLocation = GetActorLocation();
-#if !UE_BUILD_SHIPPING
-	LogBodyPass(BallLocation);
-#endif
+	if (ComeOffBody(DeltaSeconds))
+	{
+		return;
+	}
 	if (Dribbler && !IsValid(Dribbler))
 	{
 		Release(); // destroyed (red card, respawn) but not yet garbage collected
@@ -218,26 +372,24 @@ void ASoccerBall::Tick(float DeltaSeconds)
 		{
 			// His foot leads it: straight to where the move has it, but never faster than a ball can be pushed.
 			const FVector Want = Dribbler->GetActorLocation() + SkillFrame.RotateVector(SoccerSkill::Pose(Skill, SkillT, Dribbler->GetSkillSide()).Ball);
-			FVector Push = ((Want - BallLocation) * FVector(1.f, 1.f, 0.f) * 18.f + Dribbler->GetVelocity() * FVector(1.f, 1.f, 0.f)).GetClampedToMaxSize(1100.f);
-			Push.Z = Mesh->GetPhysicsLinearVelocity().Z;
-			Mesh->SetPhysicsLinearVelocity(Push);
-			LastTouch = GetWorld()->GetTimeSeconds();
+			FVector Velocity = ((Want - BallLocation) * FVector(1.f, 1.f, 0.f) * FMath::Min(18.f, 1.f / FMath::Max(DeltaSeconds, UE_KINDA_SMALL_NUMBER)) + Dribbler->GetVelocity() * FVector(1.f, 1.f, 0.f)).GetClampedToMaxSize(1100.f);
+			Velocity.Z = Mesh->GetPhysicsLinearVelocity().Z;
+			Push(Velocity);
+			ForgetRun();
 			return;
 		}
-		// Nearest right after the foot has caught up with it, then it rolls ahead: the touches, instead of a ball on a stick.
-		const float Pace = FMath::Clamp(Dribbler->GetVelocity().Size2D() / 400.f, 0.f, 1.f);
-		const float Lead = (Dribbler->IsSprinting() ? SprintDribbleLead : DribbleLead) + TouchRoll * Pace * (TickTouches() - 0.6f);
-		FVector Velocity = ComputeDribbleVelocity(BallLocation, Dribbler->GetActorLocation(),
-			Dribbler->GetActorForwardVector().RotateAngleAxis(DribbleAngle, FVector::UpVector),
-			Dribbler->GetVelocity(), Lead, DribbleStiffness);
-		Velocity.Z = Mesh->GetPhysicsLinearVelocity().Z; // gravity and bounces stay physical
-		Mesh->SetPhysicsLinearVelocity(Velocity);
+		TickDribble(DeltaSeconds);
 		return;
 	}
 
 	if (bDead)
 	{
 		return; // it lies still until the free kick is struck; not even the taker dribbles it
+	}
+	if (const float Curl = GetCurl(); FMath::Abs(Curl) > 0.01f)
+	{
+		const FVector Velocity = Mesh->GetPhysicsLinearVelocity();
+		Mesh->AddForce(FVector(-Velocity.Y, Velocity.X, 0.f) * Curl, NAME_None, true); // the air pushes a spinning ball aside
 	}
 
 	// After a goal the ball lies in the net: nobody walking past picks it up.
@@ -258,7 +410,7 @@ void ASoccerBall::Tick(float DeltaSeconds)
 		{
 			continue;
 		}
-		if (It->FormationRole == EFormationRole::Keeper && !It->IsPlayerControlled() && SoccerKeeper::IsInBox(BallLocation, It->HomeLocation.X >= 0.f ? SoccerPitch::HalfLength : -SoccerPitch::HalfLength))
+		if (IsKeepersBall(**It, BallLocation))
 		{
 			continue; // in his box he picks it up with his hands (ASoccerAIController::ActKeeper)
 		}
@@ -268,15 +420,43 @@ void ASoccerBall::Tick(float DeltaSeconds)
 			continue;
 		}
 		// Only at the feet: a shot or lofted pass flying past at head height is not controlled.
-		const float AboveFeet = BallLocation.Z - (It->GetActorLocation().Z - It->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-		if (Dist <= BestDist && AboveFeet < PickupMaxHeight)
+		if (Dist <= BestDist && IsAtFeetOf(**It))
 		{
 			BestDist = Dist;
 			Best = *It;
 		}
 	}
-	if (Best)
+	if (!Best)
 	{
-		AttachToDribbler(Best);
+		return;
+	}
+	// It rolls on until it is at his feet, or as near as it will get. Near and When: the closest it comes to him on its way in this frame.
+	const FVector Run = Best->GetVelocity() * FVector(1.f, 1.f, 0.f), Meets = Mesh->GetPhysicsLinearVelocity() * FVector(1.f, 1.f, 0.f) - Run;
+	const FVector ToHim = (Best->GetActorLocation() - BallLocation) * FVector(1.f, 1.f, 0.f);
+	const float Speed = Meets.Size(), Closest = FVector::DotProduct(Meets, ToHim) / FMath::Max(Speed * Speed, 1.f), When = FMath::Clamp(Closest, 0.f, DeltaSeconds);
+	const float Near = (Meets * When - ToHim).Size();
+	const bool bHeavy = Speed > HeavyTouchSpeed, bAtFeet = Near < FirstTouchReach;
+	if (Speed > 300.f && (Closest < 0.f || (!bAtFeet && (bHeavy || Closest > DeltaSeconds || Near > StandingPickupRadius))))
+	{
+		return; // on its way to him, away from him, or past him out of reach. A slow one he just collects.
+	}
+	if (Speed > 500.f)
+	{
+		UE_LOG(LogTemp, Display, TEXT("FirstTouch: %s takes it at %.0f cm/s, %.0f cm away%s"), *Best->GetName(), Speed, Near, bHeavy ? TEXT(", heavy") : TEXT(""));
+	}
+	if (bHeavy)
+	{
+		Kick(Run - Meets * HeavyTouchBounce, Best); // too hard to kill: it comes off him, and anybody can have it
+		return;
+	}
+	AttachToDribbler(Best);
+	if (Speed > 300.f || bAtFeet)
+	{
+		Touch.Time -= 1.f; // on the run this is a touch, straight into his stride
+	}
+	else
+	{
+		bRolling = true; // his, but it rolls on until a foot gets there
+		NextTouch = GetWorld()->GetTimeSeconds() + 2.f * StepTime;
 	}
 }

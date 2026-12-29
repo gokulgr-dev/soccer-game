@@ -172,6 +172,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UAnimMontage> FlyingKickMontage;
 
+	/** First touch of a man who stands or walks (Tools/ue_receive_setup.py). Its KickContact notify is where the foot is up for the ball. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Kick")
+	TObjectPtr<UAnimMontage> ReceiveMontage;
+
 	/** The plain (clean) tackle: a real slide along the grass. Falls back to the barge if unset. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UAnimMontage> SlideTackleMontage;
@@ -285,6 +289,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float ShotCornerOffset = 300.f;
 
+	/** Curl (rad/s) of a shot struck square across his run. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float ShotCurl = 0.6f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float TackleLungeSpeed = 1100.f;
 
@@ -334,7 +342,7 @@ public:
 	/** How far a bump or a tackle has him off balance (deg, world). */
 	const FVector& GetSway() const { return Sway; }
 
-	/** True if this character may kick the ball now: they dribble it, or it is free and within BallReach. */
+	/** True if this character may kick the ball now: they dribble it, or it is free, within BallReach and low enough for the feet. */
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	bool CanKick(const ASoccerBall* Ball) const;
 
@@ -414,6 +422,8 @@ public:
 	static int32 ChoosePassTarget(const FVector& From, const FVector& AimDir, const TArray<FVector>& Candidates, float MinDot);
 	/** Clamp(Base + PerCm * Distance, Range.X, Range.Y). */
 	static float ComputePassSpeed(float Distance, float Base, float PerCm, const FVector2f& Range);
+	/** Curl (rad/s, + = right) of a shot struck in the direction Shot by a man running along Run: the way his leg swings across. */
+	static float ComputeCurl(const FVector& Run, const FVector& Shot, float PerSwing, float Max);
 	/** Launch velocity from BallLocation to the goal corner (GoalCentre +-CornerOffset in Y) nearest AimDir, ignoring drag. */
 	static FVector ComputeShotVelocity(const FVector& BallLocation, const FVector& GoalCentre, const FVector& AimDir, float Charge,
 		float CornerOffset, const FVector2f& SpeedRange, const FVector2f& HeightRange, float Gravity);
@@ -473,6 +483,8 @@ private:
 	void ApplyBraking();
 
 	void TickSkill();
+	/** Lifts the foot in time for a pass that comes to him, and puts it down again. */
+	void TickReceive();
 	ESoccerSkill Skill = ESoccerSkill::None;
 	float SkillStart = 0.f, SkillReady = 0.f, SkillSide = -1.f, BurstUntil = 0.f, WrongUntil = 0.f;
 	bool bSkillFooled = false;
@@ -518,6 +530,7 @@ private:
 	int32 KickMontageID = INDEX_NONE; // the montage instance swinging for the queued kick
 	float KickContactTime = -1.f; // montage position of its KickContact notify, -1 = none
 	TFunction<FVector()> PendingKickVelocity;
+	float KickCurl = 0.f; // of the kick that is being struck; the shot sets it with its velocity
 	TWeakObjectPtr<ASoccerCharacter> KickTarget; // the team-mate the queued kick is meant for; null for a shot or a pass into space
 	FVector KickFacing = FVector::ForwardVector;
 	float KickPressTime = 0.f;

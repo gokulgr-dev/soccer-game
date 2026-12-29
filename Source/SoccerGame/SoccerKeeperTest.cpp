@@ -43,6 +43,7 @@ bool FSoccerKeeperRulesTest::RunTest(const FString& Parameters)
 	const FCrossing Flat = PredictCrossing(FVector(Goal - 1500.f, 100.f, 25.f), FVector(1200.f, 0.f, 0.f), At, Out, 0.f, 980.f, 3.f);
 	TestTrue(TEXT("a rolling ball passes after distance / speed"), Flat.bCrosses && FMath::IsNearlyEqual(Flat.Time, 1.f, 0.02f) && FMath::IsNearlyEqual(Flat.Point.Y, 100.0, 1.0));
 	TestTrue(TEXT("it stays on the grass"), Flat.Point.Z < 30.f);
+	TestTrue(TEXT("a curling one comes further over"), PredictCrossing(FVector(Goal - 1500.f, 100.f, 25.f), FVector(1200.f, 0.f, 0.f), At, Out, 0.f, 980.f, 3.f, 0.2f).Point.Y > Flat.Point.Y + 80.f);
 	TestFalse(TEXT("a ball going away never does"), PredictCrossing(FVector(Goal - 1500.f, 0.f, 25.f), FVector(-900.f, 0.f, 0.f), At, Out, 0.f, 980.f, 3.f).bCrosses);
 	TestFalse(TEXT("nor one that has gone past him"), PredictCrossing(FVector(Goal - 100.f, 0.f, 25.f), FVector(900.f, 0.f, 0.f), At, Out, 0.f, 980.f, 3.f).bCrosses);
 
