@@ -443,14 +443,18 @@ bool FSoccerShotAimTest::RunTest(const FString& Parameters)
 }
 
 // The AI counts its shooting distance from the goal line too, not from the actor a metre behind it.
+// Issue 24: with a keeper in his goal he takes the ball nearer first.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerAIShootRangeTest, "SoccerGame.AI.ShootRange",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FSoccerAIShootRangeTest::RunTest(const FString& Parameters)
 {
-	for (const float End : { 1.f, -1.f })
+	float Free = 0.f; // where he shot from with only the keeper to beat
+	for (const float Case : { 1.f, -1.f, 2.f, -2.f, 3.f, -3.f }) // which way he attacks; 2 = with a keeper in the goal, 3 = and a defender near his way
 	{
-		const FString Name = FString::Printf(TEXT("attacking %sX: "), End > 0.f ? TEXT("+") : TEXT("-"));
+		const bool bKeeper = FMath::Abs(Case) > 1.f, bDefender = FMath::Abs(Case) > 2.f;
+		const float End = FMath::Sign(Case);
+		const FString Name = FString::Printf(TEXT("attacking %sX%s: "), End > 0.f ? TEXT("+") : TEXT("-"), bDefender ? TEXT(", keeper and defender") : bKeeper ? TEXT(", keeper in goal") : TEXT(""));
 		FBallWorld World;
 		if (!World.Start(*this, TEXT("Cat"))) { return false; }
 		World.StartRun(60);
@@ -458,9 +462,25 @@ bool FSoccerAIShootRangeTest::RunTest(const FString& Parameters)
 		W->SpawnActor<ASoccerGoal>(ASoccerGoal::StaticClass(), FTransform(FVector(End * 3200.f, 0.f, 122.f)))->ScoringTeam = World.Player->Team;
 		if (ASoccerGameState* GS = W->GetGameState<ASoccerGameState>()) { GS->SetMatchPhase(EMatchPhase::Playing); }
 		for (TActorIterator<ASoccerCharacter> It(W); It; ++It) { if (*It != World.Player) { It->Destroy(); } } // nobody to pass to: all he can do is shoot
+		if (bKeeper)
+		{
+			ASoccerCharacter* Keeper = W->SpawnActor<ASoccerCharacter>(World.Player->GetClass(), FTransform(FRotator(0.f, End > 0.f ? 180.f : 0.f, 0.f), FVector(End * (SoccerPitch::HalfLength - 320.f), 0.f, 92.f)));
+			if (!TestNotNull(TEXT("the keeper"), Keeper)) { return false; }
+			Keeper->Team = World.Player->Team == ETeam::Cat ? ETeam::Duck : ETeam::Cat;
+			Keeper->FormationRole = EFormationRole::Keeper;
+			if (bDefender)
+			{
+				ASoccerCharacter* Defender = W->SpawnActor<ASoccerCharacter>(World.Player->GetClass(), FTransform(FVector(End * (SoccerPitch::HalfLength - 1600.f), 330.f, 92.f)));
+				if (!TestNotNull(TEXT("the defender"), Defender)) { return false; }
+				Defender->Team = Keeper->Team;
+				Defender->FormationRole = EFormationRole::Defender;
+			}
+		}
 		World.Player->DetachFromControllerPendingDestroy(); // a plain AAIController
 		World.Player->AIControllerClass = ASoccerAIController::StaticClass();
 		World.Player->SpawnDefaultController();
+		if (ASoccerAIController* AI = Cast<ASoccerAIController>(World.Player->GetController())) { AI->SkillChance = 0.f; } // no step-overs now and then
+		if (ASoccerGameMode* Mode = W->GetAuthGameMode<ASoccerGameMode>()) { Mode->bBuildUp = false; } // nor keeping the ball round halfway after the kickoff
 		World.Ball->Release();
 		World.Player->SetActorLocationAndRotation(FVector(End * (SoccerPitch::HalfLength - 2150.f), 0.f, World.Player->GetActorLocation().Z), FRotator(0.f, End > 0.f ? 0.f : 180.f, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
 		World.Ball->SetActorLocation(World.Player->GetActorLocation() * FVector(1.f, 1.f, 0.f) + FVector(End * 60.f, 0.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
@@ -468,7 +488,9 @@ bool FSoccerAIShootRangeTest::RunTest(const FString& Parameters)
 		for (int32 i = 0; i < 240 && !World.Player->IsKickPending(); ++i) { World.Wrapper.TickTestWorld(1.f / 60.f); }
 		const float Left = SoccerPitch::HalfLength - World.Player->GetActorLocation().X * End;
 		TestTrue(Name + TEXT("he shoots"), World.Player->IsKickPending());
-		TestTrue(FString::Printf(TEXT("%sfrom 20 m of the line (%.0f cm)"), *Name, Left), Left > 1940.f && Left <= 2000.f);
+		if (bDefender) { TestTrue(FString::Printf(TEXT("%swith a man on him he takes it sooner (%.0f cm, free %.0f)"), *Name, Left, Free), Left > Free + 100.f && Left < 1900.f); }
+		else if (bKeeper) { Free = Left; TestTrue(FString::Printf(TEXT("%shalf way in, with room before the keeper (%.0f cm)"), *Name, Left), Left > 1000.f && Left < 1600.f); }
+		else { TestTrue(FString::Printf(TEXT("%sfrom 20 m of the line (%.0f cm)"), *Name, Left), Left > 1940.f && Left <= 2000.f); }
 	}
 	return true;
 }
