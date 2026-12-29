@@ -8,7 +8,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
-#include "MotionWarpingComponent.h"
+#include "SoccerAnimNotifies.h"
 #include "SoccerCharacter.h"
 #include "SoccerGameMode.h"
 #include "SoccerGameState.h"
@@ -77,18 +77,24 @@ ASoccerCharacter* USoccerCombatComponent::FindKickVictim() const
 float USoccerCombatComponent::BeginFlyingKick(ASoccerCharacter* Victim)
 {
 	ASoccerCharacter* Me = Self();
-	GetWorld()->GetTimerManager().ClearTimer(StompTimer); // a stomp still waiting for its hit must not consume this kick's victim
-	bStompPending = false;
+	CancelAttack(); // a stomp still waiting for its hit must not consume this kick's victim
 	PendingVictim = Victim;
+	UAnimMontage* Clip = Me->FlyingKickMontage;
+	const FAnimNotifyEvent* Impact = Clip ? Clip->Notifies.FindByPredicate([](const FAnimNotifyEvent& Event) { return Cast<USoccerImpactNotify>(Event.Notify) != nullptr; }) : nullptr;
+	const FVector Leap = Me->GetMontageTravel(Clip) - (Impact ? Me->GetMontageTravel(Clip, Impact->GetTriggerTime()) : FVector::ZeroVector); // until the foot lands
+	float Scale = 1.f;
 	if (Victim)
 	{
 		FaceTowards(Victim->GetActorLocation());
-		if (UMotionWarpingComponent* Warp = Me->FindComponentByClass<UMotionWarpingComponent>())
-		{
-			Warp->AddOrUpdateWarpTargetFromLocationAndRotation(TEXT("AttackTarget"), Victim->GetActorLocation(), (-Me->GetActorForwardVector()).Rotation());
-		}
+		// Land with the two capsules just touching. Not with a Motion Warping target: blocked by the victim, it makes up for the missing way at any speed.
+		const float Touching = Me->GetCapsuleComponent()->GetScaledCapsuleRadius() + Victim->GetCapsuleComponent()->GetScaledCapsuleRadius();
+		Scale = FMath::Clamp((FVector::Dist2D(Me->GetActorLocation(), Victim->GetActorLocation()) - Touching) / FMath::Max(Leap.Size2D(), 1.f), ASoccerCharacter::HoldStill, 1.5f);
 	}
-	return Me->PlaySoccerMontage(Me->FlyingKickMontage);
+	if (Leap.Size2D() > 30.f)
+	{
+		Me->AddActorWorldRotation(FRotator(0.f, -Leap.Rotation().Yaw, 0.f)); // the Cat's clip leaps 42 degrees to the side of its first pose
+	}
+	return Me->PlaySoccerMontage(Clip, 1.f, NAME_None, 0.f, Scale);
 }
 
 bool USoccerCombatComponent::TryStomp()
@@ -122,7 +128,7 @@ bool USoccerCombatComponent::TryStomp()
 	{
 		Montage = bHead ? Me->StompMontage.Get() : Me->HeadKickMontage.Get(); // Maya has no Duck stomp or Cat head kick: use the character's other attack
 	}
-	const float Length = Me->PlaySoccerMontage(Montage);
+	const float Length = Me->PlaySoccerMontage(Montage, 1.f, NAME_None, 0.f, ASoccerCharacter::HoldStill); // the victim's capsule is in the way
 	UE_LOG(LogSoccerCombat, Display, TEXT("Stomp: %s %s %s, montage %s %.2fs"), *Me->GetName(), bHead ? TEXT("head-kicks") : TEXT("stomps"), *Target->GetName(),
 		*GetNameSafe(Montage), Length);
 	if (ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); Mode && Mode->Fouls)
@@ -222,13 +228,7 @@ void USoccerCombatComponent::ReceiveHit(ASoccerCharacter* Attacker)
 	bDowned = true;
 	GetWorld()->GetTimerManager().ClearTimer(StompTimer); // knocked down mid-stomp: the stomp is off
 	bStompPending = false;
-	if (Attacker)
-	{
-		FaceTowards(Attacker->GetActorLocation()); // the fall clip is a fall onto the back
-	}
-	UCharacterMovementComponent* Move = Me->GetCharacterMovement();
-	Move->StopMovementImmediately();
-	Move->DisableMovement();
+	Me->GetCharacterMovement()->StopMovementImmediately(); // from here the fall clip's root motion moves the body; input is ignored while downed
 	Me->SetSprinting(false);
 
 	// The paired Maya fall starts at its contact frame; a character without one falls with the Mixamo clip from the start.
@@ -245,6 +245,15 @@ void USoccerCombatComponent::ReceiveHit(ASoccerCharacter* Attacker)
 	if (FallMontage)
 	{
 		ComputeFall(FallMontage->GetPlayLength(), Start, MaxFallTime, FallRate, Fall);
+		if (Attacker)
+		{
+			FaceTowards(Attacker->GetActorLocation());
+			// The hit throws the body away from the attacker: turn it so the clip's own travel goes that way (a fall onto the back faces the attacker).
+			if (const FVector Travel = Me->GetMontageTravel(FallMontage, Start); Travel.Size2D() > 30.f)
+			{
+				Me->AddActorWorldRotation(FRotator(0.f, 180.f - Travel.Rotation().Yaw, 0.f));
+			}
+		}
 		Me->PlaySoccerMontage(FallMontage, FallRate, NAME_None, Start);
 	}
 	const float Lie = PickDownTime(DownTimeRange, FMath::FRand());
@@ -304,8 +313,23 @@ void USoccerCombatComponent::FinishGetUp()
 {
 	ASoccerCharacter* Me = Self();
 	bDowned = false;
-	Me->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 	UE_LOG(LogSoccerCombat, Display, TEXT("Hit: %s is back up"), *Me->GetName());
+}
+
+void USoccerCombatComponent::CancelAttack()
+{
+	GetWorld()->GetTimerManager().ClearTimer(StompTimer);
+	bStompPending = false;
+	PendingVictim.Reset();
+}
+
+void USoccerCombatComponent::StandUp()
+{
+	if (bDowned)
+	{
+		GetWorld()->GetTimerManager().ClearTimer(LieTimer);
+		FinishGetUp();
+	}
 }
 
 void USoccerCombatComponent::EndPlay(const EEndPlayReason::Type Reason)

@@ -23,7 +23,6 @@ CLIPS = {  # property on ASoccerCharacter: (montage name suffix, folder under Mi
     "walk_off_montage": ("WalkOff", "Referee", "WalkOff"),
     "taunt_montage": ("Taunt", "Celebrations", "Taunt"),
 }
-CELEBRATION_CLIPS = [("Victory", "Victory"), ("FistPump", "FistPump")]
 
 
 def save(asset):
@@ -76,12 +75,8 @@ for char in ("Cat", "Duck"):
     barge = unreal.load_asset("%s/AM_%s_Barge" % (MONTAGES, char))
     assert barge, "missing AM_%s_Barge" % char
     props["shove_montage"] = barge
-    celebrations = [unreal.load_asset("%s/AM_%s_Celebration" % (MONTAGES, char))]
-    assert celebrations[0], "missing AM_%s_Celebration" % char
-    for name, clip in CELEBRATION_CLIPS:
-        celebrations.append(build_montage("AM_%s_%s" % (char, name), "%s/Celebrations/AS_%s_%s" % (ANIMS, char, clip)))
-    set_props("/Game/Characters/Player/BP_%s_Player" % char, props, {"celebration_montages": celebrations})
-    unreal.log("SEN114 %s montages set: %s" % (char, ", ".join(m.get_name() for m in list(props.values()) + celebrations)))
+    set_props("/Game/Characters/Player/BP_%s_Player" % char, props, {})  # the celebrations are set by ue_celebrations.py
+    unreal.log("SEN114 %s montages set: %s" % (char, ", ".join(m.get_name() for m in props.values())))
     # BP_Referee is not touched here: it is the Cheetah now, on its own skeleton, and ue_cheetah_blueprint.py gives it
     # retargeted copies of these montages (a MetaHuman-skeleton montage on it would not play).
 unreal.log("SEN114 confrontation setup done")

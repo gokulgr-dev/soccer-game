@@ -76,8 +76,11 @@ public:
 	/** The flying kick's victim: the opponent in front, preferring the ball carrier. Null if nobody is there. */
 	ASoccerCharacter* FindKickVictim() const;
 
-	/** Faces the victim, sets the Motion Warping target and plays the flying-kick montage. Returns its length, 0 if there is none. */
+	/** Turns the flying-kick montage's leap towards the victim, scales it to end at him, and plays it. Returns its length, 0 if there is none. */
 	float BeginFlyingKick(ASoccerCharacter* Victim);
+
+	/** Forgets a kick or a stomp whose hit has not landed yet. */
+	void CancelAttack();
 
 	/** The same button near a downed opponent: stomp or head kick, reported to the foul judge. False if nobody can be stomped. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer|Combat")
@@ -94,6 +97,9 @@ public:
 
 	/** Victim side of a stomp or head kick: someone already lying reacts (HitFromStompMontage), then goes on lying. */
 	void ReceiveStomp();
+
+	/** Back on his feet at once, without the get-up clip: a camera cut hides it (free kick). */
+	void StandUp();
 
 	/** Playback rate and real duration (s) of a fall clip of Length that starts at Start: played faster if what is left exceeds MaxFall. */
 	static void ComputeFall(float Length, float Start, float MaxFall, float& OutRate, float& OutDuration);

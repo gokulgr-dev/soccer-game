@@ -53,6 +53,19 @@ bool FSoccerJitterProbeTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("A 90 degree snap is one jerk"),
 		Run([](int32 i, FFrame& F) { if (i >= 30) { F.Velocity = FVector(0.f, 400.f, 0.f); } }).DirectionJerks, 1);
 
+	FSoccerJitterProbe Stand;
+	auto Hold = [&Stand, Dt](float Seconds, float Speed)
+	{
+		for (float T = 0.f; T < Seconds; T += Dt) { Stand.Sample(FVector::ZeroVector, FVector(Speed, 0.f, 0.f), 0.f, 450.f, Dt); }
+	};
+	Hold(3.5f, 0.f);
+	Hold(0.2f, 100.f);
+	Hold(3.5f, 10.f);
+	TestEqual(TEXT("A step in between: nobody stood for 4 s"), Stand.Counts.LongStands, 0);
+	Hold(5.f, 0.f);
+	TestEqual(TEXT("One long stand counts once"), Stand.Counts.LongStands, 1);
+	TestTrue(TEXT("The longest stand is kept"), Stand.Counts.LongestStand > 8.f);
+
 	FSoccerJitterProbe Teleport;
 	Teleport.Sample(FVector::ZeroVector, FVector::ZeroVector, 0.f, 450.f, Dt);
 	Teleport.Break();

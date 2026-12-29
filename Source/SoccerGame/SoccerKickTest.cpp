@@ -58,7 +58,15 @@ bool FSoccerKickContactTest::RunTest(const FString& Parameters)
 			World.TickTestWorld(1.f / 60.f);
 			TestTrue(*(Name + TEXT("pass starts")), Kicker->Pass(FVector::ForwardVector));
 			World.TickTestWorld(1.f / 60.f);
-			TestTrue(*(Name + TEXT("slows down for the swing")), Kicker->GetCharacterMovement()->MaxWalkSpeed < Kicker->RunSpeed);
+			// The share of the player's drive that gets through: under 1 in the swing, all of it afterwards. How smoothly: SoccerGame.Anim.KickPace.
+			auto Drive = [&]()
+			{
+				Kicker->ConsumeMovementInputVector();
+				Kicker->AddMovementInput(FVector::ForwardVector, 1.f);
+				return float(Kicker->ConsumeMovementInputVector().Size());
+			};
+			TestTrue(*(Name + TEXT("is in the swing")), Kicker->IsKickPending());
+			TestTrue(*(Name + TEXT("slows down for the swing")), Drive() < 1.f);
 
 			const float ContactTime = Contact->GetTriggerTime();
 			float Before = 0.f, After = 0.f;
@@ -87,15 +95,18 @@ bool FSoccerKickContactTest::RunTest(const FString& Parameters)
 				TestFalse(*(Name + TEXT("a second press right after the kick does not swing again")), Kicker->Pass(FVector::ForwardVector));
 			}
 			World.TickTestWorld(1.f / 60.f);
-			TestEqual(*(Name + TEXT("full speed again")), Kicker->GetCharacterMovement()->MaxWalkSpeed, Kicker->RunSpeed);
+			TestFalse(*(Name + TEXT("the swing is over")), Kicker->IsKickPending());
+			const bool bKept = Kicker->HasBall(), bCanKick = Kicker->CanKick(Ball); // before the wait below moves the ball
+			for (float Wait = 0.f; Wait < Kicker->KickMoveEase + 0.1f; Wait += 1.f / 60.f) { World.TickTestWorld(1.f / 60.f); }
+			TestEqual(*(Name + TEXT("full speed again")), Drive(), 1.f);
 			if (Case.Key == EKickCase::Interrupted || Case.Key == EKickCase::Cancelled)
 			{
-				TestTrue(*(Name + TEXT("a swing that never reached the ball does not kick it")), Kicker->HasBall());
-				TestTrue(*(Name + TEXT("the player can kick again")), Kicker->CanKick(Ball));
+				TestTrue(*(Name + TEXT("a swing that never reached the ball does not kick it")), bKept);
+				TestTrue(*(Name + TEXT("the player can kick again")), bCanKick);
 			}
 			else
 			{
-				TestFalse(*(Name + TEXT("the ball leaves")), Kicker->HasBall());
+				TestFalse(*(Name + TEXT("the ball leaves")), bKept);
 				if (Case.Key == EKickCase::Plain || Case.Key == EKickCase::Shot)
 				{
 					TestTrue(FString::Printf(TEXT("%scontact %.2f s after the press, wanted %.2f"), *Name, Frame / 60.f, Kicker->PassContactDelay),

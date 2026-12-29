@@ -45,11 +45,26 @@ public:
 
 	/** The referee stops this far from the offender (cm). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee", meta = (ClampMin = "0"))
-	float ApproachDistance = 150.f;
+	float ApproachDistance = 190.f;
 
-	/** A run-in that takes longer than this (s) ends with a teleport, so the match cannot hang on a blocked referee. */
+	/** Gaits (cm/s): he walks for small moves, jogs for middling ones and sprints only when play has left him behind. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee|Movement")
+	FVector GaitSpeeds = FVector(160.f, 340.f, 600.f);
+
+	/** How fast he gets up to speed and slows down (cm/s2). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee|Movement", meta = (ClampMin = "1"))
+	float SpeedUp = 450.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee|Movement", meta = (ClampMin = "1"))
+	float SlowDown = 550.f;
+
+	/** How fast he turns (degrees/s). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee|Movement", meta = (ClampMin = "1"))
+	float TurnSpeed = 240.f;
+
+	/** A run-in that takes longer than this (s) ends where he is: he shows the card from there, so the match cannot hang on a blocked referee. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Referee", meta = (ClampMin = "1"))
-	float RunInTimeout = 8.f;
+	float RunInTimeout = 9.f;
 
 	/** Runs to the offender, shows Card, then calls OnFinished. At most one sequence at a time; a second call is ignored. */
 	void StartCardSequence(ASoccerCharacter* Offender, ECardType Card, FSimpleDelegate OnFinished);
@@ -61,6 +76,27 @@ public:
 	void OnCardRaised();
 
 	bool IsCarding() const { return State != EState::Following; }
+	/** Seconds since the card went up; -1 while it is not up. */
+	float GetCardUpSeconds() const;
+
+	/** Free kick: he goes to Spot and watches Look, until FollowPlay. A card he is still showing comes first. */
+	void StandAt(const FVector& Spot, const FVector& Look);
+	/** Puts him on that spot now. Only for the frame of a hard camera cut. */
+	void PlaceAtStand();
+	/** The ball is in play again: back to trailing it. */
+	void FollowPlay() { bHasStand = false; }
+
+	/** Where he watches a free kick from: a few metres to the side of the ball that has more pitch, just goal-side of it, clear of the kick and the wall. */
+	static FVector ComputeFreeKickStand(const FVector& Spot, const FVector& Goal);
+
+	/** The speed for the next frame: towards the gait that suits Distance, no faster than SpeedUp / SlowDown allow, braking in time to stop there. */
+	static float StepSpeed(float Speed, float Distance, float DeltaSeconds, const FVector& Gaits, float SpeedUp, float SlowDown);
+
+	/** The direction for the next frame, turning smoothly from Current to Wanted, and tightly enough to reach a target Distance away. */
+	static FVector StepSteer(const FVector& Current, const FVector& Wanted, float Speed, float Distance, float DeltaSeconds);
+
+	/** Spot moved sideways until it is Clearance away from the line A-B (a passing lane, or one player when A = B). */
+	static FVector StepOffLine(const FVector& Spot, const FVector& A, const FVector& B, float Clearance);
 
 	/**
 	 * Where the referee stands to show a card: Distance to the left of the card camera's shot at the offender (ASoccerPlayerController::CardCutOffset),
@@ -74,12 +110,16 @@ public:
 	 */
 	static bool ComputeFollowTarget(const FVector& Referee, const FVector& Ball, const FVector2f& Band, FVector& OutTarget);
 
+	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
 	enum class EState : uint8 { Following, RunningIn, Showing };
 
-	void MoveToward(const FVector& Target, bool bRun);
+	/** One frame of moving to Target with his eyes on Look. He sets off when it is further than StartDistance. */
+	void MoveTo(const FVector& Target, const FVector& Look, float StartDistance, float DeltaSeconds);
+	/** Trailing the ball: ComputeFollowTarget, then off the passing lanes and out of the players' way. */
+	FVector FollowSpot(const ASoccerBall& Ball, const FVector2f& Band) const;
 	void ArriveAndShow();
 	void Finish();
 
@@ -92,6 +132,21 @@ private:
 	float ShowEnd = 0.f;
 	float MontageEnd = 0.f;
 	bool bRaised = false;
+	float RaisedAt = 0.f;
+	bool bReacted = false; // the carded player has answered
+	float Speed = 0.f;            // what he is doing now; ramps, never jumps
+	bool bMoving = false;
+	bool bFacingRun = false;      // a long run: he turns and runs; short of that he keeps facing the ball
+	FVector SteerDir = FVector::ZeroVector;
+	bool bHasStand = false;
+#if !UE_BUILD_SHIPPING
+	void TickDebugCamera();
+	class ACameraActor* DebugCamera = nullptr;
+	TWeakObjectPtr<AActor> DebugReturnTo; // what the player saw before
+	float NextDebugLog = 0.f;
+#endif
+	FVector StandSpot = FVector::ZeroVector;
+	FVector StandLook = FVector::ZeroVector;
 
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> CardProp;

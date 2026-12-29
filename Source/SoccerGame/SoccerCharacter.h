@@ -3,9 +3,12 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "SoccerTypes.h"
+#include "SoccerSkill.h"
+#include "SoccerFootwork.h"
 #include "SoccerCharacter.generated.h"
 
 class UAnimMontage;
+class UAnimSequenceBase;
 class UBlendSpace;
 class UDecalComponent;
 class ASoccerBall;
@@ -75,6 +78,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Confrontation")
 	TArray<TObjectPtr<UAnimMontage>> CelebrationMontages;
 
+	/** A captured celebration that covers ground: he runs with his arms up, pumps his fists and stands with them wide. Its root motion carries him. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer")
+	TObjectPtr<UAnimMontage> CelebrationRunMontage;
+
 	// SEN-114. shortcut: Mixamo stand-ins (Argue, Taunt, WalkOff, ShovedBack; the shove is the Barge) until the SEN-111 paired clips land.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Confrontation")
 	TObjectPtr<UAnimMontage> ArgueMontage;
@@ -100,16 +107,78 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
 	TObjectPtr<UAnimMontage> ShotMontage;
 
-	// Keeper dives (Mixamo GK_DiveSave = the body's left, GK_DiveSave2 = its right). FullBody slot; played by ASoccerAIController::ActKeeper.
+	// Keeper dives (Mixamo GK_DiveSave2 to the body's right, its mirror image to the left). FullBody slot; played by ASoccerAIController::ActKeeper.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
 	TObjectPtr<UAnimMontage> DiveLeftMontage;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Animation")
 	TObjectPtr<UAnimMontage> DiveRightMontage;
 
+	// The keeper's other clips (Tools/ue_keeper_setup.py). Each has a KickContact notify where the hands meet the ball, or let go of it.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Keeper")
+	TObjectPtr<UAnimMontage> CatchMontage;
+
+	/** Off his feet with both hands over his head. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Keeper")
+	TObjectPtr<UAnimMontage> HighCatchMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Keeper")
+	TObjectPtr<UAnimMontage> ScoopMontage;
+
+	/** Pass() throws with this while the ball is in his hands. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Keeper")
+	TObjectPtr<UAnimMontage> ThrowMontage;
+
+	/** The crouch he waits for a shot in, looped. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Keeper")
+	TObjectPtr<UAnimSequenceBase> KeeperReadyAnim;
+
+	/** Seconds from the decision to the ball leaving the hand. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Keeper", meta = (ClampMin = "0.05"))
+	float ThrowContactDelay = 0.7f;
+
+	/** A skill move with the ball at his feet. Side = +1 to leave to his right. False if he has no ball, or is busy. */
+	bool TrySkill(ESoccerSkill NewSkill, float Side);
+	/** The move he is in, how far through it (0..1) and where he faced when it began. None when he is not in one. */
+	ESoccerSkill GetSkill(float& OutT, FRotator& OutFrame) const;
+	float GetSkillSide() const { return SkillSide; }
+	/** He fell for a skill move: for a moment he goes the wrong way and cannot tackle. */
+	void WrongFoot(const FVector& Way, float Seconds);
+	/** The wrong way he is going; zero when nobody has fooled him. */
+	FVector GetWrongWay() const;
+
+	/** Just after a skill move he is this much faster, for this long (s): the reward for beating a man. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Skills", meta = (ClampMin = "1"))
+	float SkillBurst = 1.2f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Skills", meta = (ClampMin = "0"))
+	float SkillBurstSeconds = 0.7f;
+
+	/** Stretches the arms towards Point (world), Weight 0..1, and lifts the whole body by Lift (cm). For this frame only: call it every frame, and the arms go back by themselves. */
+	void ReachFor(const FVector& Point, float Weight, float Lift = 0.f);
+	/**
+	 * Holds the arms out over whatever clip runs: each hand this far (cm; X forward, Y right, Z up) from its own shoulder; further than the arm is long = straight that way.
+	 * Hop lifts the body (cm). Like ReachFor: call it every frame, and the arms go back by themselves.
+	 */
+	void PoseArms(const FVector& Left, const FVector& Right, float Hop = 0.f);
+	bool GetArms(FVector& OutLeft, FVector& OutRight, float& OutHop) const;
+
+	/** What ReachFor asked for in this frame or the last; Weight 0 when nothing did. */
+	float GetReach(FVector& OutPoint, float& OutLift) const;
+	/** Where a ball in his hands is: against the chest, or in the throwing hand once he throws. */
+	FVector GetHoldPoint() const;
+	/** The middle of a ball held against the chest, from the hips and both shoulders. Any space; Size = its units per cm. Pure, shared with the arm pose. */
+	static FVector ComputeHoldPoint(const FVector& Hips, const FVector& LeftShoulder, const FVector& RightShoulder, float Size);
+	/** Time (s) of a montage's KickContact notify, or -1. */
+	static float GetContactTime(const UAnimMontage* Montage);
+
 	// SEN-112 combat. shortcut: Mixamo stand-ins (FlyingKick, FallBack, FallenIdle, GetUp, Shot/Pass kicks) until the SEN-111 Maya clips land.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UAnimMontage> FlyingKickMontage;
+
+	/** First touch of a man who stands or walks (Tools/ue_receive_setup.py). Its KickContact notify is where the foot is up for the ball. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Kick")
+	TObjectPtr<UAnimMontage> ReceiveMontage;
 
 	/** The plain (clean) tackle: a real slide along the grass. Falls back to the barge if unset. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
@@ -163,7 +232,7 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<USoccerCombatComponent> Combat;
 
-	/** Warp target "AttackTarget" is set on this for the flying kick; the montage's MotionWarping window uses it. */
+	/** No warp target is set any more (see BeginFlyingKick); the flying-kick montages still have a MotionWarping window that looks for this. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UMotionWarpingComponent> MotionWarping;
 
@@ -224,8 +293,20 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float ShotCornerOffset = 300.f;
 
+	/** Curl (rad/s) of a shot struck square across his run. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
+	float ShotCurl = 0.6f;
+
+	/** Why shots miss. The same for both teams, human or AI. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball")
+	FShotError ShotError;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float TackleLungeSpeed = 1100.f;
+
+	/** How far (cm) the slide tackle carries the player. The same for both teams, whatever their clips travel. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
+	float SlideDistance = 260.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float TackleCooldown = 1.f;
@@ -264,8 +345,12 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	bool IsSprinting() const { return bWantsSprint && !bExhausted; }
+	/** Knocked off balance: the body swings this way (world, deg/s) and comes back up. A heavy one also costs him a few steps. */
+	void Stagger(const FVector& Push, bool bHeavy);
+	/** How far a bump or a tackle has him off balance (deg, world). */
+	const FVector& GetSway() const { return Sway; }
 
-	/** True if this character may kick the ball now: they dribble it, or it is free and within BallReach. */
+	/** True if this character may kick the ball now: they dribble it, or it is free, within BallReach and low enough for the feet. */
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	bool CanKick(const ASoccerBall* Ball) const;
 
@@ -283,7 +368,15 @@ public:
 	/** True from the press until the foot meets the ball. Tackle, stomp and taunt wait for it, so they can't swallow a pass or shot. */
 	bool IsKickPending() const { return bKickPending; }
 
-	/** During a wind-up any stick direction carries on into the kick, so the body never turns away from the ball it is about to hit. */
+	/** Starts, stops and turns with weight (issues 3 to 6): where the feet are planted, for the pose. */
+	const FSoccerFootwork& GetFootwork() const { return Footwork; }
+	/** In a planted turn his own footwork turns him: nobody else may. */
+	bool IsTurning() const { return Footwork.IsTurning(); }
+
+	/**
+	 * Everybody runs through here: stick, AI and set pieces. A run bends as tightly as its speed allows, and one that goes back on itself plants a foot first.
+	 * During a wind-up any direction carries on into the kick, so the body never turns away from the ball it is about to hit.
+	 */
 	virtual void AddMovementInput(FVector WorldDirection, float ScaleValue = 1.f, bool bForce = false) override;
 
 	/** Forgets the queued kick: play was stopped, or the ball was handed over for a restart. */
@@ -300,6 +393,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0", ClampMax = "1"))
 	float KickMoveScale = 0.55f;
 
+	/** Seconds to slow into the swing, and to get going again after it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0.01"))
+	float KickMoveEase = 0.25f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "1"))
 	float MaxKickPlayRate = 1.25f;
 
@@ -313,6 +410,9 @@ public:
 	/** True while a tackle's winning window is open (for the AI and the HUD). */
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	bool IsTackling() const;
+
+	/** The tackle or stomp under way hits nobody any more (a restart). */
+	void EndTackle();
 
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	bool HasBall() const;
@@ -330,7 +430,11 @@ public:
 	static int32 ChoosePassTarget(const FVector& From, const FVector& AimDir, const TArray<FVector>& Candidates, float MinDot);
 	/** Clamp(Base + PerCm * Distance, Range.X, Range.Y). */
 	static float ComputePassSpeed(float Distance, float Base, float PerCm, const FVector2f& Range);
-	/** Launch velocity from BallLocation to the goal corner (GoalCentre +-CornerOffset in Y) nearest AimDir, ignoring drag. */
+	/** Curl (rad/s, + = right) of a shot struck in the direction Shot by a man running along Run: the way his leg swings across. */
+	static float ComputeCurl(const FVector& Run, const FVector& Shot, float PerSwing, float Max);
+	/** Velocity, turned at random by about Degrees (one standard deviation, at most 2.5 of them) sideways and up or down, never into the grass. As fast as before. */
+	static FVector Misdirect(const FVector& Velocity, float Degrees, FRandomStream& Dice);
+	/** Launch velocity from BallLocation to the goal corner (GoalCentre, on the goal line, +-CornerOffset in Y) nearest AimDir, ignoring drag. Further in than the corner from a tight angle. */
 	static FVector ComputeShotVelocity(const FVector& BallLocation, const FVector& GoalCentre, const FVector& AimDir, float Charge,
 		float CornerOffset, const FVector2f& SpeedRange, const FVector2f& HeightRange, float Gravity);
 
@@ -338,9 +442,17 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Soccer")
 	USkeletalMeshComponent* GetBodyMesh() const;
 
-	/** Plays a montage on the body mesh from StartPosition (s); the other parts follow through Leader Pose. Returns the full length at rate 1, 0 on failure. */
+	static constexpr float HoldStill = 0.01f; // travel scale: root motion too small to see still holds the capsule
+
+	/**
+	 * Plays a montage on the body mesh from StartPosition (s); the other parts follow through Leader Pose. Returns the full length at rate 1, 0 on failure.
+	 * The clip's root motion moves the capsule, with collision, times TravelScale. 0 = the clip plays in place and the player keeps running under it; HoldStill = in place, and he cannot run or turn.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
-	float PlaySoccerMontage(UAnimMontage* Montage, float PlayRate = 1.f, FName Section = NAME_None, float StartPosition = 0.f);
+	float PlaySoccerMontage(UAnimMontage* Montage, float PlayRate = 1.f, FName Section = NAME_None, float StartPosition = 0.f, float TravelScale = 1.f);
+
+	/** How far a montage's root motion carries this character from StartPosition (s) on, in its own frame (X forward, Y right), cm. Zero for a clip that plays in place. */
+	FVector GetMontageTravel(const UAnimMontage* Montage, float StartPosition = 0.f) const;
 
 	/**
 	 * Debug only, so locomotion can be checked before SEN-106 input exists. SoccerDebugRun: runs in a circle,
@@ -350,6 +462,7 @@ public:
 	bool IsDebugRunning() const { return bDebugRun; }
 
 	virtual void OnConstruction(const FTransform& Transform) override;
+	virtual void PostInitializeComponents() override;
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void PossessedBy(AController* NewController) override;
@@ -363,10 +476,37 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Performance")
 	bool bHideGroomOnAI = true;
 
-private:
-	/** Controlled player: full detail. AI: forced LOD, no groom, URO. Called when the controller changes. */
+	/** Controlled player: full detail. AI: forced LOD, no groom, URO. Called when the controller changes, and for the scorer's close-up. */
 	void ApplyPerformanceTier(bool bControlled);
+
+private:
 	void UpdateMaxWalkSpeed();
+
+	FSoccerFootwork Footwork;
+	bool bFootPlanted = false; // his pose is made every frame meanwhile
+	bool bThinAfterPlant = false; // whether it may skip frames again after that
+	FVector FootworkAt = FVector::ZeroVector; // where TickFootwork last saw him
+	uint64 MoveFrame = 0; // the last frame somebody asked him to move
+	bool RunsWithWeight() const;
+	void TickFootwork(float DeltaSeconds);
+	/** Brakes as hard as the planted feet need, or as the class says when he is not braking. */
+	void ApplyBraking();
+
+	void TickSkill();
+	/** Lifts the foot in time for a pass that comes to him, and puts it down again. */
+	void TickReceive();
+	ESoccerSkill Skill = ESoccerSkill::None;
+	float SkillStart = 0.f, SkillReady = 0.f, SkillSide = -1.f, BurstUntil = 0.f, WrongUntil = 0.f;
+	bool bSkillFooled = false;
+	FRotator SkillFrame = FRotator::ZeroRotator;
+	FVector WrongWay = FVector::ZeroVector;
+
+	FVector ReachPoint = FVector::ZeroVector;
+	float ReachWeight = 0.f, ReachLift = 0.f;
+	uint64 ReachFrame = 0;
+	FVector ArmLeft = FVector::ZeroVector, ArmRight = FVector::ZeroVector;
+	float ArmHop = 0.f;
+	uint64 ArmFrame = 0;
 
 	bool bWantsSprint = false;
 	bool bExhausted = false;
@@ -381,6 +521,10 @@ private:
 	/** Tells the foul judge about a tackle that connected with Victim (SEN-113). */
 	void ReportTackle(ASoccerCharacter* Victim, bool bTouchedBallFirst);
 
+	void TickStagger(float DeltaSeconds);
+	FVector Sway = FVector::ZeroVector, SwaySpeed = FVector::ZeroVector; // deg and deg/s, world
+	float NextBump = 0.f, StumbleUntil = 0.f;
+
 	/**
 	 * Plays Montage and holds the kick until its KickContact notify; with no montage the ball goes now. Returns the montage length.
 	 * Velocity is worked out as the ball leaves: the player and the target move during the wind-up.
@@ -391,10 +535,13 @@ private:
 	void UpdatePendingKick();
 	void ReleaseKick();
 	bool bKickPending = false;
+	float KickPace = 1.f; // eases between 1 and KickMoveScale
 	bool bKickOverdue = false; // the notify was due by the last tick
 	int32 KickMontageID = INDEX_NONE; // the montage instance swinging for the queued kick
 	float KickContactTime = -1.f; // montage position of its KickContact notify, -1 = none
 	TFunction<FVector()> PendingKickVelocity;
+	float KickCurl = 0.f; // of the kick that is being struck; the shot sets it with its velocity
+	TWeakObjectPtr<ASoccerCharacter> KickTarget; // the team-mate the queued kick is meant for; null for a shot or a pass into space
 	FVector KickFacing = FVector::ForwardVector;
 	float KickPressTime = 0.f;
 	mutable TWeakObjectPtr<ASoccerBall> CachedBall;

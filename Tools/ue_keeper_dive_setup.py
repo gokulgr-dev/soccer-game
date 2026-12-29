@@ -1,5 +1,7 @@
 """SEN-150: keeper dive montages from the Mixamo GK_DiveSave clips, set on the player Blueprints.
 
+Run ue_keeper_setup.py after it: that one puts the better, mirrored dive on the left.
+
 Run headless with the editor CLOSED, after building the C++ (needs ASoccerCharacter::DiveLeftMontage / DiveRightMontage):
   UnrealEditor-Cmd.exe SoccerGame.uproject -run=pythonscript -script=Tools/ue_keeper_dive_setup.py
 

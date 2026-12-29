@@ -120,7 +120,6 @@ void ASoccerCrowdSection::Rebuild()
 	}
 	Fans->ClearInstances();
 	Salts.Reset();
-	Clips.Reset();
 	if (!FanMesh)
 	{
 		UE_LOG(LogSoccerCrowdSection, Warning, TEXT("%s has no FanMesh, so the stand is empty"), *GetName());
@@ -152,10 +151,17 @@ void ASoccerCrowdSection::Rebuild()
 			static_cast<float>(Seat.Team), static_cast<float>(Look) };
 		Fans->SetCustomData(I, MakeArrayView(Data, CustomFloats), false);
 		Salts.Add(Seat.Salt);
-		Clips.Add(Clip);
 	}
 	Fans->MarkRenderStateDirty();
 	Current = ECrowdMood::Idle;
+}
+
+void ASoccerCrowdSection::React(UInstancedStaticMeshComponent& Crowd, int32 Fan, int32 Salt, ECrowdMood Mood)
+{
+	const float Before = Crowd.PerInstanceSMCustomData[Fan * CustomFloats + 3];
+	Crowd.SetCustomDataValue(Fan, 1, Now(Crowd.GetWorld()) + Hash01(Salt, 8) * ReactSpread, false);
+	Crowd.SetCustomDataValue(Fan, 2, Before, false);
+	Crowd.SetCustomDataValue(Fan, 3, static_cast<float>(ClipFor(Mood, Salt)), false);
 }
 
 void ASoccerCrowdSection::ApplyMood(ECrowdMood Mood)
@@ -165,15 +171,9 @@ void ASoccerCrowdSection::ApplyMood(ECrowdMood Mood)
 		return;
 	}
 	Current = Mood;
-	const float Time = Now(GetWorld());
 	for (int32 I = 0; I < Salts.Num(); ++I)
 	{
-		const int32 Next = ClipFor(Mood, Salts[I]);
-		const float Change = Time + Hash01(Salts[I], 8) * ReactSpread;
-		Fans->SetCustomDataValue(I, 1, Change, false);
-		Fans->SetCustomDataValue(I, 2, Clips[I], false);
-		Fans->SetCustomDataValue(I, 3, static_cast<float>(Next), false);
-		Clips[I] = Next;
+		React(*Fans, I, Salts[I], Mood);
 	}
 	Fans->MarkRenderStateDirty();
 }
@@ -184,7 +184,6 @@ void ASoccerCrowdSection::HandleMood(EStand InStand, ECrowdMood Mood)
 	{
 		UE_LOG(LogSoccerCrowdSection, Display, TEXT("%s follows the crowd manager: %s"), *GetName(), *UEnum::GetValueAsString(Mood));
 		ApplyMood(Mood);
-		OnAnyMood.Broadcast(InStand, Mood);
 	}
 }
 
@@ -230,7 +229,13 @@ void ASoccerCrowdSection::EndPlay(const EEndPlayReason::Type Reason)
 	Super::EndPlay(Reason);
 }
 
-// Soccer.CrowdMood <North|South|East|West|All> <Idle|Cheer|Boo|Taunted>: sets the mood straight on the sections (debug and screenshots).
+// The manager sets the bowl's fans and tells every section.
+static void SetMood(UWorld* World, EStand Stand, ECrowdMood Mood)
+{
+	for (TActorIterator<ASoccerCrowdManager> It(World); It; ++It) { It->SetMood(Stand, Mood); }
+}
+
+// Soccer.CrowdMood <North|South|East|West|All> <Idle|Cheer|Boo|Taunted>: sets the mood of a stand (debug and screenshots).
 static FAutoConsoleCommandWithWorldAndArgs GCrowdMoodCommand(
 	TEXT("Soccer.CrowdMood"), TEXT("Soccer.CrowdMood <North|South|East|West|All> <Idle|Cheer|Boo|Taunted>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
@@ -243,11 +248,11 @@ static FAutoConsoleCommandWithWorldAndArgs GCrowdMoodCommand(
 		const bool bAll = Args[0].Equals(TEXT("All"), ESearchCase::IgnoreCase);
 		const int64 StandValue = bAll ? 0 : StandEnum->GetValueByNameString(Args[0]);
 		if (!bAll && StandValue == INDEX_NONE) { return; }
-		for (TActorIterator<ASoccerCrowdSection> It(World); It; ++It)
+		for (EStand Stand : TEnumRange<EStand>())
 		{
-			if (bAll || static_cast<int64>(It->Stand) == StandValue)
+			if (bAll || static_cast<int64>(Stand) == StandValue)
 			{
-				It->ApplyMood(static_cast<ECrowdMood>(MoodValue));
+				SetMood(World, Stand, static_cast<ECrowdMood>(MoodValue));
 			}
 		}
 	}));
@@ -278,7 +283,7 @@ static FAutoConsoleCommandWithWorld GCrowdShotsCommand(
 			FTimerHandle Handle;
 			World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(PC, [World, PC, Cam, Shot]()
 			{
-				for (TActorIterator<ASoccerCrowdSection> It(World); It; ++It) { It->ApplyMood(It->Stand == Shot.Stand ? Shot.Mood : ECrowdMood::Idle); }
+				for (EStand Stand : TEnumRange<EStand>()) { SetMood(World, Stand, Stand == Shot.Stand ? Shot.Mood : ECrowdMood::Idle); }
 				TArray<FCrowdSeat> Seats;
 				ASoccerCrowdSection::BuildSeats(Shot.Stand, Seats);
 				const FCrowdSeat& Seat = Seats[Seats.Num() / 2 + 3];
@@ -303,6 +308,7 @@ static FAutoConsoleCommandWithWorldAndArgs GCrowdVisibleCommand(
 	{
 		if (Args.Num() < 1 || !World) { return; }
 		for (TActorIterator<ASoccerCrowdSection> It(World); It; ++It) { It->SetActorHiddenInGame(Args[0] == TEXT("0")); }
+		for (TActorIterator<ASoccerCrowdManager> It(World); It; ++It) { It->ShowBowl(Args[0] != TEXT("0")); }
 	}));
 
 // Soccer.CrowdLook <x y z tx ty tz> [Mood] [Name]: one still from an arbitrary camera for review (CROWD_<Name>), then quits after 5 s.
@@ -321,7 +327,7 @@ static FAutoConsoleCommandWithWorldAndArgs GCrowdLookCommand(
 			if (Value != INDEX_NONE) { Mood = static_cast<ECrowdMood>(Value); }
 		}
 		const FString Name = Args.Num() > 7 ? Args[7] : TEXT("look");
-		for (TActorIterator<ASoccerCrowdSection> It(World); It; ++It) { It->ApplyMood(Mood); }
+		for (EStand Stand : TEnumRange<EStand>()) { SetMood(World, Stand, Mood); }
 		ACameraActor* Cam = World->SpawnActor<ACameraActor>(From, (Target - From).Rotation());
 		PC->SetViewTarget(Cam);
 		FTimerHandle Shot, Quit;

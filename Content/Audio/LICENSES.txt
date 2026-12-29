@@ -20,4 +20,12 @@ Freesound, CC0. These files are the site's HQ mp3 previews, not the original wav
   SW_CrowdBoo: 324893 deleted_user_2104797 "Crowd Boo" (36.99s, MetaSound stops at 2.8s)
   SW_CrowdGoal: 189821 blaukreuz "Goal!" field recording (81.84s, MetaSound stops at 5.0s)
 
+Our own mixes, made by Tools/crowd_audio.py from the CC0 recordings above and imported by Tools/ue_crowd_audio.py
+  SW_CrowdCalm: 189821, before and long after the goal (64 s loop, the murmur under the match)
+  SW_CrowdAttack: 189821, after the goal (40 s loop, comes up when the ball nears a goal)
+  SW_CrowdRoar: 189821, the goal itself, laid over itself for the far stand (18 s)
+  SW_CrowdBoos: 324893, two boos side by side (5.2 s)
+  Match recordings of other games were only measured (level, tone, width). No sound was taken from them.
+
+Not used since then: SW_CrowdBed, SW_CrowdGoal, SW_CrowdBoo and their MS_Crowd* MetaSounds.
 Not used: steamwhistle_0.wav, applause.wav, SW_Kick_LongTake (13.86s), SW_CrowdCheerLoop.
