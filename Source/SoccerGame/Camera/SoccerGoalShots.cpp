@@ -1,7 +1,6 @@
 #include "Camera/SoccerGoalShots.h"
 #include "AI/SoccerFormation.h"
 #include "Engine/DirectionalLight.h"
-#include "EngineUtils.h"
 #include "SoccerLighting.h"
 #include "SoccerGoal.h"
 
@@ -19,14 +18,8 @@ EGoalShot SoccerGoalShots::ShotAt(float Time, float NetSeconds, float ScorerSeco
 
 FVector SoccerGoalShots::FindSun(const UWorld* World)
 {
-	for (TActorIterator<ADirectionalLight> It(World); It; ++It)
-	{
-		if (!It->ActorHasTag(FSoccerLook::Tag)) // not the fill light
-		{
-			return (-It->GetActorForwardVector()).GetSafeNormal2D(UE_SMALL_NUMBER, -FVector::ForwardVector);
-		}
-	}
-	return -FVector::ForwardVector;
+	const ADirectionalLight* Sun = FSoccerLook::FindSun(World);
+	return Sun ? (-Sun->GetActorForwardVector()).GetSafeNormal2D(UE_SMALL_NUMBER, -FVector::ForwardVector) : -FVector::ForwardVector;
 }
 
 bool SoccerGoalShots::IsInsideGround(const FVector& Camera)

@@ -5,8 +5,13 @@
 #include "SoccerTypes.h"
 #include "SoccerCrowdManager.generated.h"
 
+class ASoccerBall;
+class UAudioComponent;
+class UHierarchicalInstancedStaticMeshComponent;
+class USoundBase;
 class USoundClass;
 class USoundMix;
+class UStaticMesh;
 
 /*
  * Crowd event bridge (SEN-115). Listens to ASoccerGameState::OnMatchEvent and works out a mood for each stand.
@@ -30,7 +35,7 @@ class SOCCERGAME_API ASoccerCrowdManager : public AActor
 public:
 	ASoccerCrowdManager();
 
-	/** The Soccer.Crowd switch (0 or 1, read when a match starts). Off for now: no fans, and SC_Crowd is muted. */
+	/** The Soccer.Crowd switch (0 or 1, read when a match starts). 0: no fans, and SC_Crowd is muted. */
 	static bool IsCrowdEnabled();
 
 	/** Fires once per stand whose mood changes. */
@@ -43,6 +48,15 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Crowd")
 	ECrowdMood GetMood(EStand Stand) const { return Moods[static_cast<int32>(Stand)]; }
+
+	/** How much the ball's place excites the crowd: 0 in midfield, 1 in front of a goal. */
+	static float Excitement(const FVector& BallAt);
+
+	/** The fans of one stand start a mood; it lasts until the next one. */
+	void SetMood(EStand Stand, ECrowdMood Mood);
+
+	/** Shows or hides the fans of the stadium bowl. */
+	void ShowBowl(bool bShow);
 
 	/** The stand a world position is nearest to (by the pitch edges). */
 	static EStand NearestStand(const FVector& Location);
@@ -61,11 +75,29 @@ private:
 	UFUNCTION()
 	void HandleMatchEvent(EMatchEvent Event, FVector Location);
 
-	void SetMood(EStand Stand, ECrowdMood Mood);
 	void ResetToIdle();
+
+	/** The louder voices come up when the ball nears a goal, and die away after it. */
+	void FollowBall();
 
 	ECrowdMood Moods[4] = { ECrowdMood::Idle, ECrowdMood::Idle, ECrowdMood::Idle, ECrowdMood::Idle };
 	FTimerHandle HoldTimer;
+	FTimerHandle AttackTimer;
+	float AttackLevel = 0.f;
+	TWeakObjectPtr<ASoccerBall> Ball;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> FanMesh;
+
+	/** The fans of the stadium bowl, if the map has one. */
+	UPROPERTY(Transient)
+	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> Bowl;
+
+	UPROPERTY()
+	TObjectPtr<USoundBase> AttackSound;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> Attack;
 
 	UPROPERTY()
 	TObjectPtr<USoundClass> CrowdSoundClass;

@@ -1,6 +1,12 @@
 #include "Camera/SoccerCrowdManager.h"
+#include "Camera/SoccerCrowdSection.h"
 #include "AI/SoccerFormation.h"
+#include "SoccerBall.h"
 #include "SoccerGameState.h"
+#include "Components/AudioComponent.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "EngineUtils.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
@@ -11,7 +17,7 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerCrowd, Log, All);
 
-static TAutoConsoleVariable<int32> CVarSoccerCrowd(TEXT("Soccer.Crowd"), 0,
+static TAutoConsoleVariable<int32> CVarSoccerCrowd(TEXT("Soccer.Crowd"), 1,
 	TEXT("1 = fans in the stands and crowd sound, 0 = neither. Read when a match starts."));
 
 ASoccerCrowdManager::ASoccerCrowdManager()
@@ -19,11 +25,21 @@ ASoccerCrowdManager::ASoccerCrowdManager()
 	PrimaryActorTick.bCanEverTick = false;
 	static ConstructorHelpers::FObjectFinder<USoundClass> Crowd(TEXT("/Game/Audio/Mix/SC_Crowd.SC_Crowd"));
 	CrowdSoundClass = Crowd.Object;
+	static ConstructorHelpers::FObjectFinder<USoundBase> AttackWave(TEXT("/Game/Audio/Waves/SW_CrowdAttack.SW_CrowdAttack"));
+	AttackSound = AttackWave.Object;
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Dude(TEXT("/Game/Crowd/Dude/SM_DudeFan.SM_DudeFan"));
+	FanMesh = Dude.Object;
 }
 
 bool ASoccerCrowdManager::IsCrowdEnabled()
 {
 	return CVarSoccerCrowd.GetValueOnGameThread() != 0;
+}
+
+float ASoccerCrowdManager::Excitement(const FVector& BallAt)
+{
+	const float ToGoal = FVector2D(SoccerPitch::HalfLength - FMath::Abs(BallAt.X), BallAt.Y).Size();
+	return FMath::GetMappedRangeValueClamped(FVector2f(2200.f, 700.f), FVector2f(0.f, 1.f), ToGoal);
 }
 
 EStand ASoccerCrowdManager::NearestStand(const FVector& Location)
@@ -85,7 +101,27 @@ void ASoccerCrowdManager::BeginPlay()
 	{
 		GS->OnMatchEvent.AddDynamic(this, &ASoccerCrowdManager::HandleMatchEvent);
 	}
-	if (!IsCrowdEnabled() && CrowdSoundClass)
+	// The stadium bowl holds its fans in one instanced mesh with the same custom data as an ASoccerCrowdSection, but no code of its own.
+	for (TActorIterator<AActor> It(GetWorld()); It && !Bowl; ++It)
+	{
+		UHierarchicalInstancedStaticMeshComponent* Fans = It->IsA<ASoccerCrowdSection>() ? nullptr : It->FindComponentByClass<UHierarchicalInstancedStaticMeshComponent>();
+		if (Fans && FanMesh && Fans->GetStaticMesh() == FanMesh && Fans->NumCustomDataFloats == 6)
+		{
+			Bowl = Fans;
+			ShowBowl(IsCrowdEnabled());
+			UE_LOG(LogSoccerCrowd, Display, TEXT("%d fans in the bowl follow the match"), Bowl->GetInstanceCount());
+		}
+	}
+	if (IsCrowdEnabled())
+	{
+		UE_CLOG(!Bowl && !TActorIterator<ASoccerCrowdSection>(GetWorld()), LogSoccerCrowd, Warning, TEXT("The crowd is on, but this level has no fans"));
+		Attack = UGameplayStatics::SpawnSound2D(this, AttackSound, 0.01f, 1.f, 0.f, nullptr, false, false); // null without an audio device
+		if (Attack)
+		{
+			GetWorldTimerManager().SetTimer(AttackTimer, this, &ASoccerCrowdManager::FollowBall, 0.1f, true);
+		}
+	}
+	else if (CrowdSoundClass)
 	{
 		MuteMix = NewObject<USoundMix>(this);
 		MuteMix->Duration = -1.f; // until popped
@@ -96,8 +132,23 @@ void ASoccerCrowdManager::BeginPlay()
 	}
 }
 
+void ASoccerCrowdManager::FollowBall()
+{
+	if (!Ball.IsValid())
+	{
+		Ball = Cast<ASoccerBall>(UGameplayStatics::GetActorOfClass(this, ASoccerBall::StaticClass()));
+	}
+	const float Wanted = Ball.IsValid() ? Excitement(Ball->GetActorLocation()) : 0.f;
+	AttackLevel = FMath::FInterpTo(AttackLevel, Wanted, 0.1f, Wanted > AttackLevel ? 1.5f : 0.4f); // up in a second, down over several
+	Attack->SetVolumeMultiplier(FMath::Max(AttackLevel, 0.01f)); // never quite silent, so the loop is not dropped
+}
+
 void ASoccerCrowdManager::EndPlay(const EEndPlayReason::Type Reason)
 {
+	if (Attack)
+	{
+		Attack->DestroyComponent();
+	}
 	if (MuteMix)
 	{
 		// The audio device outlives the level.
@@ -145,6 +196,28 @@ void ASoccerCrowdManager::SetMood(EStand Stand, ECrowdMood Mood)
 		return;
 	}
 	Current = Mood;
+	if (Bowl)
+	{
+		for (int32 Fan = 0; Fan < Bowl->GetInstanceCount(); ++Fan)
+		{
+			FTransform Seat;
+			Bowl->GetInstanceTransform(Fan, Seat, true);
+			if (NearestStand(Seat.GetLocation()) == Stand)
+			{
+				ASoccerCrowdSection::React(*Bowl, Fan, Fan, Mood);
+			}
+		}
+		Bowl->MarkRenderStateDirty();
+	}
 	UE_LOG(LogSoccerCrowd, Display, TEXT("OnCrowdMood: %s -> %s"), *UEnum::GetValueAsString(Stand), *UEnum::GetValueAsString(Mood));
 	OnCrowdMood.Broadcast(Stand, Mood);
+	ASoccerCrowdSection::OnAnyMood.Broadcast(Stand, Mood);
+}
+
+void ASoccerCrowdManager::ShowBowl(bool bShow)
+{
+	if (Bowl)
+	{
+		Bowl->SetHiddenInGame(!bShow);
+	}
 }

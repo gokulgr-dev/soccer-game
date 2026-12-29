@@ -24,9 +24,19 @@ template <class T> static T* FindOrSpawn(UWorld* World)
 	return Actor;
 }
 
+ADirectionalLight* FSoccerLook::FindSun(const UWorld* World)
+{
+	ADirectionalLight* Sun = nullptr;
+	for (TActorIterator<ADirectionalLight> It(World); It; ++It)
+	{
+		if (!It->ActorHasTag(Tag) && (!Sun || It->GetLightComponent()->Intensity > Sun->GetLightComponent()->Intensity)) { Sun = *It; }
+	}
+	return Sun;
+}
+
 bool FSoccerLook::Apply(UWorld* World) const
 {
-	ADirectionalLight* SunActor = World ? FindActor<ADirectionalLight>(World, false) : nullptr;
+	ADirectionalLight* SunActor = World ? FindSun(World) : nullptr;
 	if (!SunActor)
 	{
 		return false;

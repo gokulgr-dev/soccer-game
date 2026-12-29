@@ -6,6 +6,7 @@
 #include "SoccerCrowdSection.generated.h"
 
 class UHierarchicalInstancedStaticMeshComponent;
+class UInstancedStaticMeshComponent;
 class UStaticMesh;
 class UMaterialInterface;
 class ASoccerCrowdManager;
@@ -58,12 +59,15 @@ public:
 	/** The clip a fan with this salt plays in a mood. Pure, for the automation test. */
 	static int32 ClipFor(ECrowdMood Mood, int32 Salt);
 
+	/** One fan (an instance with the custom data above) starts the clip of a mood. Mark the render state dirty after the last one. */
+	static void React(UInstancedStaticMeshComponent& Crowd, int32 Fan, int32 Salt, ECrowdMood Mood);
+
 	/** Seats of one stand. Pure, for the automation test. 7 tiers: 34 fans on the touchline stands, 20 on the goal-line stands. */
 	static void BuildSeats(EStand Stand, TArray<FCrowdSeat>& Out);
 
 	int32 NumFans() const;
 
-	/** Force a mood on this stand without the manager (console command Soccer.CrowdMood). */
+	/** Every fan of this stand starts a clip of the mood. */
 	void ApplyMood(ECrowdMood Mood);
 
 	/** Rebuild the instances from the seat plan (also runs on construction). */
@@ -82,7 +86,7 @@ private:
 	void HandleMood(EStand InStand, ECrowdMood Mood);
 
 public:
-	/** Fires for every section when the crowd manager reports a mood; used by the review reel to cut to the stand that reacts. */
+	/** Fires for every stand when the crowd manager changes its mood; used by the review reel to cut to the stand that reacts. */
 	static FSoccerSectionMood OnAnyMood;
 
 protected:
@@ -91,7 +95,6 @@ protected:
 	TObjectPtr<UHierarchicalInstancedStaticMeshComponent> Fans;
 
 	TArray<int32> Salts;
-	TArray<float> Clips;     // current clip per instance
 	TWeakObjectPtr<ASoccerCrowdManager> BoundManager;
 	FTimerHandle BindTimer;
 	ECrowdMood Current = ECrowdMood::Idle;

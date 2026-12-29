@@ -1419,6 +1419,7 @@ def cap_for(wave, limit):
     return None
 
 
+# This brings the first crowd sounds back into BP_AudioDirector: run Tools/ue_crowd_audio.py after it.
 def main():
     ensure_dir(ROOT)
     ensure_dir(WAVES)
