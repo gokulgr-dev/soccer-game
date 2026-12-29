@@ -13,6 +13,7 @@
 #include "SoccerAnimInstance.h"
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
+#include "SoccerLighting.h"
 #include "SoccerGameMode.h"
 #include "SoccerGameState.h"
 #include "SoccerPlayerController.h"
@@ -304,6 +305,8 @@ void USoccerReplayComponent::Show(float At, float DeltaTime, bool bCut)
 	UCameraComponent* View = Camera->GetCameraComponent();
 	View->SetFieldOfView(Pass == 0 ? FMath::Clamp(FMath::RadiansToDegrees(2.f * FMath::Atan(520.f / FVector::Dist(Lens, Aim))), 28.f, 60.f) : 52.f);
 	View->PostProcessBlendWeight = 1.f;
+	View->PostProcessSettings = FPostProcessSettings();
+	FSoccerLook().ApplyGradeTo(View->PostProcessSettings);
 	View->PostProcessSettings.bOverride_DepthOfFieldFstop = View->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = true;
 	View->PostProcessSettings.DepthOfFieldFstop = 4.f;
 	View->PostProcessSettings.DepthOfFieldFocalDistance = FVector::Dist(Lens, Aim);

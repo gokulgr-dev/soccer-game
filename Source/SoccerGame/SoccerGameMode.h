@@ -13,6 +13,7 @@ class USoccerFoulComponent;
 class USoccerConfrontationComponent;
 class USoccerReplayComponent;
 class USoccerSetPieceComponent;
+class USoccerPitchMarksComponent;
 class ASoccerBall;
 class ASoccerGameState;
 class USoccerFormation;
@@ -133,6 +134,10 @@ public:
 	/** Walks everyone to his place after a foul and runs the free kick. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Rules")
 	TObjectPtr<USoccerSetPieceComponent> SetPiece;
+
+	/** Grass footprints while players run. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer")
+	TObjectPtr<USoccerPitchMarksComponent> PitchMarks;
 
 	/** Without a referee, the card goes up after this long (s), and play restarts CardHoldSeconds after that. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Flow", meta = (ClampMin = "0"))

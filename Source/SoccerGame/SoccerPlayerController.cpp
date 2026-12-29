@@ -32,6 +32,7 @@
 #include "SoccerGameMode.h"
 #include "Kismet/GameplayStatics.h"
 #include "SoccerHUD.h"
+#include "SoccerLighting.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerInput, Log, All);
 
@@ -320,8 +321,10 @@ void ASoccerPlayerController::OnPossess(APawn* InPawn)
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		FollowCamera = GetWorld()->SpawnActor<ACameraActor>(Params);
-		FollowCamera->GetCameraComponent()->SetFieldOfView(CameraFOV);
-		FollowCamera->GetCameraComponent()->bConstrainAspectRatio = false;
+		UCameraComponent* Lens = FollowCamera->GetCameraComponent();
+		Lens->SetFieldOfView(CameraFOV);
+		Lens->bConstrainAspectRatio = false;
+		Lens->PostProcessBlendWeight = 0.f; // world grade only; DOF is for cuts and replays
 		UpdateCamera(0.f, true);
 		SetViewTarget(FollowCamera);
 	}
@@ -1803,6 +1806,7 @@ void ASoccerPlayerController::TickCardShots()
 		UCameraComponent* Lens = CutCamera->GetCameraComponent();
 		Lens->SetFieldOfView(bReverse ? 42.f : 60.f);
 		Lens->PostProcessSettings = FPostProcessSettings();
+		FSoccerLook().ApplyGradeTo(Lens->PostProcessSettings);
 		Lens->PostProcessBlendWeight = 1.f;
 		Lens->PostProcessSettings.bOverride_DepthOfFieldFstop = Lens->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = true;
 		Lens->PostProcessSettings.DepthOfFieldFstop = bReverse ? 2.f : 4.f;
@@ -1875,8 +1879,12 @@ void ASoccerPlayerController::StartGoalShots(const FVector& Location)
 	const bool bShade = SoccerGoalShots::FindSun(GetWorld()).X * Location.X > 0.f;
 	Lens->PostProcessBlendWeight = 1.f;
 	Lens->PostProcessSettings = FPostProcessSettings();
-	Lens->PostProcessSettings.bOverride_AutoExposureBias = bShade;
-	Lens->PostProcessSettings.AutoExposureBias = NetShadeExposure;
+	FSoccerLook().ApplyGradeTo(Lens->PostProcessSettings);
+	if (bShade)
+	{
+		Lens->PostProcessSettings.bOverride_AutoExposureBias = true;
+		Lens->PostProcessSettings.AutoExposureBias = NetShadeExposure;
+	}
 	if (PromptsWidget) { PromptsWidget->SetRenderOpacity(0.f); } // the controls list would cover the picture
 	CutCamera->SetActorLocationAndRotation(Position, (LookAt - Position).Rotation());
 	SetViewTarget(CutCamera); // a hard cut: a blend would spend the moment the ball hits the net
@@ -1966,7 +1974,8 @@ void ASoccerPlayerController::TickGoalShots(float DeltaTime)
 		UCameraComponent* Lens = CutCamera->GetCameraComponent();
 		Lens->SetFieldOfView(bGroup ? GroupFOV : ScorerFOV);
 		Lens->PostProcessBlendWeight = ScorerFStop > 0.f ? 1.f : 0.f;
-		Lens->PostProcessSettings.bOverride_AutoExposureBias = false;
+		Lens->PostProcessSettings = FPostProcessSettings();
+		FSoccerLook().ApplyGradeTo(Lens->PostProcessSettings);
 		Lens->PostProcessSettings.bOverride_DepthOfFieldFstop = true;
 		Lens->PostProcessSettings.DepthOfFieldFstop = FMath::Max(ScorerFStop, 0.1f) * (bGroup ? 1.6f : 1.f);
 		Lens->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = true;

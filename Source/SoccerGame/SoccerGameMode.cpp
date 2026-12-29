@@ -1,5 +1,6 @@
 #include "SoccerGameMode.h"
 #include "SoccerLighting.h"
+#include "SoccerPitchMarks.h"
 #include "Replay/SoccerReplay.h"
 #include "SoccerGameState.h"
 #include "SoccerCharacter.h"
@@ -52,6 +53,7 @@ ASoccerGameMode::ASoccerGameMode()
 	Confrontation = CreateDefaultSubobject<USoccerConfrontationComponent>(TEXT("Confrontation"));
 	Replay = CreateDefaultSubobject<USoccerReplayComponent>(TEXT("Replay"));
 	SetPiece = CreateDefaultSubobject<USoccerSetPieceComponent>(TEXT("SetPiece"));
+	PitchMarks = CreateDefaultSubobject<USoccerPitchMarksComponent>(TEXT("PitchMarks"));
 }
 
 void ASoccerGameMode::SpawnTeams()
