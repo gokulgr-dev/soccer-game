@@ -18,6 +18,7 @@
 #include "Rules/SoccerFoulComponent.h"
 #include "Combat/SoccerCombatComponent.h"
 #include "MotionWarpingComponent.h"
+#include "SoccerPlayerKit.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerPlayer, Log, All);
 
@@ -151,6 +152,10 @@ void ASoccerCharacter::BeginPlay()
 	Stamina = MaxStamina;
 	UpdateMaxWalkSpeed();
 	ApplyPerformanceTier(IsPlayerControlled());
+	if (!bIsReferee)
+	{
+		SoccerPlayerKit::ApplyMatchKit(this);
+	}
 	GetBodyMesh()->AddTickPrerequisiteActor(this); // the pose is made for where Tick has turned him, or a planted foot slips by one frame of the turn
 	if (const USkeletalMesh* Asset = GetBodyMesh()->GetSkeletalMeshAsset())
 	{

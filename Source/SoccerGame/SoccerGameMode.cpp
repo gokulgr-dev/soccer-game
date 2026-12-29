@@ -24,6 +24,7 @@
 #include "UnrealClient.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
+#include "SoccerPlayerKit.h"
 #include "Engine/World.h"
 #include "RenderTimer.h"
 #include "DynamicRHI.h"
@@ -76,8 +77,9 @@ void ASoccerGameMode::SpawnTeams()
 			UE_LOG(LogTemp, Warning, TEXT("SoccerGameMode: no character class for team %d, not spawning it"), static_cast<int32>(Team));
 			continue;
 		}
-		for (const FFormationSlot& Slot : Slots->Slots)
+		for (int32 SlotIndex = 0; SlotIndex < Slots->Slots.Num(); ++SlotIndex)
 		{
+			const FFormationSlot& Slot = Slots->Slots[SlotIndex];
 			const FVector Home = USoccerFormation::SlotToWorld(Slot, Team, SoccerPitch::HalfLength, SoccerPitch::HalfWidth, 92.f); // capsule half height + 2 cm
 			const FTransform At(FRotator(0.f, Team == ETeam::Cat ? 0.f : 180.f, 0.f), Home);
 			ASoccerCharacter* Character = World->SpawnActorDeferred<ASoccerCharacter>(Class, At, nullptr, nullptr,
@@ -88,6 +90,9 @@ void ASoccerGameMode::SpawnTeams()
 			}
 			Character->Team = Team;
 			Character->FormationRole = Slot.Role;
+			const int32 Shirt = SoccerPlayerKit::ShirtNumberForSlot(SlotIndex);
+			Character->ShirtNumber = Shirt;
+			Character->ShirtName = SoccerPlayerKit::ShirtNameFor(Team, Shirt);
 			Character->HomeLocation = Home;
 			Character->AIControllerClass = ASoccerAIController::StaticClass();
 			Character->AutoPossessAI = EAutoPossessAI::Disabled;

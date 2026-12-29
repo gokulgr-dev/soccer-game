@@ -50,6 +50,14 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer")
 	bool bIsReferee = false;
 
+	/** SEN-201: squad number on the kit (set when the game mode spawns the team). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Soccer|Kit", meta = (ClampMin = "0", ClampMax = "99"))
+	int32 ShirtNumber = 0;
+
+	/** Short name for the shirt back / broadcast (set with ShirtNumber). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Soccer|Kit")
+	FString ShirtName;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer", meta = (ClampMin = "0"))
 	float MaxStamina = 100.f;
 
