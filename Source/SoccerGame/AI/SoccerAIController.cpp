@@ -841,7 +841,11 @@ void ASoccerAIController::ActKeeper(ASoccerCharacter& Me)
 	{
 		if (Now < SaveContact)
 		{
-			FaceTo(Me, SaveFacing);
+			FaceTo(Me, SaveFacing, 30.f); // round before the clip has taken him anywhere: his way across was reckoned from there
+		}
+		else
+		{
+			TurnSpeed = 0.f;
 		}
 		ReachForSave(Me, BallFrom, BallLoc, BallVel);
 		return; // the clip carries him: no steps until he is back on his feet
@@ -877,7 +881,11 @@ void ASoccerAIController::ActKeeper(ASoccerCharacter& Me)
 			const SoccerKeeper::FCrossing Ahead = SoccerKeeper::PredictCrossing(BallLoc, BallVel, At + Facing * SoccerKeeper::DiveAhead(FMath::Max(Wide, 0.f)), Facing, Damping, Gravity, 2.5f, Ball->GetCurl());
 			Pass = Ahead.bCrosses ? Ahead : Pass;
 			const FVector Aside = (Pass.Point - At) * FVector(1.f, 1.f, 0.f);
-			if (!StartSave(Me, Pass.Point, Pass.Time) && Aside.Size() > 15.f)
+			if (StartSave(Me, Pass.Point, Pass.Time))
+			{
+				return;
+			}
+			if (Aside.Size() > 15.f)
 			{
 				SetReady(Me, false);
 				SteerTo(Me, At + Aside, true, 10.f, 60.f);
@@ -886,6 +894,12 @@ void ASoccerAIController::ActKeeper(ASoccerCharacter& Me)
 			return;
 		}
 	}
+
+	// Bending down reaches a step in front of him; only a dive goes further.
+	auto InReach = [&](const FVector& Point)
+	{
+		return FMath::Abs(FVector::DotProduct(Point - At, FVector::CrossProduct(FVector::UpVector, Facing))) > 85.f || FVector::DotProduct(Point - At, Facing) < 100.f;
+	};
 
 	// 2. A loose ball that is his: out, and on to it.
 	const bool bInBox = SoccerKeeper::IsInBox(BallLoc, GoalX);
@@ -896,8 +910,8 @@ void ASoccerAIController::ActKeeper(ASoccerCharacter& Me)
 		{
 			SetReady(Me, false);
 			const float Gap = FVector::Dist2D(BallLoc, At);
-			const bool bBeside = FMath::Abs(FVector::DotProduct(BallVel * 0.25f, FVector::CrossProduct(FVector::UpVector, Facing))) > 85.f; // a dive reaches further than bending down does
-			if (Gap < (bBeside ? 190.f : 100.f) && BallLoc.Z < 200.f && StartSave(Me, BallLoc + BallVel * 0.25f, 0.3f))
+			const FVector Meets = BallLoc + BallVel * 0.25f;
+			if (Gap < 190.f && BallLoc.Z < 200.f && InReach(Meets) && StartSave(Me, Meets, 0.3f))
 			{
 				return;
 			}
@@ -909,10 +923,11 @@ void ASoccerAIController::ActKeeper(ASoccerCharacter& Me)
 
 	// 3. A man through on goal with the ball a step ahead of him: down at his feet.
 	const bool bTheirs = Carrier.IsValid() && Carrier->Team != Me.Team && Ball->Dribbler == Carrier.Get();
-	if (bTheirs && bInBox && Now >= NextSmother && FVector::Dist2D(BallLoc, At) < 170.f)
+	const FVector Feet = BallLoc + (bTheirs ? Carrier->GetVelocity() * 0.25f : FVector::ZeroVector);
+	if (bTheirs && bInBox && Now >= NextSmother && FVector::Dist2D(BallLoc, At) < 170.f && InReach(Feet))
 	{
 		NextSmother = Now + 2.f;
-		if (StartSave(Me, BallLoc + Carrier->GetVelocity() * 0.25f, 0.3f))
+		if (StartSave(Me, Feet, 0.3f))
 		{
 			return;
 		}
@@ -936,11 +951,11 @@ void ASoccerAIController::ActKeeper(ASoccerCharacter& Me)
 	FaceTo(Me, bKeeperMoving && Off > 600.f && BallDist > 2500.f ? SteerDir : Facing); // a long way back up the pitch: turn and run
 }
 
-void ASoccerAIController::FaceTo(ASoccerCharacter& Me, const FVector& Look)
+void ASoccerAIController::FaceTo(ASoccerCharacter& Me, const FVector& Look, float Ease)
 {
 	const float Yaw = Me.GetActorRotation().Yaw;
 	const float Delta = Look.IsNearlyZero() ? 0.f : FMath::FindDeltaAngleDegrees(Yaw, Look.Rotation().Yaw);
-	Me.SetActorRotation(FRotator(0.f, Yaw + EaseTurn(Delta, TurnSpeed, TurnRate, TurnEase, GetWorld()->GetDeltaSeconds()), 0.f));
+	Me.SetActorRotation(FRotator(0.f, Yaw + EaseTurn(Delta, TurnSpeed, TurnRate, Ease > 0.f ? Ease : TurnEase, GetWorld()->GetDeltaSeconds()), 0.f));
 }
 
 void ASoccerAIController::SetReady(ASoccerCharacter& Me, bool bWanted)
@@ -985,7 +1000,7 @@ bool ASoccerAIController::StartSave(ASoccerCharacter& Me, const FVector& Point, 
 	const SoccerKeeper::ESave Save = SoccerKeeper::ChooseSave(Lateral, Point.Z);
 	const bool bDive = Save == SoccerKeeper::ESave::DiveLeft || Save == SoccerKeeper::ESave::DiveRight;
 	UAnimMontage* Clip = bDive ? (Save == SoccerKeeper::ESave::DiveRight ? Me.DiveRightMontage : Me.DiveLeftMontage)
-		: (Save == SoccerKeeper::ESave::Scoop ? Me.ScoopMontage : (Save == SoccerKeeper::ESave::HighCatch ? Me.HighCatchMontage : Me.CatchMontage));
+		: (Save == SoccerKeeper::ESave::Scoop ? Me.ScoopMontage : (Save == SoccerKeeper::ESave::HighCatch && Me.HighCatchMontage ? Me.HighCatchMontage : Me.CatchMontage));
 	const float Contact = ASoccerCharacter::GetContactTime(Clip);
 	if (Contact <= 0.f || Time > Contact + 0.05f)
 	{

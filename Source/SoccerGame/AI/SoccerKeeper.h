@@ -32,7 +32,6 @@ namespace SoccerKeeper
 	/** The save for a ball that passes Lateral cm to his right (negative = left) at Height cm above the grass. */
 	ESave ChooseSave(float Lateral, float Height);
 
-	/** A ball this fast (cm/s) is held when it comes near enough to the middle of the body; a wide or hard one is only pushed away. */
 	struct FDive
 	{
 		float Yaw = 0.f;   // how far he turns into it, degrees clockwise
@@ -44,6 +43,7 @@ namespace SoccerKeeper
 	/** ClipTravel (X forward, Y right) is what the clip moves him until his hands meet the ball. Turns and stretches it so it takes him Sideways cm to its own side, and DiveAhead forward. */
 	FDive AimDive(const FVector& ClipTravel, float Sideways, float MaxScale);
 
+	/** A ball this fast (cm/s) is held when it comes near enough to the middle of the body; a wide or hard one is only pushed away. */
 	bool CanHold(float Speed, float Lateral);
 
 	/** A ball he cannot hold: away from the goal and out to the side it was going, never back across the mouth. */

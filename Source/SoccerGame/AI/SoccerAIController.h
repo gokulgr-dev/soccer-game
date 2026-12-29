@@ -203,7 +203,8 @@ private:
 	void ActTackle(ASoccerCharacter& Me);
 	void ActKeeper(ASoccerCharacter& Me);
 	/** Turns him, eased, to look along Look. */
-	void FaceTo(ASoccerCharacter& Me, const FVector& Look);
+	/** Ease 0: the unhurried TurnEase. */
+	void FaceTo(ASoccerCharacter& Me, const FVector& Look, float Ease = 0.f);
 	/** Into or out of the crouch he waits for a shot in. */
 	void SetReady(ASoccerCharacter& Me, bool bWanted);
 	/** Goes for a ball that will be at Point in Time seconds. False if it is still too early for the clip, so he can move first. */

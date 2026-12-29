@@ -161,9 +161,18 @@ bool FSoccerKeeperSavesTest::RunTest(const FString& Side)
 				NextGap = FMath::Min(NextGap, SoccerKeeper::DistanceToPath(Body->GetBoneLocation(Bone), Was, Now));
 			}
 		};
+		// How far across and how far forward he has gone when the ball gets to him.
+		const FVector Toward = (From - Stand).GetSafeNormal2D();
 		Run(2.5f, [&]() { Look(); return Ball->LastToucher == Keeper || GS->CatsScore + GS->DucksScore != Goals; });
+		const FVector Gone = Keeper->GetActorLocation() - Stand;
+		const float Across = FMath::Abs(FVector::DotProduct(Gone, FVector::CrossProduct(FVector::UpVector, Toward))), Forward = FVector::DotProduct(Gone, Toward);
+		AddInfo(Name + FString::Printf(TEXT("he went %.0f across and %.0f forward"), Across, Forward));
 		const bool bSave = Ball->LastToucher == Keeper;
-		TestTrue(Name + TEXT("a ball straight at him does not get past"), bSave || FMath::Abs(Shot.Y) > 60.f);
+		if (Shot.Speed < 3000.f)
+		{
+			TestTrue(Name + TEXT("one he can reach does not get past"), bSave);
+			TestTrue(Name + FString::Printf(TEXT("he goes across the goal, not out of it (%.0f across, %.0f forward)"), Across, Forward), FMath::Abs(Shot.Y) < 200.f || Forward < Across * 0.45f);
+		}
 		if (GS->CatsScore + GS->DucksScore != Goals)
 		{
 			Rockets += Shot.Speed >= 3000.f;
@@ -194,7 +203,6 @@ bool FSoccerKeeperSavesTest::RunTest(const FString& Side)
 		}
 	}
 	AddInfo(FString::Printf(TEXT("%s keeper: %d of %d saved, %d held"), *Side, Saved, int32(UE_ARRAY_COUNT(Shots)), Held));
-	TestTrue(TEXT("he saves most of the shots he can reach"), Saved >= 6);
 	TestTrue(TEXT("he holds some"), Held >= 2);
 	TestTrue(TEXT("a rocket into the corner from close in still goes in"), Rockets >= 1);
 
