@@ -14,6 +14,7 @@
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include <cmath>
 
 ASoccerAIController::ASoccerAIController()
 {
@@ -143,6 +144,50 @@ bool ASoccerAIController::IsOpen(const FVector& From, const FVector& Mate, const
 {
 	const float Dist = FVector::Dist2D(From, Mate);
 	return Dist >= 400.f && Dist <= 2600.f && LaneGap(From, Mate, Foes) >= 170.f && NearestDist(Mate, Foes) >= 250.f;
+}
+
+FShotChoice ASoccerAIController::ChooseShot(const ASoccerCharacter& Shooter, const FVector& From, const FVector& GoalLine, const FVector* Keeper, const TArray<FVector>& Foes, const FVector& Run, float RunShare, float FoeDist)
+{
+	// How often an error of Sigma degrees (one standard deviation) stays within Room degrees.
+	auto Within = [](float Room, float Sigma) { return 0.5f * (1.f + std::erf(Room / (FMath::Max(Sigma, 0.01f) * UE_SQRT_2))); };
+	const ASoccerAIController* Usual = GetDefault<ASoccerAIController>(); // what a keeper can do, as everybody knows it
+	FShotChoice Best;
+	for (const float Side : { -1.f, 1.f })
+	{
+		const FVector Corner = GoalLine + FVector(0.f, Side * Shooter.ShotCornerOffset, 0.f), Way = (Corner - From) * FVector(1.f, 1.f, 0.f);
+		const float Dist = FMath::Max(Way.Size(), 1.f);
+		if (Dist > 800.f && LaneGap(From, Corner, Foes) < 100.f)
+		{
+			continue;
+		}
+		// Room beside the aim, to the near post and to the far one.
+		auto Room = [&](float Post)
+		{
+			const FVector To = GoalLine + FVector(0.f, Post * (SoccerPitch::GoalHalfWidth - ASoccerGoal::BallRadius), 0.f) - From;
+			return FMath::Abs(FMath::FindDeltaAngleDegrees(float(Way.Rotation().Yaw), float(To.Rotation().Yaw)));
+		};
+		const float Near = Room(Side), Far = Room(-Side);
+		for (const float Charge : { 0.4f, 0.6f, 0.8f, 1.f })
+		{
+			const float Error = Shooter.ShotError.Degrees(Charge, RunShare, Run, Way, FoeDist);
+			const float Above = SoccerPitch::GoalHeight - ASoccerGoal::BallRadius - FMath::Lerp(Shooter.ShotHeightRange.X, Shooter.ShotHeightRange.Y, Charge);
+			float Chance = FMath::Max(Within(Near, Error) + Within(Far, Error) - 1.f, 0.f) * Within(FMath::RadiansToDegrees(FMath::Atan2(Above, Dist)), Error);
+			const FVector Dir = Way / Dist, ToKeeper = Keeper ? (*Keeper - From) * FVector(1.f, 1.f, 0.f) : FVector::ZeroVector;
+			if (const float Ahead = ToKeeper | Dir; Ahead > 0.f) // else there is none, or he is beaten
+			{
+				// How far the ball stays out of his reach: where it passes him, and at the line, for he dives back as far as that. A guess: at the edge of his reach it is one in two.
+				const float Speed = FMath::Lerp(Shooter.ShotSpeedRange.X, Shooter.ShotSpeedRange.Y, Charge);
+				auto Spare = [&](float Gap, float Flight) { return FMath::Abs(Gap) - Usual->ArmReach - Usual->MaxDivePace * FMath::Max(Flight / Speed - Usual->ReactionTime, 0.f); };
+				const float Beats = FMath::Min(Spare(FVector::CrossProduct(Dir, ToKeeper).Z, Ahead), Spare(Corner.Y - Keeper->Y, Dist));
+				Chance *= FMath::Clamp(0.5f + Beats / 400.f, 0.05f, 0.95f);
+			}
+			if (Chance > Best.Chance)
+			{
+				Best = { FVector(0.f, Side * Shooter.ShotCornerOffset, 0.f), Charge, Chance }; // straight across the goal: the same corner from wherever the foot meets the ball
+			}
+		}
+	}
+	return Best;
 }
 
 int32 ASoccerAIController::ChoosePass(const FVector& From, float AttackSign, const TArray<FVector>& Mates, const TArray<FVector>& Foes, float MinGain)
@@ -720,10 +765,18 @@ void ASoccerAIController::ActCarry(ASoccerCharacter& Me)
 	// It is judged to the goal line. He runs at the actor, a metre behind it, so he carries on into the goal.
 	const FVector GoalLine = Goal->GetGoalTransform().GetLocation(), ShotDir = (GoalLine - At).GetSafeNormal2D();
 	const float ShotDist = FVector::Dist2D(GoalLine, At);
-	if (!bBuildUp && ShotDist <= ShootRange && (FoeDist > 120.f || ShotDist < 600.f) && FVector::DotProduct(Me.GetActorForwardVector(), ShotDir) > 0.7f
-		&& (ShotDist < 800.f || LaneGap(At, GoalLine, FoesAt) > 100.f) && Me.Shoot(0.8f, ShotDir))
+	const bool bPressed = FoeDist <= PressRadius, bLongOnBall = Now - CarrySince > MaxCarrySeconds;
+	if (!bBuildUp && ShotDist <= ShootRange && (FoeDist > 120.f || ShotDist < 600.f) && FVector::DotProduct(Me.GetActorForwardVector(), ShotDir) > 0.7f && !Me.IsKickPending())
 	{
-		return;
+		const TWeakObjectPtr<ASoccerCharacter>* InGoal = Foes.FindByPredicate([](const TWeakObjectPtr<ASoccerCharacter>& Foe) { return Foe.IsValid() && Foe->FormationRole == EFormationRole::Keeper && !Foe->IsDowned(); });
+		const FVector KeeperAt = InGoal ? (*InGoal)->GetActorLocation() : FVector::ZeroVector, Run = Me.GetVelocity();
+		const FShotChoice Shot = ChooseShot(Me, Ball->GetActorLocation(), GoalLine, InGoal ? &KeeperAt : nullptr, FoesAt, Run.Size2D() > 150.f ? Run : Me.GetActorForwardVector(),
+			Run.Size2D() / FMath::Max(Me.SprintSpeed, 1.f), NearestDist(At, Places(Foes, true)));
+		if (Shot.Chance > 0.f && Shot.Chance >= (bPressed || bLongOnBall || ShotDist < 600.f ? PressedShotChance : ShotChance) && Me.Shoot(Shot.Charge, Shot.Aim))
+		{
+			UE_LOG(LogTemp, Display, TEXT("AI shot: %s gives it %.2f at power %.1f from %.0f cm, %s"), *Me.GetName(), Shot.Chance, Shot.Charge, ShotDist, bPressed ? TEXT("pressed") : bLongOnBall ? TEXT("long on the ball") : TEXT("free"));
+			return;
+		}
 	}
 
 	// A man in front of him: now and then he takes him on.
@@ -748,8 +801,7 @@ void ASoccerAIController::ActCarry(ASoccerCharacter& Me)
 	}
 
 	// Closed down: any open man, a little behind if need be. Free but on the ball for a while: only a pass that gains ground.
-	const bool bPressed = FoeDist <= PressRadius;
-	if (bPressed || Now - CarrySince > MaxCarrySeconds)
+	if (bPressed || bLongOnBall)
 	{
 		const TArray<FVector> MatesAt = Places(Mates, false);
 		const int32 To = ChoosePass(At, Sign, MatesAt, FoesAt, bPressed || bBuildUp ? -900.f : 400.f);
