@@ -365,6 +365,9 @@ public:
 	bool IsGoalViewOn() const { return GoalShot != EGoalShot::None; }
 	bool IsCardViewOn() const { return CardReferee.IsValid(); }
 
+	/** True while WBP_Prompts should list match controls (first minute of play, or toggled with Tab / View). */
+	bool ShouldShowControlsHelp() const;
+
 	/** QA: ten shots at a keeper and two past him, each once he is back in his place, seen from beside his goal: SoccerDebugKeeper cat | duck. */
 	UFUNCTION(Exec)
 	void SoccerDebugKeeper(const FString& Side = TEXT("duck"));
@@ -402,6 +405,8 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void SetupInputComponent() override;
+	void OnToggleControlsHelp();
+	void UpdateControlsPrompts();
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void PlayerTick(float DeltaTime) override;
 
@@ -573,6 +578,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UUserWidget> PromptsWidget;
 	bool bConfrontationPromptsShown = false;
+	bool bControlsHelpPinned = false;
+	float ControlsPlaySeconds = 0.f;
 	float ShootPressTime = -1.f;
 
 	// SoccerDebugControls
