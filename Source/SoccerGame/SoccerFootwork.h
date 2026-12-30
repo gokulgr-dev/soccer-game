@@ -3,7 +3,8 @@
 #include "CoreMinimal.h"
 
 /**
- * How a body with weight starts, stops and turns, as plain maths: no world, no clip, so SoccerGame.Movement.Footwork can check it.
+ * SEN-191: planted starts, stops and turns without foot skating on changes of speed or direction.
+ * Plain maths only (no world, no clip) so SoccerGame.Movement.Footwork can check it.
  * ASoccerCharacter drives it and moves by it; FSoccerAnimInstanceProxy draws it (feet locked to the grass, hips down).
  * Units: cm, s, deg. All directions are flat unit vectors in the world.
  */
