@@ -1168,15 +1168,25 @@ void ASoccerPlayerController::SoccerDebugMoments(const FString& Side)
 #endif
 }
 
+void ASoccerPlayerController::SoccerDebugTackles(const FString& Side)
+{
+#if !UE_BUILD_SHIPPING
+	SoccerDebugMoments(Side);
+	StageKind = StageKind < 0 ? -6 : 6;
+#endif
+}
+
 void ASoccerPlayerController::TickMomentStage(ASoccerCharacter& Me, ASoccerBall& Ball, float DeltaTime)
 {
-	constexpr float Gap = 4.f;
+	const bool bTackles = FMath::Abs(StageKind) == 6;
+	const float Gap = bTackles ? 7.f : 4.f;
 	const int32 Step = FMath::FloorToInt(StageTime / Gap);
 	const float In = FMath::Fmod(StageTime, Gap);
 	const float Floor = Me.GetActorLocation().Z;
 	auto Put = [](ASoccerCharacter& Who, const FVector& At, const FVector& Way)
 	{
 		Who.CancelKick();
+		Who.Combat->StandUp();
 		Who.GetBodyMesh()->GetAnimInstance()->Montage_Stop(0.f);
 		Who.SetActorLocationAndRotation(At, Way.Rotation(), false, nullptr, ETeleportType::TeleportPhysics);
 		Who.GetCharacterMovement()->StopMovementImmediately();
@@ -1193,7 +1203,7 @@ void ASoccerPlayerController::TickMomentStage(ASoccerCharacter& Me, ASoccerBall&
 	}
 	ASoccerCharacter& Foe = *StageFoe;
 	const ASoccerGoal* Goal = Foe.GetAttackedGoal();
-	const int32 Scene = Step % 3; // he beats a man, wins the ball, blocks a shot
+	const int32 Scene = bTackles ? 1 : Step % 3; // he beats a man, wins the ball, blocks a shot
 	const float Aside = Step % 2 ? 1.f : -1.f;
 	const FVector Sign(Goal && Goal->GetActorLocation().X < 0.f ? -1.f : 1.f, 0.f, 0.f);
 	const FVector Corner = Sign * SoccerPitch::HalfLength + FVector(0.f, Aside * Foe.ShotCornerOffset, 0.f);
@@ -1223,14 +1233,16 @@ void ASoccerPlayerController::TickMomentStage(ASoccerCharacter& Me, ASoccerBall&
 	{
 		if (Ball.Dribbler == &Foe) { Foe.AddMovementInput(Sign, 1.f); }
 		if (!Me.IsPlayingRootMotion()) { Me.AddMovementInput((ToBall + Foe.GetVelocity() * 0.35f).GetSafeNormal2D(), 1.f); }
-		if (ToBall.Size() < 260.f && Ball.Dribbler == &Foe) { Me.Tackle(false); }
+		FVector Reach;
+		bool bSure = false;
+		if (In > 0.3f && Me.AimTackle(Reach, &bSure) && bSure && Ball.Dribbler == &Foe) { Me.Tackle(false); }
 	}
 	else if (In > 0.4f && In - DeltaTime <= 0.4f)
 	{
 		Foe.Shoot(0.8f, Corner - Foe.GetActorLocation());
 	}
-	const FVector Middle = 0.5f * (Me.GetActorLocation() + Foe.GetActorLocation());
-	ParkedCamera = FTransform(FRotator(-14.f, 90.f, 0.f), Middle + FVector(0.f, -800.f, 200.f));
+	const FVector Middle = bTackles ? Foe.GetActorLocation() + FVector(-110.f, 0.f, 0.f) : 0.5f * (Me.GetActorLocation() + Foe.GetActorLocation());
+	ParkedCamera = FTransform(FRotator(bTackles ? -8.f : -14.f, 90.f, 0.f), Middle + FVector(0.f, bTackles ? -520.f : -800.f, bTackles ? 40.f : 200.f));
 }
 
 void ASoccerPlayerController::TickDebugStage(float DeltaTime)
@@ -1264,7 +1276,7 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 	if (!Me || !Ball) { return; }
 	StageTime += DeltaTime;
 	const bool bDrill = FMath::Abs(StageKind) == 3, bReceive = FMath::Abs(StageKind) == 4;
-	const bool bMoments = FMath::Abs(StageKind) == 5;
+	const bool bMoments = FMath::Abs(StageKind) == 5 || FMath::Abs(StageKind) == 6;
 	if (StageTime > (bKeeper ? 900.f : (bDrill ? 11.7f : (bReceive ? 10.4f : (bMoments ? 24.f : 32.f))))) // twelve shots, every move four times, one run through the drill, or three passes and a shot at him
 	{
 		StageKind = StageKind < -2 ? -StageKind : 0;

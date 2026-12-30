@@ -48,6 +48,10 @@ CHEERS = {  # celebrations: clip and seconds
 }
 FIT = {"Cat": dict(up=3, apart=5, trunk=6, spread=40, bow=18), "Duck": dict(spread=25, bow=25)}  # see carry
 SLIDE = {"Cat": dict(hips=24, fit=dict(apart=3, bow=42, spread=55)), "Duck": dict(hips=22, fit=dict(bow=48, spread=55))}  # hips: this high at least, cm
+# Falling, lying and getting up have to belong together: on his front, or on his back. (clip, from s, to s)
+FALLS = {"Front": (("Trip", 0., 1.6), ("FallenIdle", 0., 1.5), ("StandUp", 0., 1.667)), "Back": (("ShoulderHitFall", .35, 2.0), ("WrithingInPain", 0., 5.667), ("GetUp", 0., 2.2))}
+FLESH = {"pelvis": 16, "spine_03": 18, "spine_05": 18, "upperarm_l": 8, "upperarm_r": 8, "calf_l": 6, "calf_r": 6, "thigh_l": 10, "thigh_r": 10}  # cm from the bone to the grass
+HEADS = {"Cat": (((0, 3, 24), 30), ((3, 1, 40), 32)), "Duck": (((0, 2, 30), 30), ((0, 40, 18), 9))}  # balls that hold the head, the hat or the beak: the middle from the head bone when he stands, and the radius, cm
 SIDE = ((-90, "L90", "StrafeL"), (90, "R90", "StrafeL"), (180, "B", "JogBack"), (-135, "BL", "JogBackDiag2"), (135, "BR", "JogBackDiag2"))  # right = the left one mirrored
 STRETCH = .985  # a leg is never straighter than this
 
@@ -382,6 +386,101 @@ def slide(char):
     return out
 
 
+def chain(char, way):
+    """A fall, the lying loop and the getting up, one body from the first frame to the last: the hips stay over the root, every clip starts in the pose and
+    the heading the one before it ends in, and no part of him is in the grass. He turns back to where he looked while he gets up."""
+    body = Shot("AS_%s_Walk" % char)
+    ix, par, k, pel, root = body.ix, body.par, body.k, body.pel, body.root
+    made = [carry(char, "AS_Duck_" + clip, t0, t1) for clip, t0, t1 in FALLS[way]]
+
+    def heading(o, f):
+        T = fk(o["t"][[f]], o["q"][[f]], par)[0][0]
+        d = T[ix["neck_01"]] - T[pel]
+        return np.degrees(np.arctan2(-d[0], d[1]))
+
+    turned = 0.
+    for n, o in enumerate(made):
+        t, q = o["t"], o["q"]
+        frames, p = len(t), np.arange(len(t)) / (len(t) - 1)
+        if n:
+            turned = (turned + heading(made[0], -1) - heading(o, 0) + 180) % 360 - 180 if n == 1 else (heading(made[1], 0) - heading(o, 0) + 180) % 360 - 180
+            T, Q = fk(t, q, par)
+            spin = qaxis(Z, turned * (1 - smooth(p, .25, .95) if n == 2 else np.ones(frames)))
+            t[:, pel] = qrot(qinv(q[:, root]), qrot(spin, T[:, pel] - t[:, root] * [1, 1, 0]))  # about the root, which stands under him
+            q[:, pel] = qmul(qinv(q[:, root]), qmul(spin, Q[:, pel]))
+        # The root goes where the hips go, without their shake; what is left of the way between them stays small.
+        T = fk(t, q, par)[0]
+        path = T[:, pel] * [1, 1, 0]
+        w = np.hanning(9) / np.hanning(9).sum()
+        soft = np.stack([np.convolve(np.pad(path[:, i], 4, "edge"), w, "valid") for i in range(3)], 1)
+        soft -= soft[0]
+        t[:, root] = soft
+        t[:, pel] = qrot(qinv(q[:, root]), T[:, pel] - soft - path[0])
+    fall, lie, up = made
+    for o, near, pose in ((fall, smooth(np.arange(len(fall["t"])) / FPS, (len(fall["t"]) - 1) / FPS - .4, (len(fall["t"]) - 1) / FPS), 0),
+                          (up, 1 - smooth(np.arange(len(up["t"])) / FPS, 0, .4), 0)):  # into the lying pose, and out of it
+        keep = o["t"][:, root].copy()
+        o["t"] = o["t"] * (1 - along(near, o["t"])) + lie["t"][[pose]] * along(near, o["t"])
+        o["q"] = nlerp(o["q"], np.broadcast_to(lie["q"][[pose]], o["q"].shape), along(near, o["q"]))
+        o["t"][:, root] = keep
+    rQ = fk(body.ref_t[None], body.ref_q[None], par)[1][0]
+    w = np.hanning(9) / np.hanning(9).sum()
+
+    def soften(need):  # never less than it was, and without a corner
+        return np.maximum(need, np.convolve(np.pad(np.maximum.reduce([np.roll(np.pad(need, 3, "edge"), i) for i in (-2, -1, 0, 1, 2)])[3:-3], 4, "edge"), w, "valid"))
+
+    def head_low(o):
+        T, Q = fk(o["t"], o["q"], par)
+        turn = qmul(Q[:, ix["head"]], qinv(rQ[ix["head"]]))
+        at = np.stack([T[:, ix["head"]] + qrot(turn, np.array(middle) / k) for middle, _ in HEADS[char]])
+        low = np.stack([ball / k - a[:, 2] for a, (_, ball) in zip(at, HEADS[char])])
+        worst = low.argmax(0), np.arange(len(T))
+        return T, Q, at[worst], np.maximum(low[worst], 0)
+
+    for o in made:
+        T, Q = fk(o["t"], o["q"], par)
+        need = soften(np.maximum(np.max([r / k - T[:, ix[b], 2] for b, r in FLESH.items() if b in ix], 0), 0))
+        o["t"][:, pel] += qrot(qinv(Q[:, root]), np.outer(need, Z))
+        bent = np.zeros(len(need))
+        for _ in range(6):  # he keeps his head up: the neck bends first, and only what is left lifts the body
+            for bone in ("neck_01", "head"):
+                T, Q, at, low = head_low(o)
+                b = ix[bone]
+                arm = at - T[:, b]
+                axis = np.cross(arm, Z)
+                axis /= np.maximum(np.linalg.norm(axis, axis=1, keepdims=True), 1e-6)
+                deg = np.minimum(np.degrees(low / np.maximum(np.linalg.norm(arm * [1, 1, 0], axis=1), 8 / k)), np.maximum(55 - bent, 0)) / 2
+                deg = np.convolve(np.pad(deg, 4, "edge"), w, "valid")
+                bent += deg
+                half = np.radians(deg)[:, None] / 2
+                o["q"][:, b] = qmul(qinv(Q[:, par[b]]), qmul(np.concatenate([axis * np.sin(half), np.cos(half)], 1), Q[:, b]))
+        rest = soften(head_low(o)[3])
+        o["t"][:, pel] += qrot(qinv(Q[:, root]), np.outer(rest, Z))
+        o["lift"], o["bent"] = (need + rest).max() * k, bent.max()
+        for s in "lr":  # a hand that would go into the ground lies on it
+            arm, hand = ix["upperarm_" + s], ix["hand_" + s]
+            tips = [i for i, b in enumerate(body.bones) if b.startswith(("hand_" + s, "middle_03_" + s, "index_03_" + s, "thumb_03_" + s, "lowerarm_" + s))]
+            for _ in range(5):
+                T, Q = fk(o["t"], o["q"], par)
+                reach = T[:, hand] - T[:, arm]
+                under = np.maximum(3 / k - T[:, tips, 2].min(1), 0)
+                length = np.linalg.norm(reach, axis=1)
+                flat = reach * [1, 1, 0]
+                flat /= np.maximum(np.linalg.norm(flat, axis=1, keepdims=True), 1e-6)
+                high = np.clip(reach[:, 2] + under, -length, length)
+                want = flat * np.sqrt(np.maximum(length ** 2 - high ** 2, 0))[:, None] + np.outer(high, Z)
+                turn = np.where(under[:, None] > 0, qbetween(reach, want), [0., 0, 0, 1])
+                o["q"][:, arm] = qmul(qinv(Q[:, par[arm]]), qmul(turn, Q[:, arm]))
+        for j in range(1, len(o["q"])):
+            o["q"][j][(o["q"][j] * o["q"][j - 1]).sum(-1) < 0] *= -1
+    # The joins, as the game will play them: hips and head in the same place.
+    ends = [fk(o["t"], o["q"], par)[0] - o["t"][:, [root]] for o in made]
+    for a, b in ((ends[0][-1], ends[1][0]), (ends[1][0], ends[2][0])):
+        jump = max(np.linalg.norm(a[ix[n]] - b[ix[n]]) * k for n in ("pelvis", "head", "foot_l", "foot_r"))
+        assert jump < 12, (char, way, "the clips do not join", jump)
+    return made
+
+
 def flinch(char):
     """The arms of the captured hit to the chest; ASoccerCharacter::Stagger rocks the trunk. Not for the Cat: arms in front of his chest squeeze the jacket
     until the skin comes through it, so he stumbles with his arms out (Stagger)."""
@@ -595,6 +694,14 @@ def main():
     want, made = sys.argv[1:], []
     if want == ["slide"]:
         write("slide", [("%s_Slide" % c, Shot("AS_%s_Walk" % c), slide(c)) for c in SLIDE] + [("Duck_Flinch", Shot("AS_Duck_Walk"), flinch("Duck"))])
+        return
+    if want == ["falls"]:
+        for c in SLIDE:
+            for way in FALLS:
+                for name, o in zip(("Fall", "Lie", "Up"), chain(c, way)):
+                    made.append(("%s_%s%s" % (c, name, way), Shot("AS_%s_Walk" % c), o))
+                    print("%s_%s%s %.2f s, goes %.0f cm, lifted %.0f cm and the neck bent %.0f deg at most" % (c, name, way, (len(o["t"]) - 1) / FPS, np.linalg.norm(o["t"][-1, 0] - o["t"][0, 0]) * made[-1][1].k, o["lift"], o["bent"]))
+        write("falls", made)
         return
     rows = [r for r in table() if not want or any(w in "%s_%s%s" % r[:3] for w in want)]
     with ProcessPoolExecutor(min(6, os.cpu_count() or 1)) as pool:

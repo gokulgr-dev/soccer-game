@@ -856,7 +856,9 @@ void ASoccerAIController::ActTackle(ASoccerCharacter& Me)
 	// A lunge carries on the way he is already running; one thrown sideways out of a run snaps.
 	const FVector Run = Me.GetVelocity();
 	const bool bRunningAtHim = Run.Size2D() < 200.f || FVector::DotProduct(Run.GetSafeNormal2D(), Me.GetActorForwardVector()) > 0.75f;
-	if (bRunningAtHim && ToFoe.Size() <= TackleRange && FVector::DotProduct(Me.GetActorForwardVector(), ToFoe.GetSafeNormal()) > 0.5f)
+	FVector Way;
+	bool bClean = false; // through his legs it is a foul or a bad tackle: wait for the ball to come free
+	if (bRunningAtHim && ToFoe.Size() <= TackleRange && Me.AimTackle(Way, &bClean) && bClean && FVector::DotProduct(Me.GetActorForwardVector(), Way) > 0.77f) // 40 degrees: as far as a slide turns
 	{
 		const float Now = GetWorld()->GetTimeSeconds();
 		if (Now >= NextTackleTime)

@@ -126,13 +126,14 @@ void ASoccerCharacter::ApplyPerformanceTier(bool bControlled)
 			// because root-motion montages must finish there; every other part only ticks while rendered.
 			// A keeper's hands decide his saves, so his bones must be right in every frame, seen or not.
 			const bool bKeeper = FormationRole == EFormationRole::Keeper;
-			const bool bThin = !bControlled && !bKeeper;
+			const bool bLegs = bTackleLegs; // so does a tackler's leg
+			const bool bThin = !bControlled && !bKeeper && !bLegs;
 			const bool bPlanted = Skel == Body && bFootPlanted; // TickFootwork thins him out again once the foot is free
 			Skel->bEnableUpdateRateOptimizations = bThin && !bPlanted;
 			if (bPlanted) { bThinAfterPlant = bThin; }
-			if (Skel == Body && bKeeper)
+			if (Skel == Body)
 			{
-				Skel->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+				Skel->VisibilityBasedAnimTickOption = bKeeper || bLegs ? EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones : EVisibilityBasedAnimTickOption::AlwaysTickPose;
 			}
 			if (Skel != Body)
 			{
@@ -191,7 +192,8 @@ void ASoccerCharacter::SetSprinting(bool bSprint)
 
 void ASoccerCharacter::UpdateMaxWalkSpeed()
 {
-	GetCharacterMovement()->MaxWalkSpeed = (IsSprinting() ? SprintSpeed : RunSpeed) * (GetWorld() && GetWorld()->GetTimeSeconds() < BurstUntil ? SkillBurst : 1.f);
+	GetCharacterMovement()->MaxWalkSpeed = (IsSprinting() ? SprintSpeed : RunSpeed) * (GetWorld() && GetWorld()->GetTimeSeconds() < BurstUntil ? SkillBurst : 1.f)
+		* (Combat && GetWorld() ? FMath::Lerp(0.35f, 1.f, Combat->GetBalance()) : 1.f); // just up again he walks before he runs
 }
 
 void ASoccerCharacter::Stagger(const FVector& Push, bool bHeavy)
@@ -202,6 +204,12 @@ void ASoccerCharacter::Stagger(const FVector& Push, bool bHeavy)
 		StumbleUntil = GetWorld()->GetTimeSeconds() + 0.45f;
 		GetCharacterMovement()->Velocity *= FVector(0.55f, 0.55f, 1.f); // and he has to build his run up again
 	}
+}
+
+void ASoccerCharacter::FindBalance(float Seconds)
+{
+	StumbleUntil = GetWorld()->GetTimeSeconds() + Seconds; // arms out
+	TackleReadyTime = FMath::Max(TackleReadyTime, StumbleUntil);
 }
 
 void ASoccerCharacter::TickStagger(float DeltaSeconds)
@@ -285,53 +293,7 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 	TickSkill();
 	TickReceive();
 
-	// Standing tackle: the first frame inside the window that an opponent's ball is within reach knocks it loose.
-	const float Now = GetWorld()->GetTimeSeconds();
-	if (Now < TackleWindowEnd)
-	{
-		ASoccerBall* Ball = GetBall();
-		if (Ball && Ball->Dribbler && !Ball->IsHeld() && Ball->Dribbler->Team != Team
-			&& FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach + ActiveReachBonus)
-		{
-			ASoccerCharacter* Victim = Ball->Dribbler;
-			UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s wins the ball from %s"), *GetName(), *Victim->GetName());
-			// The victim is the one locked out of an instant re-pickup; the lunging tackler can collect it.
-			// The flying kick's body is turned away from its man (see BeginFlyingKick), so there the way to him counts.
-			const FVector Way = bActiveAggressive ? (Victim->GetActorLocation() - GetActorLocation()).GetSafeNormal2D() : GetActorForwardVector();
-			Ball->Kick(Way * ActiveKnockSpeed, Victim);
-			Victim->CancelKick(); // robbed mid-swing: free to run and tackle back at once
-			Ball->LastToucher = this; // the tackler won it, so an out-of-bounds knock-on gives it to the other team
-			TackleWindowEnd = 0.f;
-			if (!bActiveAggressive) // the aggressive one fires BigHit from Combat->Impact
-			{
-				Victim->Stagger(Way * 300.f, true);
-				if (ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>())
-				{
-					GS->BroadcastMatchEvent(EMatchEvent::BigHit, Ball->GetActorLocation());
-				}
-			}
-			ReportTackle(Victim, true); // a clean ball win is only a foul if it was the aggressive tackle
-			if (const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>()) { Mode->Replay->MarkMoment(EReplayMoment::Tackle, this, Victim); } // ignored after a foul: play has stopped
-			if (bActiveAggressive)
-			{
-				Combat->Impact(Victim);
-			}
-		}
-		else if (ASoccerCharacter* Hit = FindTackleContact())
-		{
-			UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s hits %s without the ball, %.0f cm between them"), *GetName(), *Hit->GetName(), FVector::Dist2D(GetActorLocation(), Hit->GetActorLocation()));
-			TackleWindowEnd = 0.f;
-			ReportTackle(Hit, false);
-			if (bActiveAggressive)
-			{
-				Combat->Impact(Hit);
-			}
-			else
-			{
-				Hit->Stagger(GetActorForwardVector() * 220.f, false);
-			}
-		}
-	}
+	TickTackle(DeltaSeconds);
 
 	if (!bDebugRun)
 	{
@@ -952,6 +914,8 @@ void ASoccerCharacter::TickSkill()
 	}
 }
 
+static constexpr float TackleTurnTime = 0.2f; // s into the slide he can still turn
+
 bool ASoccerCharacter::Tackle(bool bAggressive)
 {
 	const float Now = GetWorld()->GetTimeSeconds();
@@ -961,9 +925,14 @@ bool ASoccerCharacter::Tackle(bool bAggressive)
 	}
 	TackleReadyTime = Now + (bAggressive ? AggressiveCooldown : TackleCooldown);
 	TackleWindowEnd = Now + (bAggressive ? AggressiveWindow : TackleWindow);
-	ActiveKnockSpeed = bAggressive ? AggressiveKnockSpeed : TackleKnockSpeed;
-	ActiveReachBonus = bAggressive ? AggressiveReachBonus : 0.f;
 	bActiveAggressive = bAggressive;
+	bTackleLegs = true;
+	bBallWon = false;
+	bHumanTackle = IsPlayerControlled();
+	LegOutAt = Now + 0.08f; // before that no leg is out, and the first poses can be some frames old
+	ApplyPerformanceTier(IsPlayerControlled());
+	TackleYaw = TackleFacing = GetActorRotation().Yaw;
+	TackleTurnEnd = bAggressive ? 0.f : Now + TackleTurnTime;
 	// The clip's root motion carries the body along the grass; the lunge from code is only for a Blueprint with no clip.
 	// Aggressive = the flying kick (falls back to the slide stand-in if the Blueprint has no kick montage); plain = the barge.
 	float Length = 0.f;
@@ -973,6 +942,7 @@ bool ASoccerCharacter::Tackle(bool bAggressive)
 	}
 	else if (!bAggressive && SlideTackleMontage)
 	{
+		GetCapsuleComponent()->SetCapsuleRadius(SlideRadius); // low on the grass his legs get to the other man's; two upright capsules would stop them short
 		// Squeeze the slide clip into about a second so the lunge, the window and the clip line up.
 		const float Rate = FMath::Max(1.f, SlideTackleMontage->GetPlayLength());
 		Length = PlaySoccerMontage(SlideTackleMontage, Rate, NAME_None, 0.f, SlideDistance / FMath::Max(GetMontageTravel(SlideTackleMontage).Size2D(), 1.f)) / Rate;
@@ -989,19 +959,190 @@ bool ASoccerCharacter::Tackle(bool bAggressive)
 	return true;
 }
 
-ASoccerCharacter* ASoccerCharacter::FindTackleContact() const
+bool ASoccerCharacter::AimTackle(FVector& OutWay, bool* bOutClean, float Elapsed) const
+{
+	// The slide clip, every SoccerTackle::WayStep s: the share of SlideDistance he has gone, and how far his toe is ahead of him in leg lengths.
+	// Measured from AS_Cat_Slide and AS_Duck_Slide. A new clip needs new numbers (test: SoccerGame.Combat.TackleContact).
+	constexpr float Gone[] = { 0.f, 0.108f, 0.223f, 0.315f, 0.415f, 0.515f, 0.604f, 0.662f, 0.712f, 0.765f, 0.804f, 0.831f };
+	constexpr float Toe[] = { 0.f, 0.f, 0.87f, 0.98f, 1.1f, 1.14f, 1.17f, 1.2f, 1.2f, 1.15f, 1.15f, 1.15f };
+	const ASoccerBall* Ball = GetBall();
+	if (!Ball) { return false; }
+	TArray<float, TInlineAllocator<12>> Ways;
+	auto At = [](TConstArrayView<float> Row, float Step) { const int32 i = FMath::Min(int32(Step), Row.Num() - 2); return FMath::Lerp(Row[i], Row[i + 1], FMath::Min(Step - i, 1.f)); };
+	const float Begun = Elapsed / SoccerTackle::WayStep;
+	for (float Step = Begun; Step <= UE_ARRAY_COUNT(Gone) - 1; Step += 1.f)
+	{
+		const float Out = At(Toe, Step);
+		Ways.Add(Out > 0.8f ? (At(Gone, Step) - At(Gone, Begun)) * SlideDistance + Out * Footwork.Leg : 0.f); // 0 = no leg out yet
+	}
+	const FVector Flat(1.f, 1.f, 0.f), Runs = Ball->Dribbler ? Ball->Dribbler->GetVelocity() * Flat : FVector::ZeroVector;
+	FVector Rolls = Ball->Mesh->GetPhysicsLinearVelocity() * Flat;
+	if (Ball->Dribbler) { Rolls = (Rolls + Runs) * 0.5f; } // pushed ahead it is faster than he is, and slows down until he has it again
+	float When = 0.f;
+	const bool bReached = SoccerTackle::Aim(GetActorLocation(), Ball->GetActorLocation(), Rolls, Ways, OutWay, When);
+	if (bOutClean)
+	{
+		constexpr float InTime = 0.35f; // s: later his leg is on its way back, and three slides in four go past the ball (test: SoccerGame.Combat.TackleSweep)
+		*bOutClean = bReached && When <= InTime && (!Ball->Dribbler || SoccerTackle::IsClean(GetActorLocation(), Ball->GetActorLocation() + Rolls * When, Ball->Dribbler->GetActorLocation() + Runs * When, Ball->BodyRadius + SoccerTackle::LegRadius));
+	}
+	return bReached;
+}
+
+void ASoccerCharacter::WinBall(ASoccerCharacter* Victim, const FVector& BallVelocity, const FVector& Push)
+{
+	ASoccerBall* Ball = GetBall();
+	UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s wins the ball from %s, it goes %.0f cm/s"), *GetName(), Victim ? *Victim->GetName() : TEXT("nobody"), BallVelocity.Size2D());
+	Ball->Kick(BallVelocity, Victim); // the victim is the one locked out of an instant re-pickup; the tackler can collect it
+	Ball->LastToucher = this; // the tackler won it, so an out-of-bounds knock-on gives it to the other team
+	bBallWon = true;
+	if (bActiveAggressive) { TackleWindowEnd = 0.f; } // a slide goes on, and may still take the man
+	if (!Victim) { return; }
+	Victim->CancelKick(); // robbed mid-swing: free to run and tackle back at once
+	if (!bActiveAggressive) // the aggressive one fires BigHit from Combat->Impact
+	{
+		Victim->Stagger(Push, true);
+		if (ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>())
+		{
+			GS->BroadcastMatchEvent(EMatchEvent::BigHit, Ball->GetActorLocation());
+		}
+	}
+	ReportTackle(Victim, true); // a clean ball win is only a foul if it was the aggressive tackle
+	if (const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>()) { Mode->Replay->MarkMoment(EReplayMoment::Tackle, this, Victim); } // ignored after a foul: play has stopped
+	if (bActiveAggressive)
+	{
+		Combat->Impact(Victim);
+	}
+}
+
+void ASoccerCharacter::HitMan(ASoccerCharacter* Victim, const FVector& Blow, bool bAfterBall)
+{
+	const FVector Into = Blow - Victim->GetVelocity() * FVector(1.f, 1.f, 0.f);
+	UE_LOG(LogSoccerPlayer, Display, TEXT("Tackle: %s hits %s %s the ball at %.0f cm/s, %.0f cm between them"), *GetName(), *Victim->GetName(), bAfterBall ? TEXT("after") : TEXT("without"), Into.Size2D(), FVector::Dist2D(GetActorLocation(), Victim->GetActorLocation()));
+	TackleWindowEnd = 0.f;
+	if (!bAfterBall && MayFoul())
+	{
+		ReportTackle(Victim, false);
+	}
+	if (bActiveAggressive)
+	{
+		Combat->Impact(Victim);
+	}
+	else if (const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); Into.Size2D() >= Victim->Combat->TripSpeed
+		&& (bAfterBall || MayFoul() || !Mode || !Mode->Fouls)) // nobody is brought down while the referee looks away
+	{
+		Victim->Combat->Trip(Blow);
+	}
+	else
+	{
+		Victim->Stagger(Blow.GetSafeNormal2D() * 220.f, false);
+	}
+}
+
+void ASoccerCharacter::TickTackle(float DeltaSeconds)
+{
+	UCapsuleComponent* Capsule = GetCapsuleComponent();
+	if (const float Upright = GetClass()->GetDefaultObject<ASoccerCharacter>()->GetCapsuleComponent()->GetUnscaledCapsuleRadius(); !bTackleLegs && Capsule->GetUnscaledCapsuleRadius() < Upright)
+	{
+		Capsule->SetCapsuleRadius(FMath::FInterpConstantTo(Capsule->GetUnscaledCapsuleRadius(), Upright, DeltaSeconds, 40.f)); // slowly: at once, it would shove whoever lies next to him
+	}
+	if (!IsTackling())
+	{
+		if (bTackleLegs && !IsPlayingRootMotion()) // thinned out in the middle of the slide, he would jump
+		{
+			bTackleLegs = false;
+			ApplyPerformanceTier(IsPlayerControlled());
+		}
+		return;
+	}
+	if (const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>(); GS && GS->MatchPhase != EMatchPhase::Playing)
+	{
+		TackleWindowEnd = 0.f; // a goal, a whistle: he slides on, and it counts for nothing
+		return;
+	}
+	ASoccerBall* Ball = GetBall();
+	const ASoccerGameMode* Match = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	const bool bPlayable = !bBallWon && !(Match && Match->IsWaitingForRestart()) && Ball && !Ball->IsHeld() && !Ball->IsDead() && !(Ball->Dribbler && Ball->Dribbler->Team == Team);
+	if (bActiveAggressive)
+	{
+		// shortcut: the flying kick still goes by distance, not by its leg. Its body is turned away from its man (see BeginFlyingKick), so the way to him counts.
+		if (bPlayable && Ball->Dribbler && FVector::Dist2D(Ball->GetActorLocation(), GetActorLocation()) <= BallReach + AggressiveReachBonus)
+		{
+			const FVector Way = (Ball->Dribbler->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+			WinBall(Ball->Dribbler, Way * AggressiveKnockSpeed, Way * 300.f);
+		}
+		else if (ASoccerCharacter* Hit = FindTackleContact())
+		{
+			HitMan(Hit, FVector::ZeroVector, false);
+		}
+		return;
+	}
+	if (const float Left = TackleTurnEnd - GetWorld()->GetTimeSeconds(); Left > 0.f)
+	{
+		// He watches the ball until his leg goes out: the dribbler may push it on just as he goes in.
+		if (FVector Way; bPlayable && AimTackle(Way, nullptr, FMath::Max(TackleTurnTime - Left, 0.f)))
+		{
+			TackleYaw = TackleFacing + FMath::Clamp(FMath::FindDeltaAngleDegrees(TackleFacing, float(Way.Rotation().Yaw)), -MaxTackleTurn, MaxTackleTurn);
+		}
+		SetActorRotation(FMath::RInterpConstantTo(GetActorRotation(), FRotator(0.f, TackleYaw, 0.f), DeltaSeconds, MaxTackleTurn / 0.15f)); // the clip travels the way he faces
+	}
+
+	// The bones and the ball stand where the last frame left them. Each leg is taken half a frame on, so it neither sinks into the ball nor stops short of it.
+	const USkeletalMeshComponent& Body = *GetBodyMesh();
+	const float Dt = FMath::Max(DeltaSeconds, UE_KINDA_SMALL_NUMBER) * 0.5f;
+	SoccerTackle::FTouch OnBall, OnMan;
+	ASoccerCharacter* Man = nullptr;
+	for (const bool bRight : { false, true })
+	{
+		const SoccerTackle::FLeg Leg = SoccerTackle::GetLeg(Body, bRight), Was = LastLegs[bRight];
+		LastLegs[bRight] = Leg;
+		if (GetWorld()->GetTimeSeconds() < LegOutAt) { continue; }
+		const SoccerTackle::FLeg Next = { Leg.Knee + (Leg.Knee - Was.Knee) * 0.5f, Leg.Ankle + (Leg.Ankle - Was.Ankle) * 0.5f, Leg.Toe + (Leg.Toe - Was.Toe) * 0.5f };
+		if (bPlayable)
+		{
+			const FVector At = Ball->GetActorLocation();
+			const SoccerTackle::FTouch Touch = SoccerTackle::Meet(Leg, Next, At, At + Ball->Mesh->GetPhysicsLinearVelocity() * Dt, SoccerPitch::BallRestZ + SoccerTackle::LegRadius, Dt);
+			if (Touch.bHit && Touch.When < OnBall.When + (OnBall.bHit ? 0.f : 1.f)) { OnBall = Touch; }
+		}
+		// A man is a post as wide as the ball finds him: his own bones may be unseen and out of date.
+		auto Flat = [](const SoccerTackle::FLeg& L) { const FVector F(1.f, 1.f, 0.f); return SoccerTackle::FLeg{ L.Knee * F, L.Ankle * F, L.Toe * F }; };
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+		{
+			if (*It == this || It->bIsReferee || It->Team == Team || It->IsDowned()) { continue; }
+			const FVector At = It->GetActorLocation() * FVector(1.f, 1.f, 0.f);
+			const SoccerTackle::FTouch Touch = SoccerTackle::Meet(Flat(Leg), Flat(Next), At, At + It->GetVelocity() * FVector(1.f, 1.f, 0.f) * Dt, (Ball ? Ball->BodyRadius : 23.f) + SoccerTackle::LegRadius, Dt);
+			if (Touch.bHit && Touch.When < OnMan.When + (OnMan.bHit ? 0.f : 1.f)) { OnMan = Touch; Man = *It; }
+			else if (!OnMan.bHit && FVector::DotProduct(At - GetActorLocation(), GetActorForwardVector()) > 0.f && FVector::Dist2D(At, GetActorLocation()) < Capsule->GetScaledCapsuleRadius() + It->GetCapsuleComponent()->GetScaledCapsuleRadius() + 2.f)
+			{
+				OnMan = { true, 1.f, GetActorLocation(), At, GetVelocity().GetClampedToMaxSize(600.f) }; // past the leg, over the rest of him; no slide is faster, but one long frame can say so
+				Man = *It;
+			}
+		}
+	}
+	if (OnBall.bHit && (!OnMan.bHit || OnBall.When <= OnMan.When)) // the ball first, or both at once: a fair tackle
+	{
+		const FVector Loose = SoccerTackle::ComeOff(Ball->Mesh->GetPhysicsLinearVelocity(), OnBall.LegVelocity, OnBall.At - OnBall.On);
+		WinBall(Ball->Dribbler, Loose, OnBall.LegVelocity.GetSafeNormal2D() * 300.f);
+	}
+	else if (Man)
+	{
+		HitMan(Man, OnMan.LegVelocity * FVector(1.f, 1.f, 0.f), bBallWon);
+	}
+}
+
+bool ASoccerCharacter::MayFoul() const
 {
 	const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
-	if (!Mode || !Mode->Fouls)
+	// An AI slide that meets only the man is no foul unless the rules say so (then he only stumbles, see HitMan).
+	return Mode && Mode->Fouls && (bActiveAggressive || bHumanTackle || Mode->Fouls->GetRules().bAIPlainContactIsFoul);
+}
+
+ASoccerCharacter* ASoccerCharacter::FindTackleContact() const
+{
+	if (!MayFoul())
 	{
 		return nullptr;
 	}
-	const USoccerFoulRules& Rules = Mode->Fouls->GetRules();
-	if (!bActiveAggressive && !IsPlayerControlled() && !Rules.bAIPlainContactIsFoul)
-	{
-		return nullptr; // an AI plain tackle that only bumps someone is a missed tackle, not a foul
-	}
-	const float Reach = Rules.ContactReach + ActiveReachBonus;
+	const float Reach = GetWorld()->GetAuthGameMode<ASoccerGameMode>()->Fouls->GetRules().ContactReach + AggressiveReachBonus;
 	ASoccerCharacter* Best = nullptr;
 	float BestDist = Reach;
 	for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)

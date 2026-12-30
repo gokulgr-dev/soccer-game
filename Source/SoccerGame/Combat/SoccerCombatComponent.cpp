@@ -225,11 +225,8 @@ void USoccerCombatComponent::ReceiveHit(ASoccerCharacter* Attacker)
 	{
 		return;
 	}
-	bDowned = true;
-	GetWorld()->GetTimerManager().ClearTimer(StompTimer); // knocked down mid-stomp: the stomp is off
-	bStompPending = false;
-	Me->GetCharacterMovement()->StopMovementImmediately(); // from here the fall clip's root motion moves the body; input is ignored while downed
-	Me->SetSprinting(false);
+	GoDown();
+	bOnFront = false; // the kicks throw him onto his back
 
 	// The paired Maya fall starts at its contact frame; a character without one falls with the Mixamo clip from the start.
 	UAnimMontage* FallMontage = Me->HitFromKickMontage ? Me->HitFromKickMontage.Get() : Me->HitFallMontage.Get();
@@ -256,10 +253,68 @@ void USoccerCombatComponent::ReceiveHit(ASoccerCharacter* Attacker)
 		}
 		Me->PlaySoccerMontage(FallMontage, FallRate, NAME_None, Start);
 	}
-	const float Lie = PickDownTime(DownTimeRange, FMath::FRand());
+	LieAfter(Fall, DownTimeRange);
+	UE_LOG(LogSoccerCombat, Display, TEXT("Hit: %s is down for %.1fs after a %.2fs fall (%s from %.2fs)"), *Me->GetName(), LieUntil - LieStart, Fall, *GetNameSafe(FallMontage), Start);
+}
+
+void USoccerCombatComponent::GoDown()
+{
+	ASoccerCharacter* Me = Self();
+	bDowned = true;
+	bGettingUp = false;
+	Me->EndTackle(); // his own tackle or stomp is off
+	Me->CancelKick();
+	Me->GetCharacterMovement()->StopMovementImmediately(); // from here the fall clip's root motion moves the body; input is ignored while downed
+	Me->SetSprinting(false);
+}
+
+bool USoccerCombatComponent::FallsForward(const FVector& Facing, const FVector& Run, const FVector& Blow)
+{
+	return FVector::DotProduct(Run - Blow * 0.5f, Facing) >= 0.f;
+}
+
+void USoccerCombatComponent::Trip(const FVector& Blow)
+{
+	ASoccerCharacter* Me = Self();
+	if (bDowned)
+	{
+		return;
+	}
+	const FVector Run = Me->GetVelocity() * FVector(1.f, 1.f, 0.f);
+	const bool bFront = FallsForward(Me->GetActorForwardVector(), Run, Blow);
+	UAnimMontage* Fall = bFront ? Me->FallFrontMontage.Get() : Me->FallBackMontage.Get();
+	if (!Fall)
+	{
+		Me->Stagger(Blow * 0.6f, true); // the referee has no such clip
+		return;
+	}
+	GoDown();
+	bOnFront = bFront;
+	// The clip sets off at its own speed; he goes on with his. The fall onto the back starts on the spot, so there it is the way of the whole clip that grows.
+	constexpr float First = 0.2f, BackPace = 200.f;
+	const FVector Off = Me->GetBodyMesh()->ConvertLocalRootMotionToWorld(Fall->ExtractRootMotionFromTrackRange(0.f, First, FAnimExtractContext())).GetTranslation();
+	const float Scale = bFront ? FMath::Clamp(float(Run.Size2D()) * First / FMath::Max(float(Off.Size2D()), 1.f), 0.4f, 2.f) : FMath::Clamp(float(Run.Size2D()) / BackPace, 1.f, 2.5f);
+	Me->PlaySoccerMontage(Fall, 1.f, NAME_None, 0.f, Scale);
+	LieAfter(Fall->GetPlayLength(), TripDownTimeRange);
+	UE_LOG(LogSoccerCombat, Display, TEXT("Trip: %s goes over onto his %s at %.0f cm/s, down for %.1fs"), *Me->GetName(), bFront ? TEXT("front") : TEXT("back"), Run.Size2D(), LieUntil - LieStart);
+}
+
+ERecovery USoccerCombatComponent::GetRecovery() const
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	return bDowned ? (bGettingUp ? ERecovery::GettingUp : (Now < LieStart ? ERecovery::Falling : ERecovery::Lying)) : (Now < BalanceUntil ? ERecovery::Balancing : ERecovery::None);
+}
+
+float USoccerCombatComponent::GetBalance() const
+{
+	return BalanceTime > 0.f ? FMath::Clamp(1.f - (BalanceUntil - float(GetWorld()->GetTimeSeconds())) / BalanceTime, 0.f, 1.f) : 1.f;
+}
+
+void USoccerCombatComponent::LieAfter(float Fall, const FVector2f& Range)
+{
+	const float Lie = PickDownTime(Range, FMath::FRand());
 	LieStart = GetWorld()->GetTimeSeconds() + Fall;
 	LieUntil = LieStart + Lie;
-	UE_LOG(LogSoccerCombat, Display, TEXT("Hit: %s is down for %.1fs after a %.2fs fall (%s from %.2fs)"), *Me->GetName(), Lie, Fall, *GetNameSafe(FallMontage), Start);
 	GetWorld()->GetTimerManager().SetTimer(LieTimer, this, &USoccerCombatComponent::StartLying, FMath::Max(Fall, 0.01f), false);
 }
 
@@ -296,8 +351,9 @@ void USoccerCombatComponent::StartLying()
 		StartGetUp();
 		return;
 	}
-	// FallenIdle is one short clip: replay it back to back until the lie time is up.
-	const float Length = Me->PlaySoccerMontage(Me->FallenIdleMontage);
+	// One short clip, on the side he fell on: replay it back to back until the lie time is up.
+	UAnimMontage* Lie = bOnFront ? Me->LieFrontMontage.Get() : Me->LieBackMontage.Get();
+	const float Length = Me->PlaySoccerMontage(Lie ? Lie : Me->FallenIdleMontage.Get());
 	const float Next = FMath::Min(LieUntil - Now, Length > 0.f ? Length : LieUntil - Now);
 	GetWorld()->GetTimerManager().SetTimer(LieTimer, this, &USoccerCombatComponent::StartLying, FMath::Max(Next, 0.01f), false);
 }
@@ -305,14 +361,22 @@ void USoccerCombatComponent::StartLying()
 void USoccerCombatComponent::StartGetUp()
 {
 	ASoccerCharacter* Me = Self();
-	const float Length = Me->PlaySoccerMontage(Me->GetUpMontage);
-	GetWorld()->GetTimerManager().SetTimer(LieTimer, this, &USoccerCombatComponent::FinishGetUp, Length > 0.f ? Length : GetUpFallbackTime, false);
+	bGettingUp = true;
+	UAnimMontage* Up = bOnFront ? Me->UpFrontMontage.Get() : Me->UpBackMontage.Get();
+	const float Length = Me->PlaySoccerMontage(Up ? Up : Me->GetUpMontage.Get());
+	GetWorld()->GetTimerManager().SetTimer(LieTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
+	{
+		FinishGetUp();
+		BalanceUntil = GetWorld()->GetTimeSeconds() + BalanceTime; // not after StandUp: a camera cut hides that one
+		Self()->FindBalance(BalanceTime);
+	}), Length > 0.f ? Length : GetUpFallbackTime, false);
 }
 
 void USoccerCombatComponent::FinishGetUp()
 {
 	ASoccerCharacter* Me = Self();
 	bDowned = false;
+	bGettingUp = false;
 	UE_LOG(LogSoccerCombat, Display, TEXT("Hit: %s is back up"), *Me->GetName());
 }
 

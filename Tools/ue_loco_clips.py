@@ -5,6 +5,7 @@
                BS_<Char>_Locomotion again: rows at 0 (ready stance), 150 (walk), 380 (run) and 600 cm/s (sprint), a direction every 45 deg.
                The loops are made at those speeds on the ground, so AnimSpeedScale on the two player Blueprints becomes 1.
   LOCO=slide   reads Saved/Loco/slide.json + .bin, writes AS_<Char>_Slide and AS_Duck_Flinch, makes the slide and hit-by-ball montages, and sets them on the player Blueprints
+  LOCO=falls   reads Saved/Loco/falls.json + .bin, writes AS_<Char>_{Fall,Lie,Up}{Front,Back} and their montages, and sets them on the player Blueprints
 Editor closed:
   set LOCO=dump && UnrealEditor-Cmd.exe SoccerGame.uproject -run=pythonscript -script=<repo>/Tools/ue_loco_clips.py -unattended -nullrhi
 Logs "LOCO done".
@@ -26,7 +27,8 @@ MIXAMO = "/Game/Animations/Mixamo/"
 CLIPS = {  # all off the Duck, whose retarget is clean; the Cat's walk is only for its reference pose
     "Cat": [MIXAMO + "Locomotion/AS_Cat_Walk"],
     "Duck": [MIXAMO + "Locomotion/AS_Duck_" + c for c in ("Walk", "Jog", "Sprint", "StrafeL", "JogBack", "JogBackDiag2", "OffensiveIdle")]
-    + [MIXAMO + "Combat/AS_Duck_SlideTackle", MIXAMO + "Combat/AS_Duck_HitFront", MIXAMO + "Celebrations/AS_Duck_Victory", MIXAMO + "Crowd/AS_Duck_StandCheer",
+    + [MIXAMO + "Combat/AS_Duck_SlideTackle", MIXAMO + "Combat/AS_Duck_HitFront"]
+    + [MIXAMO + "Combat/AS_Duck_" + c for c in ("Trip", "FallenIdle", "StandUp", "ShoulderHitFall", "WrithingInPain", "GetUp")] + [MIXAMO + "Celebrations/AS_Duck_Victory", MIXAMO + "Crowd/AS_Duck_StandCheer",
        "/Game/Animations/03_AA_Soccer_Player_Celebration_04_Anim"],
 }
 ROWS = {150.0: "Walk", 380.0: "Run", 600.0: "Sprint"}
@@ -82,7 +84,7 @@ def write_loop(name, char, bones, frames, fps, data):
     if anim is None:
         # A copy of this character's own clip, for its retarget source: without it the engine rescales the bones from the human-sized skeleton.
         anim = unreal.AssetToolsHelpers.get_asset_tools().duplicate_asset("AS_" + name, out, unreal.load_asset("/Game/Animations/Mixamo/Locomotion/AS_%s_Jog" % char))
-    unreal.AnimationLibrary.set_root_motion_enabled(anim, name.endswith(("CheerRun", "Slide")))
+    unreal.AnimationLibrary.set_root_motion_enabled(anim, name.endswith(("CheerRun", "Slide", "FallFront", "FallBack", "UpFront", "UpBack")))
     ctl, n, one = anim.controller, len(bones), unreal.Vector(1, 1, 1)
     ctl.open_bracket("locomotion loop")
     ctl.set_frame_rate(unreal.FrameRate(fps, 1))
@@ -128,8 +130,17 @@ def write_all(name):
 
 def import_slides():
     write_all("slide")
-    for ch, move, clip, slot, prop, first in [(ch, *row) for ch in MESH for row in (
-            ("Slide", OUT + "/AS_%s_Slide", "FullBody", "slide_tackle_montage", None), ("HitByBall", OUT + "/AS_%s_Flinch", "UpperBody", "hit_by_ball_montage", .75)) if (ch, row[0]) != ("Cat", "HitByBall")]:  # the last one: only so many seconds of it, then it blends out
+    make_montages([(ch, *row) for ch in MESH for row in (
+        ("Slide", OUT + "/AS_%s_Slide", "FullBody", "slide_tackle_montage", None), ("HitByBall", OUT + "/AS_%s_Flinch", "UpperBody", "hit_by_ball_montage", .75)) if (ch, row[0]) != ("Cat", "HitByBall")])  # the last one: only so many seconds of it, then it blends out
+
+
+def import_falls():
+    write_all("falls")
+    make_montages([(ch, part + way, OUT + "/AS_%s_" + part + way, "FullBody", "%s_%s_montage" % (part.lower(), way.lower()), None) for ch in MESH for part in ("Fall", "Lie", "Up") for way in ("Front", "Back")])
+
+
+def make_montages(rows):
+    for ch, move, clip, slot, prop, first in rows:
         seq, name, folder = unreal.load_asset(clip % ch), "AM_%s_%s" % (ch, move), "/Game/Characters/Montages"
         m = unreal.load_asset(folder + "/" + name) if EAL.does_asset_exist(folder + "/" + name) else None
         if m is None:
@@ -179,7 +190,7 @@ def import_loops():
         log("BS_%s_Locomotion: %d samples" % (ch, len(samples)))
 
 
-JOBS = {"dump": dump, "import": import_loops, "slide": import_slides}  # import overwrites clips and Blueprints, so it has to be asked for
-assert os.environ.get("LOCO") in JOBS, "set LOCO to dump, import or slide"
+JOBS = {"dump": dump, "import": import_loops, "slide": import_slides, "falls": import_falls}  # import overwrites clips and Blueprints, so it has to be asked for
+assert os.environ.get("LOCO") in JOBS, "set LOCO to dump, import, slide or falls"
 JOBS[os.environ["LOCO"]]()
 log("done")
