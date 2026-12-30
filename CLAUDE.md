@@ -84,6 +84,24 @@ Before calling a change done, check it at close camera in a real match:
 After every fix you can see on screen, add an entry here, newest first: what was wrong, what changed, and what the film showed, right or not right.
 Film the running game, cut close-ups frame by frame, look at both teams and at left against right. A passing test is not a visual check.
 
+### 2026-12-30: slide tackles by the leg, and falls that fit together
+
+Film: `SoccerDebugTackles cat` with `Soccer.MomentReplays 0` (the Duck follows by itself), slides from both sides at a man on the run, at 15 frames a second.
+
+| What was wrong | What changed | What the film shows now |
+|---|---|---|
+| The ball jumped away with the tackler still a metre off, even from behind his back | Each leg is swept against the ball (`Combat/SoccerTackle`); the ball leaves from that contact; the slide turns up to 40 degrees to meet it | Right for both teams: the ball stays with the runner until the leg is there |
+| A foul or a hit without a touch | The leg or the sliding body has to meet the man; ball first is fair | Right |
+| Slides went past the ball: he went in at the last moment his leg could get there, and by then it was on its way back (the Cat won 3 of 16 in a test) | He goes in only if his leg is there within 0.35 s, and he watches the ball for the first 0.2 s of the slide | Right: all 11 filmed slides win the ball. A film before this change showed 4 of 10 |
+| A tackled man never went down | Hit hard enough he falls, front or back, with the speed he had; less and he stumbles | Both falls seen, the Cat only. The one onto the front was in a match, from behind and partly out of the picture. **Not seen on film:** the Duck going down |
+| He flipped over on the ground before he got up | Fall, lying and getting up made as one chain for each side (`Tools/loco_loops.py falls`), and he needs 0.6 s to find his balance | Right |
+
+AI matches, 20 minutes: 5 slides a minute, 69% win the ball, 24% take the man without it, 2 men a minute go down.
+What the referee would not whistle brings nobody down: he only stumbles.
+Lesson: 94 tests passed while most staged slides missed. `SoccerGame.Combat.TackleSweep` now starts the slide at every point of the stride.
+**Not perfect:** the tackler's body goes through a man lying on the ground; the brim of the Cat's hat goes through the grass for a few frames in the roll and in getting up off his front.
+Still to look at: the flying kick still goes by distance; an AI slide that takes only the man is not whistled (`bAIPlainContactIsFoul`).
+
 ### 2026-12-30: key moments shown again at once (dribble, slide, block, save)
 
 Film: `SoccerDebugMoments cat` and `duck` with `Soccer.MomentReplays 2` (dribble, slide, block, each to both sides), `SoccerDebugKeeper cat` for saves. First camera and close-up of each, frame by frame.
