@@ -15,6 +15,9 @@
 #include "Camera/CameraComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "UnrealClient.h"
+#include "GameFramework/HUD.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerCrowdSection, Log, All);
 
@@ -22,11 +25,11 @@ FSoccerSectionMood ASoccerCrowdSection::OnAnyMood;
 
 namespace
 {
-	constexpr int32 CustomFloats = 6;
 	constexpr int32 Tiers = 7;
 	constexpr float StepRise = 40.f;
 	constexpr float FirstStepTop = 50.f;     // top of tier 0 above the pitch (Tools/ue_build_match_art.py)
-	constexpr float ReactSpread = 0.6f;      // fans start a new clip up to this many seconds apart
+	constexpr float ReactSpread = 0.9f;      // fans jump up or shout within this many seconds of each other
+	constexpr float SettleSpread = 3.f;      // and calm down over this many
 
 	/** Deterministic 0..1 from a seat's salt, so the crowd looks the same on every run. */
 	float Hash01(int32 Value, int32 Channel)
@@ -51,6 +54,10 @@ ASoccerCrowdSection::ASoccerCrowdSection()
 	Fans->SetCastShadow(false);
 	Fans->NumCustomDataFloats = CustomFloats;
 	Fans->bDisableCollision = true;
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Moving(TEXT("/Game/Gameplay/Crowd/M_CrowdFan.M_CrowdFan"));
+	FanMaterial = Moving.Object;
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Man(TEXT("/Game/Gameplay/Crowd/SM_Fan_Quiff.SM_Fan_Quiff"));
+	FanMesh = Man.Object;
 }
 
 int32 ASoccerCrowdSection::ClipFor(ECrowdMood Mood, int32 Salt)
@@ -58,11 +65,15 @@ int32 ASoccerCrowdSection::ClipFor(ECrowdMood Mood, int32 Salt)
 	const float R = Hash01(Salt, 7);
 	switch (Mood)
 	{
-	case ECrowdMood::Cheer:   return R < 0.6f ? Clap : (R < 0.8f ? CheerA : CheerB);
-	case ECrowdMood::Boo:     return Boo;
-	case ECrowdMood::Taunted: return R < 0.5f ? CheerA : CheerB;
-	default:                  return R < 0.55f ? IdleA : IdleB;
+	case ECrowdMood::Cheer:   return R < 0.34f ? CheerJump : R < 0.58f ? CheerArms : R < 0.72f ? CheerVictory : R < 0.80f ? CheerFist : StandClap;
+	case ECrowdMood::Taunted: return R < 0.4f ? CheerArms : R < 0.7f ? CheerFist : StandClap;
+	case ECrowdMood::Boo:
+		if (R < 0.45f) { break; } // not everyone minds
+		return R < 0.58f ? SitAngry : R < 0.70f ? SitAngryR : R < 0.86f ? StandAngry : SitDespair;
+	default: break;
 	}
+	const float I = Hash01(Salt, 9);
+	return I < 0.36f ? SitWatch : I < 0.62f ? SitLean : I < 0.82f ? SitFolded : I < 0.91f ? SitTalk : SitTalkR;
 }
 
 void ASoccerCrowdSection::BuildSeats(EStand InStand, TArray<FCrowdSeat>& Out)
@@ -145,23 +156,38 @@ void ASoccerCrowdSection::Rebuild()
 	for (int32 I = 0; I < Seats.Num(); ++I)
 	{
 		const FCrowdSeat& Seat = Seats[I];
-		const int32 Clip = ClipFor(ECrowdMood::Idle, Seat.Salt);
-		const int32 Look = FMath::FloorToInt(Hash01(Seat.Salt, 5) * 16.f) % 16;
-		const float Data[CustomFloats] = { Hash01(Seat.Salt, 6) * 3.f, -100.f, static_cast<float>(Clip), static_cast<float>(Clip),
-			static_cast<float>(Seat.Team), static_cast<float>(Look) };
-		Fans->SetCustomData(I, MakeArrayView(Data, CustomFloats), false);
+		ASoccerCrowdSection::Seat(*Fans, I, Seat.Salt, Seat.Team, FMath::FloorToInt(Hash01(Seat.Salt, 5) * 16.f) % 16);
 		Salts.Add(Seat.Salt);
 	}
 	Fans->MarkRenderStateDirty();
 	Current = ECrowdMood::Idle;
 }
 
+void ASoccerCrowdSection::Seat(UInstancedStaticMeshComponent& Crowd, int32 Fan, int32 Salt, int32 Team, int32 Look)
+{
+	const float Clip = static_cast<float>(ClipFor(ECrowdMood::Idle, Salt));
+	const float Data[CustomFloats] = { Hash01(Salt, 6) * 60.f, -100.f, Clip, Clip, static_cast<float>(Team), static_cast<float>(Look), -100.f };
+	Crowd.SetCustomData(Fan, MakeArrayView(Data, CustomFloats), false);
+}
+
 void ASoccerCrowdSection::React(UInstancedStaticMeshComponent& Crowd, int32 Fan, int32 Salt, ECrowdMood Mood)
 {
-	const float Before = Crowd.PerInstanceSMCustomData[Fan * CustomFloats + 3];
-	Crowd.SetCustomDataValue(Fan, 1, Now(Crowd.GetWorld()) + Hash01(Salt, 8) * ReactSpread, false);
+	const float* Data = &Crowd.PerInstanceSMCustomData[Fan * CustomFloats];
+	const float Time = Now(Crowd.GetWorld());
+	const int32 Clip = ClipFor(Mood, Salt);
+	// A fan who has not begun his clip yet is still in the one before it.
+	const bool bBegun = Data[1] <= Time;
+	const float Before = bBegun ? Data[3] : Data[2];
+	const float BeforeStart = bBegun ? Data[1] : Data[6];
+	const float Wait = Mood == ECrowdMood::Idle ? 0.2f + Hash01(Salt, 8) * SettleSpread : FMath::Square(Hash01(Salt, 8)) * ReactSpread; // most at once, a few late
+	const int32 Was = FMath::RoundToInt(Before);
+	const bool bOtherPosture = IsStanding(Clip) != IsStanding(Was);
+	// He finishes getting up or sitting down first: every move starts from a man who is all the way up or down.
+	const float Busy = Was < FromOtherPosture ? 0.35f : IsStanding(Was) ? StandUpSeconds : SitDownSeconds;
+	Crowd.SetCustomDataValue(Fan, 1, FMath::Max(Time + Wait, BeforeStart + Busy), false);
 	Crowd.SetCustomDataValue(Fan, 2, Before, false);
-	Crowd.SetCustomDataValue(Fan, 3, static_cast<float>(ClipFor(Mood, Salt)), false);
+	Crowd.SetCustomDataValue(Fan, 3, static_cast<float>(Clip + (bOtherPosture ? FromOtherPosture : 0)), false);
+	Crowd.SetCustomDataValue(Fan, 6, BeforeStart, false);
 }
 
 void ASoccerCrowdSection::ApplyMood(ECrowdMood Mood)
@@ -278,6 +304,7 @@ static FAutoConsoleCommandWithWorld GCrowdShotsCommand(
 		FTimerHandle QuitHandle;
 		World->GetTimerManager().SetTimer(QuitHandle, FTimerDelegate::CreateWeakLambda(PC, []() { FPlatformMisc::RequestExit(false); }), 27.f, false);
 		ACameraActor* Cam = World->SpawnActor<ACameraActor>();
+		for (TActorIterator<ASoccerCrowdManager> It(World); It; ++It) { It->bIgnoreMatch = true; } // a foul would sit the fans down before the picture
 		for (const FShot& Shot : Shots)
 		{
 			FTimerHandle Handle;
@@ -296,7 +323,7 @@ static FAutoConsoleCommandWithWorld GCrowdShotsCommand(
 				World->GetTimerManager().SetTimer(Later, FTimerDelegate::CreateWeakLambda(PC, [Name = FString(Shot.Name)]()
 				{
 					FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("CROWD_%s"), *Name), false, false);
-				}), 2.0f, false);
+				}), 2.9f, false); // time to stand up
 			}), Shot.At, false);
 		}
 	}));
@@ -311,9 +338,9 @@ static FAutoConsoleCommandWithWorldAndArgs GCrowdVisibleCommand(
 		for (TActorIterator<ASoccerCrowdManager> It(World); It; ++It) { It->ShowBowl(Args[0] != TEXT("0")); }
 	}));
 
-// Soccer.CrowdLook <x y z tx ty tz> [Mood] [Name]: one still from an arbitrary camera for review (CROWD_<Name>), then quits after 5 s.
+// Soccer.CrowdLook <x y z tx ty tz> [Mood] [Name] [Seconds]: one still from an arbitrary camera for review (CROWD_<Name>) without the HUD, then quits.
 static FAutoConsoleCommandWithWorldAndArgs GCrowdLookCommand(
-	TEXT("Soccer.CrowdLook"), TEXT("Soccer.CrowdLook x y z tx ty tz [Idle|Cheer|Boo|Taunted] [Name]"),
+	TEXT("Soccer.CrowdLook"), TEXT("Soccer.CrowdLook x y z tx ty tz [Idle|Cheer|Boo|Taunted] [Name] [Seconds]"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
@@ -327,12 +354,15 @@ static FAutoConsoleCommandWithWorldAndArgs GCrowdLookCommand(
 			if (Value != INDEX_NONE) { Mood = static_cast<ECrowdMood>(Value); }
 		}
 		const FString Name = Args.Num() > 7 ? Args[7] : TEXT("look");
+		const float At = Args.Num() > 8 ? FMath::Max(FCString::Atof(*Args[8]), 0.1f) : 2.5f;
+		for (TActorIterator<ASoccerCrowdManager> It(World); It; ++It) { It->bIgnoreMatch = true; }
 		for (EStand Stand : TEnumRange<EStand>()) { SetMood(World, Stand, Mood); }
+		if (AHUD* HUD = PC->GetHUD()) { HUD->bShowHUD = false; }
 		ACameraActor* Cam = World->SpawnActor<ACameraActor>(From, (Target - From).Rotation());
 		PC->SetViewTarget(Cam);
 		FTimerHandle Shot, Quit;
-		World->GetTimerManager().SetTimer(Shot, FTimerDelegate::CreateWeakLambda(PC, [Name]() { FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("CROWD_%s"), *Name), false, false); }), 2.5f, false);
-		World->GetTimerManager().SetTimer(Quit, FTimerDelegate::CreateWeakLambda(PC, []() { FPlatformMisc::RequestExit(false); }), 5.f, false);
+		World->GetTimerManager().SetTimer(Shot, FTimerDelegate::CreateWeakLambda(PC, [Name]() { FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("CROWD_%s"), *Name), false, false); }), At, false);
+		World->GetTimerManager().SetTimer(Quit, FTimerDelegate::CreateWeakLambda(PC, []() { FPlatformMisc::RequestExit(false); }), At + 2.5f, false);
 	}));
 
 // Soccer.CrowdReel <seconds>: a review camera for the client video. Wide sweep over the pitch, with cuts to the stand that reacts when the
@@ -382,7 +412,7 @@ static FAutoConsoleCommandWithWorldAndArgs GCrowdReelCommand(
 			const float Now = W->GetTimeSeconds();
 			const float Free = Reel->StandSince + Reel->StandHold + 1.f; // one reaction shot at a time
 			if (Now < Free || (Mood == ECrowdMood::Boo && Now < Free + 8.f)) { return; } // AI fouls boo often: keep the goal cheer for the cut
-			Reel->Stand = InStand; Reel->StandSince = Now; Reel->StandHold = Mood == ECrowdMood::Cheer ? 6.5f : 5.f;
+			Reel->Stand = InStand; Reel->StandSince = Now; Reel->StandHold = Mood == ECrowdMood::Cheer ? 14.f : 5.f; // until they sit again
 		});
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Reel, PCWeak = TWeakObjectPtr<APlayerController>(PC)](float)
 		{

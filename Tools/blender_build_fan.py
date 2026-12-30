@@ -340,9 +340,9 @@ def scale_locations(action):
 
 
 def look_tweak(arm, t):
-    """Slow glance left and right over the idle loop, with a small lean."""
+    """Add a restrained glance to the idle loop without the pronounced crowd-wide head tilt."""
     spin = math.sin(t / 3.0 * 2 * math.pi)
-    for name, amount in (("mixamorig:Neck", 0.35), ("mixamorig:Head", 0.55)):
+    for name, amount in (("mixamorig:Neck", 0.10), ("mixamorig:Head", 0.16)):
         pb = arm.pose.bones[name]
         pb.rotation_mode = "QUATERNION"
         pb.rotation_quaternion = pb.rotation_quaternion @ Euler((0, 0, spin * amount), "XYZ").to_quaternion()

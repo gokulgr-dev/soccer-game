@@ -527,17 +527,13 @@ def stand_seats():
             yaw = -90.0
         else:
             yaw = 90.0
-        # denser bowl: a second fan on the same step, offset along the row
-        fixed.append((loc, yaw, team, salt))
-        along = (18.0, 0.0, 0.0) if abs(loc[1]) > abs(loc[0]) * 0.4 else (0.0, 18.0, 0.0)
-        loc2 = (loc[0] + along[0], loc[1] + along[1], loc[2])
-        fixed.append((loc2, yaw, (team + 1) % 4, salt + 9000))
+        fixed.append((loc, yaw, team, salt))  # one fan on each seat
     # corners
     for sx in (-1.0, 1.0):
         for sy in (-1.0, 1.0):
             for tier in range(STAND_TIERS):
                 z = 50.0 + tier * STAND_RISE
-                for k in range(8):
+                for k in range(0, 8, 3):  # 76 cm apart: closer and they sit in each other
                     x = sx * (FIRST_EAST_X + tier * STAND_DEPTH - 15.0 + k * 18.0)
                     y = sy * (FIRST_NORTH_Y + tier * STAND_DEPTH - 15.0 + (7 - k) * 18.0)
                     yaw = math.degrees(math.atan2(-y, -x))

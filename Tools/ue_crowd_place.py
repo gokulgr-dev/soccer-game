@@ -35,16 +35,18 @@ def main():
     if not les.load_level(ART):
         raise RuntimeError("could not load " + ART)
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    if any(str(a.get_actor_label()) == "CrowdFill_Bowl" for a in eas.get_all_level_actors()):
+        raise RuntimeError("the bowl has fans already, and ASoccerCrowdManager seats the crowd there: sections would double it")
     removed = 0
     for actor in list(eas.get_all_level_actors()):
         if str(actor.get_actor_label()).startswith("Crowd_"):
             eas.destroy_actor(actor)
             removed += 1
     log("removed old crowd actors: %d" % removed)
-    mesh = unreal.load_asset(DIR + "/Dude/SM_DudeFan")
-    mat = unreal.load_asset(DIR + "/Dude/M_CrowdFan_VAT")
+    mesh = unreal.load_asset("/Game/Gameplay/Crowd/SM_Fan_Quiff")
+    mat = unreal.load_asset("/Game/Gameplay/Crowd/M_CrowdFan")
     if mesh is None or mat is None:
-        raise RuntimeError("run Tools/ue_crowd_vat.py first")
+        raise RuntimeError("run the steps of Tools/blender_crowd_motion.py first")
     map_file = os.path.join(unreal.Paths.project_dir(), "Content", "Maps", "L_Match_Art.umap")
     if os.path.exists(map_file) and not os.access(map_file, os.W_OK):
         os.chmod(map_file, os.stat(map_file).st_mode | 0o200)
