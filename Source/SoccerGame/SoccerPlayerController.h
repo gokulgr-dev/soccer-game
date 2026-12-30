@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
 #include "SoccerTypes.h"
+#include "SoccerMenuTypes.h"
 #include "Camera/SoccerGoalShots.h"
 #include "SoccerPlayerController.generated.h"
 
@@ -238,6 +239,14 @@ public:
 	/** Shows or hides the Argue / Shove ref button hints on WBP_Prompts (SEN-110). No-op if the widget is missing. */
 	UFUNCTION(BlueprintCallable, Category = "HUD")
 	void SetConfrontationPrompts(bool bShow);
+
+	/** SEN-204: canvas menu and pause overlay. */
+	void EnsureMenuFlow();
+	bool NeedsFrontEndBootstrap() const { return MenuScreen == ESoccerMenuScreen::None; }
+	bool ShouldDrawMenuOverlay() const;
+	void BuildMenuView(FSoccerMenuView& Out) const;
+	bool IsMatchPaused() const { return bMatchPaused; }
+	bool IsTutorialActive() const { return bTutorialActive; }
 
 	/** Short name of the first keyboard or gamepad key bound to Action in Context, e.g. "E" or "A" (SEN-189). "?" if there is none. */
 	static FText GetPromptLabel(const UInputMappingContext* Context, const UInputAction* Action, bool bGamepad);
@@ -548,6 +557,54 @@ private:
 	FTimerHandle DebugSwitchTimer;
 	int32 DebugSwitchPress = 0;
 	void OnRematch();
+
+	// SEN-204 menus
+	void InitMenuFlow();
+	void TickMenuInput();
+	void OpenPauseMenu();
+	void ClosePauseMenu();
+	void MenuNavigate(int32 Delta);
+	void MenuConfirm();
+	void MenuBack();
+	void BeginMatchFromMenuUI();
+	void RefreshStartWidgetTeamText();
+	void SaveMenuSettings() const;
+	void ApplyOverrideMapping();
+	void MenuAdjustSetting(int32 Delta);
+	void SetMenuInputBlocked(bool bBlocked);
+	void OnMenuInteractConfirm();
+	void OnMenuInteractBack();
+	void OnMenuInteractPause();
+	void OnMenuNavUp();
+	void OnMenuNavDown();
+	void OnMenuNavLeft();
+	void OnMenuNavRight();
+	bool IsMenuNavigationActive() const;
+	void StampMenuCooldown(float Hold = 0.12f);
+	UFUNCTION()
+	void OnPressStartClicked();
+	UFUNCTION()
+	void OnMenuKeyPressed(FKey Key);
+
+	ESoccerMenuScreen MenuScreen = ESoccerMenuScreen::None;
+	/** Where ESC returns from Settings / Controls (Main from front-end settings, Pause from in-match). */
+	ESoccerMenuScreen MenuReturnScreen = ESoccerMenuScreen::Main;
+	int32 MenuIndex = 0;
+	int32 SettingsRow = 0;
+	bool bMatchPaused = false;
+	bool bTutorialActive = false;
+	int32 TutorialStep = 0;
+	bool bRebindWait = false;
+	FName RebindAction;
+	ETeam PendingTeam = ETeam::Cat;
+	int32 PendingHalfIndex = 1;
+	int32 PendingDifficulty = 1;
+	bool bPendingPractice = false;
+	bool bPendingTwoPlayer = false;
+	UPROPERTY(Transient)
+	TObjectPtr<UUserWidget> StartWidget;
+	float MenuNavigateCooldown = 0.f;
+	bool bMenuInputBlocked = false;
 
 	FVector2D MoveInput = FVector2D::ZeroVector;
 	bool bSprintHeld = false;

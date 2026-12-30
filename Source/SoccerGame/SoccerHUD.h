@@ -67,6 +67,7 @@ private:
 	void DrawHalfTime();
 	void DrawFullTime(float Now);
 	void DrawFoul(float Now);
+	void DrawMenus(float Now);
 	void Track(float Now, float DeltaTime);
 
 	float S = 1.f;     // viewport scale

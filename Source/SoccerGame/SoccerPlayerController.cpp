@@ -33,6 +33,8 @@
 #include "SoccerGameMode.h"
 #include "Kismet/GameplayStatics.h"
 #include "SoccerHUD.h"
+#include "SoccerGameInstance.h"
+#include "SoccerGameMode.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSoccerInput, Log, All);
 
@@ -205,9 +207,10 @@ void ASoccerPlayerController::FillConfrontationLabels()
 void ASoccerPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
-	// SEN-110: Asmita's UMG screens. WBP_Start is not added here: nothing gates kickoff on "Press Start" yet.
 	if (IsLocalController())
 	{
+		const bool bFrontEnd = !USoccerGameInstance::ShouldSkipMenus() && GetWorld()->GetAuthGameMode<ASoccerGameMode>()
+			&& GetWorld()->GetAuthGameMode<ASoccerGameMode>()->IsWaitingForMenu();
 		// The match HUD and the full-time screen are drawn by ASoccerHUD now (WBP_HUD / WBP_FullTime are retired).
 		for (const TCHAR* Name : { TEXT("Prompts"), TEXT("CardPopup") })
 		{
@@ -219,7 +222,10 @@ void ASoccerPlayerController::BeginPlay()
 				UE_LOG(LogSoccerInput, Error, TEXT("%s missing or failed to create: the %s screen will not show."), *Path, Name);
 				continue;
 			}
-			Widget->AddToViewport(10);
+			if (!bFrontEnd || FCString::Strcmp(Name, TEXT("CardPopup")) == 0)
+			{
+				Widget->AddToViewport(10);
+			}
 			if (FCString::Strcmp(Name, TEXT("Prompts")) == 0)
 			{
 				PromptsWidget = Widget;
@@ -232,6 +238,7 @@ void ASoccerPlayerController::BeginPlay()
 			}
 		}
 		UpdateControlsPrompts();
+		EnsureMenuFlow();
 	}
 
 	if (!MappingContext)
@@ -278,11 +285,32 @@ void ASoccerPlayerController::SetupInputComponent()
 	Bind(LookAction, ETriggerEvent::Triggered, &ASoccerPlayerController::OnLook);
 	Bind(LookStickAction, ETriggerEvent::Triggered, &ASoccerPlayerController::OnLookStick);
 	Bind(CameraAction, ETriggerEvent::Started, &ASoccerPlayerController::OnCamera);
-	// Full-time screen: Enter or the gamepad's bottom face button plays again.
-	InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &ASoccerPlayerController::OnRematch);
-	InputComponent->BindKey(EKeys::Gamepad_FaceButton_Bottom, IE_Pressed, this, &ASoccerPlayerController::OnRematch);
-	InputComponent->BindKey(ControlsHelpKey(), IE_Pressed, this, &ASoccerPlayerController::OnToggleControlsHelp);
-	InputComponent->BindKey(EKeys::Gamepad_Special_Left, IE_Pressed, this, &ASoccerPlayerController::OnToggleControlsHelp);
+	// Menus and full-time: confirm routes to OnRematch when no menu is up; help keys from the HUD merge.
+	auto MenuKey = [this](FKey Key, void (ASoccerPlayerController::*Handler)(), bool bConsume = false)
+	{
+		FInputKeyBinding& Binding = InputComponent->BindKey(Key, IE_Pressed, this, Handler);
+		Binding.bConsumeInput = bConsume;
+	};
+	MenuKey(EKeys::Enter, &ASoccerPlayerController::OnMenuInteractConfirm, true);
+	MenuKey(EKeys::SpaceBar, &ASoccerPlayerController::OnMenuInteractConfirm, true);
+	MenuKey(EKeys::Gamepad_FaceButton_Bottom, &ASoccerPlayerController::OnMenuInteractConfirm, true);
+	MenuKey(EKeys::Escape, &ASoccerPlayerController::OnMenuInteractBack, true);
+	MenuKey(EKeys::Gamepad_FaceButton_Right, &ASoccerPlayerController::OnMenuInteractBack, true);
+	MenuKey(EKeys::Gamepad_Special_Right, &ASoccerPlayerController::OnMenuInteractPause, true);
+	MenuKey(EKeys::Up, &ASoccerPlayerController::OnMenuNavUp);
+	MenuKey(EKeys::Down, &ASoccerPlayerController::OnMenuNavDown);
+	MenuKey(EKeys::Left, &ASoccerPlayerController::OnMenuNavLeft);
+	MenuKey(EKeys::Right, &ASoccerPlayerController::OnMenuNavRight);
+	MenuKey(EKeys::W, &ASoccerPlayerController::OnMenuNavUp);
+	MenuKey(EKeys::S, &ASoccerPlayerController::OnMenuNavDown);
+	MenuKey(EKeys::A, &ASoccerPlayerController::OnMenuNavLeft);
+	MenuKey(EKeys::D, &ASoccerPlayerController::OnMenuNavRight);
+	MenuKey(EKeys::Gamepad_DPad_Up, &ASoccerPlayerController::OnMenuNavUp);
+	MenuKey(EKeys::Gamepad_DPad_Down, &ASoccerPlayerController::OnMenuNavDown);
+	MenuKey(EKeys::Gamepad_DPad_Left, &ASoccerPlayerController::OnMenuNavLeft);
+	MenuKey(EKeys::Gamepad_DPad_Right, &ASoccerPlayerController::OnMenuNavRight);
+	MenuKey(ControlsHelpKey(), &ASoccerPlayerController::OnToggleControlsHelp);
+	MenuKey(EKeys::Gamepad_Special_Left, &ASoccerPlayerController::OnToggleControlsHelp);
 }
 
 void ASoccerPlayerController::OnRematch()
@@ -307,9 +335,13 @@ void ASoccerPlayerController::OnPossess(APawn* InPawn)
 	UEnhancedInputLocalPlayerSubsystem* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer());
 	if (Input && MappingContext)
 	{
-		if (bSoccer && !Input->HasMappingContext(MappingContext))
+		if (bSoccer)
 		{
-			Input->AddMappingContext(MappingContext, 0);
+			if (!Input->HasMappingContext(MappingContext))
+			{
+				Input->AddMappingContext(MappingContext, 0);
+			}
+			ApplyOverrideMapping();
 		}
 		else if (!bSoccer)
 		{
@@ -357,6 +389,21 @@ FVector ASoccerPlayerController::GetAimDirection() const
 
 bool ASoccerPlayerController::IsPlayAllowed() const
 {
+	if (bMatchPaused)
+	{
+		return false;
+	}
+	if (const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>())
+	{
+		if (Mode->IsWaitingForMenu())
+		{
+			return false;
+		}
+	}
+	if (MenuScreen != ESoccerMenuScreen::None && MenuScreen != ESoccerMenuScreen::TutorialOverlay)
+	{
+		return false;
+	}
 	// Test maps without a soccer game state keep their controls.
 	const ASoccerGameState* GS = GetWorld()->GetGameState<ASoccerGameState>();
 	return !GS || GS->MatchPhase == EMatchPhase::Playing;
@@ -1033,6 +1080,7 @@ void ASoccerPlayerController::SoccerCamAt(float X, float Y, float Z, float Pitch
 void ASoccerPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
+	TickMenuInput();
 	TickAutoSwitch();
 	TickGoalShots(DeltaTime);
 	TickCardShots();
