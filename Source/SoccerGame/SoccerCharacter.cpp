@@ -1110,7 +1110,7 @@ void ASoccerCharacter::TickTackle(float DeltaSeconds)
 		}
 		return;
 	}
-	if (const float Left = TackleTurnEnd - GetWorld()->GetTimeSeconds(); Left > 0.f)
+	if (const float Left = TackleTurnEnd - GetWorld()->GetTimeSeconds(); Left > DeltaSeconds * -0.5f) // the time is that of the end of the frame: the last one counts too, or at 30 fps he is blind for 33 ms
 	{
 		// He watches the ball until his leg goes out: the dribbler may push it on just as he goes in.
 		if (FVector Way; bPlayable && AimTackle(Way, nullptr, FMath::Max(TackleTurnTime - Left, 0.f)))

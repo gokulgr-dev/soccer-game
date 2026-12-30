@@ -1286,7 +1286,7 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 	StageTime += DeltaTime;
 	const bool bDrill = FMath::Abs(StageKind) == 3, bReceive = FMath::Abs(StageKind) == 4;
 	const bool bMoments = FMath::Abs(StageKind) == 5 || FMath::Abs(StageKind) == 6;
-	if (StageTime > (bKeeper ? 900.f : (bDrill ? 11.7f : FMath::Abs(StageKind) == 7 ? 22.f : (bReceive ? 10.4f : (bMoments ? 24.f : 32.f))))) // twelve shots, every move four times, one run through the drill, or three passes and a shot at him
+	if (StageTime > (bKeeper ? 900.f : (bDrill ? 11.7f : FMath::Abs(StageKind) == 7 ? 27.f : (bReceive ? 10.4f : (bMoments ? 24.f : 32.f))))) // twelve shots, every move four times, one run through the drill, or three passes and a shot at him
 	{
 		StageKind = StageKind < -2 ? -StageKind : 0;
 		StageStep = -1;
@@ -1345,8 +1345,9 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 			{ TEXT("round to 0"), 1.2f, 0.f, 0.f, false, 0.f }, { TEXT("start to a sprint"), 1.8f, 0.f, 1.f, true, Free }, { TEXT("down to a run"), 1.f, 0.f, 1.f, false, Free },
 			{ TEXT("down to a walk"), 1.2f, 0.f, 0.4f, false, Free }, { TEXT("up to a run"), 0.8f, 0.f, 1.f, false, Free }, { TEXT("curve to 90"), 1.f, 90.f, 1.f, false, Free },
 			{ TEXT("sprint back to -90"), 1.8f, -90.f, 1.f, true, Free }, { TEXT("curve to 180"), 1.4f, 180.f, 1.f, true, Free }, { TEXT("stop"), 1.2f, 0.f, 0.f, false, Free },
-			{ TEXT("start the other way"), 1.2f, 0.f, 1.f, false, Free }, { TEXT("stop"), 1.f, 0.f, 0.f, false, Free }, { TEXT("side-steps right"), 1.4f, 90.f, 0.45f, false, 0.f },
-			{ TEXT("side-steps left"), 1.4f, -90.f, 0.45f, false, 0.f }, { TEXT("backwards"), 1.5f, 180.f, 0.45f, false, 0.f } };
+			{ TEXT("start the other way"), 1.2f, 0.f, 1.f, false, Free }, { TEXT("stop"), 1.f, 0.f, 0.f, false, Free }, { TEXT("walk"), 1.f, 0.f, 0.4f, false, Free }, { TEXT("stop out of the walk"), 0.9f, 0.f, 0.f, false, Free },
+			{ TEXT("side-steps right"), 1.4f, 90.f, 0.45f, false, 0.f }, { TEXT("stands"), 0.8f, 0.f, 0.f, false, 0.f }, { TEXT("side-steps left"), 1.4f, -90.f, 0.45f, false, 0.f }, { TEXT("stands"), 0.8f, 0.f, 0.f, false, 0.f },
+			{ TEXT("backwards"), 1.5f, 180.f, 0.45f, false, 0.f }, { TEXT("stands"), 1.f, 0.f, 0.f, false, 0.f } };
 		int32 Part = 0;
 		float In = StageTime;
 		while (Part < UE_ARRAY_COUNT(Parts) - 1 && In >= Parts[Part].Seconds) { In -= Parts[Part++].Seconds; }
