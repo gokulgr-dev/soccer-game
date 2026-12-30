@@ -269,6 +269,7 @@ private:
 	float NextSkill = 0.f;     // when he may take a man on again
 	// The keeper
 	bool bSaving = false;      // a save clip is running, until SaveEnds
+	bool bDived = false;       // this save is a dive: worth seeing again at any pace
 	bool bTouched = false;     // ...and he has already met the ball in it
 	float SaveContact = 0.f, SaveEnds = 0.f, SaveLift = 0.f;
 	float SaveMiss = 1000.f;   // how near (cm) his hands have come to the ball in it, for the log...

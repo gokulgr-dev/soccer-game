@@ -1307,10 +1307,12 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 		const int32 Step = ++StageStep;
 		StageTime = StageSet = 0.f;
 		const FVector To(GoalX, Shots[Step].X, Shots[Step].Y);
+		ASoccerCharacter* Shooter = nullptr; // somebody of the other team: else it is no save
+		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It && !Shooter; ++It) { if (!It->bIsReferee && It->Team != Me->Team) { Shooter = *It; } }
 		const float Flight = FVector::Dist2D(From, To) / Shots[Step].Z, Gravity = -GetWorld()->GetGravityZ();
 		Ball->Release();
 		Ball->SetActorLocation(From, false, nullptr, ETeleportType::TeleportPhysics);
-		Ball->Kick((To - From).GetSafeNormal2D() * Shots[Step].Z + FVector(0.f, 0.f, (To.Z - From.Z) / Flight + 0.5f * Gravity * Flight), nullptr);
+		Ball->Kick((To - From).GetSafeNormal2D() * Shots[Step].Z + FVector(0.f, 0.f, (To.Z - From.Z) / Flight + 0.5f * Gravity * Flight), Shooter);
 		UE_LOG(LogSoccerInput, Display, TEXT("Stage: shot %d, %.0f aside, %.0f high"), Step, Shots[Step].X, Shots[Step].Y);
 		return;
 	}

@@ -32,7 +32,7 @@ public:
 
 	/** Blades per second of a full-speed slide. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Effects", meta = (ClampMin = "0"))
-	float Rate = 260.f;
+	float Rate = 600.f;
 
 	/** Throws up this many blades here, along with something moving at this speed. */
 	void Throw(int32 Count, const FVector& At, const FVector& Speed);

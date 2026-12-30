@@ -616,11 +616,16 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerMomentRulesTest, "SoccerGame.Replay.Mome
 
 bool FSoccerMomentRulesTest::RunTest(const FString& Parameters)
 {
-	const SoccerReplay::FPass Action = SoccerReplay::GetMomentPass(0, 10.f, 6.f, 10.8f), Face = SoccerReplay::GetMomentPass(1, 10.f, 6.f, 10.8f);
+	const SoccerReplay::FPass Action = SoccerReplay::GetMomentPass(EReplayMoment::Block, 0, 10.f, 6.f, 10.8f), Face = SoccerReplay::GetMomentPass(EReplayMoment::Block, 1, 10.f, 6.f, 10.8f);
 	TestTrue(TEXT("the action shows what led to it and what came of it"), Action.From < 9.5f && Action.To > 10.3f);
 	TestTrue(TEXT("the close-up is slower and has the moment in it"), Face.Rate < Action.Rate && Face.From < 10.f && Face.To > 10.4f);
 	TestTrue(FString::Printf(TEXT("%.1f s in all"), Action.Length() + Face.Length()), Action.Length() + Face.Length() < 5.5f);
-	const SoccerReplay::FPass Short = SoccerReplay::GetMomentPass(0, 10.f, 9.8f, 10.1f);
+	for (const EReplayMoment Kind : { EReplayMoment::Dribble, EReplayMoment::Tackle, EReplayMoment::Block, EReplayMoment::Save })
+	{
+		const SoccerReplay::FPass Close = SoccerReplay::GetMomentPass(Kind, 1, 10.f, 6.f, 10.8f);
+		TestTrue(TEXT("every close-up has the moment in it and lasts one and a half to two and a half seconds"), Close.From < 10.f && Close.To > 10.f && Close.Length() > 1.5f && Close.Length() < 2.5f);
+	}
+	const SoccerReplay::FPass Short = SoccerReplay::GetMomentPass(EReplayMoment::Block, 0, 10.f, 9.8f, 10.1f);
 	TestTrue(TEXT("never outside what was recorded"), Short.From >= 9.8f && Short.To <= 10.1f && Short.Length() > 0.f);
 
 	TestTrue(TEXT("past him"), SoccerReplay::IsBeaten(15.f, -5.f, 90.f));

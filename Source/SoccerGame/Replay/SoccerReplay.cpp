@@ -86,12 +86,15 @@ namespace SoccerReplay
 		return FVector(End * (SoccerPitch::HalfLength - 190.f), (InNet.Y > 0.f ? -1.f : 1.f) * (SoccerPitch::GoalHalfWidth + 170.f), 105.f);
 	}
 
-	FPass GetMomentPass(int32 Pass, float Moment, float First, float Last)
+	FPass GetMomentPass(EReplayMoment Kind, int32 Pass, float Moment, float First, float Last)
 	{
+		// The close-up of a save ends before he lies on the ground, and that of a slide before he gets up: there the Cat's jacket opens.
+		const bool bSave = Kind == EReplayMoment::Save, bSlide = Kind == EReplayMoment::Tackle;
+		const float Before = Pass == 0 ? 0.85f : (bSave ? 0.2f : 0.1f), After = Pass == 0 ? 0.5f : (bSave ? 0.25f : (bSlide ? 0.42f : 0.7f));
 		FPass Out;
-		Out.From = FMath::Max(Moment - (Pass == 0 ? 0.85f : 0.1f), First);
-		Out.To = FMath::Clamp(Moment + (Pass == 0 ? 0.5f : 0.7f), Out.From + 0.1f, FMath::Max(Last, Out.From + 0.1f));
-		Out.Rate = Pass == 0 ? 0.5f : 0.35f;
+		Out.From = FMath::Max(Moment - Before, First);
+		Out.To = FMath::Clamp(Moment + After, Out.From + 0.1f, FMath::Max(Last, Out.From + 0.1f));
+		Out.Rate = Pass == 0 ? 0.5f : (bSave ? 0.25f : (bSlide ? 0.3f : 0.35f));
 		return Out;
 	}
 
@@ -690,7 +693,7 @@ void USoccerReplayComponent::MomentCamera(float At, const FVector& BallAt, float
 		Focus = FVector::Dist(Lens, Head);
 	}
 	Aim = bCut ? Want : FMath::VInterpTo(Aim, Want, DeltaTime, 7.f);
-	const float Through = PassTime / FMath::Max(SoccerReplay::GetMomentPass(Pass, MomentTime, Frames[0].Time, Frames.Last().Time).Length(), 0.1f);
+	const float Through = PassTime / FMath::Max(SoccerReplay::GetMomentPass(Kind, Pass, MomentTime, Frames[0].Time, Frames.Last().Time).Length(), 0.1f);
 	Camera->SetActorLocationAndRotation(Lens, (Aim - Lens).Rotation());
 	UCameraComponent* View = Camera->GetCameraComponent();
 	View->SetFieldOfView(Fov * FMath::Lerp(1.06f, 0.96f, FMath::Clamp(Through, 0.f, 1.f))); // it slowly goes in
@@ -797,7 +800,7 @@ void USoccerReplayComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	auto GetRun = [this]()
 	{
 		return Kind == EReplayMoment::Goal ? SoccerReplay::GetPass(Pass, ShotTime, GoalTime, Frames[0].Time, Frames.Last().Time)
-			: SoccerReplay::GetMomentPass(Pass, MomentTime, Frames[0].Time, Frames.Last().Time);
+			: SoccerReplay::GetMomentPass(Kind, Pass, MomentTime, Frames[0].Time, Frames.Last().Time);
 	};
 	SoccerReplay::FPass Run = GetRun();
 	PassTime += bCut ? 0.f : DeltaTime;

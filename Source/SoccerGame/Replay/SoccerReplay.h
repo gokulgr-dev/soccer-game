@@ -36,7 +36,7 @@ namespace SoccerReplay
 	FVector PlaceCamera(int32 Pass, const FVector& ShotFrom, const FVector& InNet, float Side);
 
 	/** A key moment: pass 0 is the action from the grass, pass 1 the man who did it, close and slower. Kept inside First..Last. */
-	FPass GetMomentPass(int32 Pass, float Moment, float First, float Last);
+	FPass GetMomentPass(EReplayMoment Kind, int32 Pass, float Moment, float First, float Last);
 
 	/** Way = where the man was going, flat and unit. */
 	struct FShot { FVector Lens = FVector::ZeroVector, Aim = FVector::ZeroVector; float Fov = 60.f; };
