@@ -1,6 +1,7 @@
 #include "SoccerGameMode.h"
 #include "SoccerLighting.h"
 #include "Replay/SoccerReplay.h"
+#include "Effects/SoccerTurf.h"
 #include "SoccerGameState.h"
 #include "SoccerCharacter.h"
 #include "SoccerBall.h"
@@ -327,6 +328,7 @@ void ASoccerGameMode::StartPlay()
 	SpawnTeams(); // no-op when the first player already triggered it
 	FSoccerLook().Apply(GetWorld());
 	Super::StartPlay();
+	GetWorld()->SpawnActor<ASoccerTurf>();
 	GetWorld()->SpawnActor<ASoccerCrowdManager>(); // before StartMatch so it hears the first Kickoff event
 	StartMatch();
 }
@@ -677,6 +679,7 @@ bool ASoccerGameMode::GiveBall(ETeam Team, const FVector& BallSpot, const FVecto
 	{
 		return false;
 	}
+	if (!Replay->IsPlaying()) { Replay->Reset(); } // the ball and the taker jump now: no replay may run across that
 	const FVector Dir = Facing.GetSafeNormal2D();
 	// A slide or a fall ends here: its clip would carry him on, with the ball at his feet.
 	Taker->Combat->StandUp();
@@ -718,6 +721,10 @@ bool ASoccerGameMode::ComputeOutOfBounds(const FVector& Ball, FVector& OutSpot, 
 void ASoccerGameMode::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (Replay->IsFrozen())
+	{
+		return; // the ball on the screen is an old one
+	}
 	const ASoccerGameState* GS = GetSoccerState();
 	if (bDebugShots)
 	{
@@ -898,6 +905,10 @@ void ASoccerGameMode::SoccerDebugClip(const FString& Seconds)
 
 void ASoccerGameMode::SamplePerfFrame()
 {
+	if (Replay->IsFrozen())
+	{
+		return; // a key moment is shown again: that is not the match
+	}
 	PerfFrameMs.Add(FApp::GetDeltaTime() * 1000.0);
 	PerfGameMs.Add(FPlatformTime::ToMilliseconds(GGameThreadTime));
 	PerfRenderMs.Add(FPlatformTime::ToMilliseconds(GRenderThreadTime));

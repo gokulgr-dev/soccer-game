@@ -1,4 +1,5 @@
 #include "SoccerCharacter.h"
+#include "Replay/SoccerReplay.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/DecalComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -310,6 +311,7 @@ void ASoccerCharacter::Tick(float DeltaSeconds)
 				}
 			}
 			ReportTackle(Victim, true); // a clean ball win is only a foul if it was the aggressive tackle
+			if (const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>()) { Mode->Replay->MarkMoment(EReplayMoment::Tackle, this, Victim); } // ignored after a foul: play has stopped
 			if (bActiveAggressive)
 			{
 				Combat->Impact(Victim);
@@ -930,6 +932,7 @@ void ASoccerCharacter::TickSkill()
 			{
 				It->WrongFoot(Sold, 0.55f);
 				UE_LOG(LogSoccerPlayer, Display, TEXT("Skill: %s falls for it"), *It->GetName());
+				if (const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>()) { Mode->Replay->MarkMoment(EReplayMoment::Dribble, this, *It); }
 			}
 		}
 	}

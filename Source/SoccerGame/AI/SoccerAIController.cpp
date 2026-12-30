@@ -1,6 +1,7 @@
 #include "SoccerAIController.h"
 #include "SoccerFormation.h"
 #include "SoccerKeeper.h"
+#include "Replay/SoccerReplay.h"
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
 #include "SoccerGameMode.h"
@@ -1145,6 +1146,10 @@ void ASoccerAIController::ReachForSave(ASoccerCharacter& Me, const FVector& Ball
 	const float Lateral = FVector::DotProduct(BallLoc - Me.GetActorLocation(), Me.GetActorRightVector());
 	const bool bHeld = bHands && SoccerKeeper::IsInBox(BallLoc, GoalX) && SoccerKeeper::CanHold(BallVel.Size(), Lateral);
 	UE_LOG(LogTemp, Display, TEXT("Keeper: %s %s it, %.0f cm/s, %.0f cm aside, %.0f high"), *Me.GetName(), bHeld ? TEXT("holds") : (bHands ? TEXT("parries") : TEXT("blocks")), BallVel.Size(), Lateral, BallLoc.Z);
+	if (const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>(); Mode && BallVel.Size() > ASoccerBall::ShotSpeed && Ball->GetLastKicker() && Ball->GetLastKicker()->Team != Me.Team)
+	{
+		Mode->Replay->MarkMoment(EReplayMoment::Save, &Me, Ball->GetLastKicker()); // before he has it: then nobody has shot it any more
+	}
 	if (bHeld)
 	{
 		Ball->HoldBy(&Me);

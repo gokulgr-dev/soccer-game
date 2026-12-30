@@ -277,6 +277,10 @@ void USoccerTailAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
 	const ASoccerCharacter* Owner = Cast<ASoccerCharacter>(GetOwningActor());
+	if (Owner && DeltaSeconds < 1e-4f)
+	{
+		DeltaSeconds = 0.4f * GetWorld()->DeltaRealTimeSeconds; // a key moment shown over a stopped match: the tail goes on, in slow motion
+	}
 	if (!Owner || DeltaSeconds <= UE_KINDA_SMALL_NUMBER)
 	{
 		return;

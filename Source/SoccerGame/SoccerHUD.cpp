@@ -640,13 +640,20 @@ void ASoccerHUD::DrawReplay()
 	{
 		return;
 	}
-	const FLinearColor Col = TeamColor(GoalTeam);
+	const ASoccerCharacter* Hero = GM->Replay->GetHero();
+	const ETeam Team = Hero ? Hero->Team : GoalTeam;
+	const FLinearColor Col = TeamColor(Team);
 	const float DH = Canvas->ClipY / S;
 	if (GM->Replay->IsShowing())
 	{
 		const float Ry = Canvas->ClipY / S - 168.f;
 		Slab(SafeMargin, Ry, 220.f, 50.f, 14.f, WithAlpha(Scaled(Col, 1.05f), 0.95f), WithAlpha(Scaled(Col, 0.55f), 0.95f));
 		Label(TEXT("REPLAY"), SafeMargin + 112.f, Ry + 9.f, 32.f, White, 1);
+		if (GM->Replay->IsFrozen())
+		{
+			Slab(SafeMargin + 212.f, Ry, 200.f, 50.f, 14.f, InkTop, Ink);
+			Label(GM->Replay->GetTitle(), SafeMargin + 314.f, Ry + 9.f, 32.f, White, 1);
+		}
 		if (const ASoccerPlayerController* PC = Cast<ASoccerPlayerController>(GetOwningPlayerController()))
 		{
 			Label(FString::Printf(TEXT("%s / %s   SKIP"), *ASoccerPlayerController::GetPromptLabel(PC->MappingContext, PC->PassAction, false).ToString(),
@@ -664,7 +671,7 @@ void ASoccerHUD::DrawReplay()
 	Slab(X - 70.f, 0.f, 90.f, DH, Slant, White, Muted);
 	Slab(X, 0.f, Panel, DH, Slant, WithAlpha(Scaled(Col, 1.f), 1.f), WithAlpha(Scaled(Col, 0.35f), 1.f));
 	Slab(X + Panel - 10.f, 0.f, 70.f, DH, Slant, White, Muted);
-	Label(GoalTeam == ETeam::Cat ? TEXT("CATSTANBUL") : TEXT("DUBLIN DUCKS"), X + Panel * 0.5f, DH * 0.5f - 80.f, 150.f, White, 1);
+	Label(Team == ETeam::Cat ? TEXT("CATSTANBUL") : TEXT("DUBLIN DUCKS"), X + Panel * 0.5f, DH * 0.5f - 80.f, 150.f, White, 1);
 }
 
 void ASoccerHUD::DrawHalfTime()

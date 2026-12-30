@@ -1,4 +1,5 @@
 #include "SoccerBall.h"
+#include "Replay/SoccerReplay.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -315,15 +316,26 @@ bool ASoccerBall::ComeOffBody(float DeltaSeconds)
 	const float Into = FMath::Max(-float(FVector::DotProduct(Meets, Out)), 0.f);
 	const FVector Along = Meets + Out * Into;
 	UE_LOG(LogTemp, Display, TEXT("Block: it comes off %s at %.0f cm/s, %.0f high"), *Man->GetName(), Meets.Size(), At.Z);
+	const float Shot = Velocity.Size(); // not how hard it meets him: running into a slow ball blocks nothing
 	SetActorLocation(At, false, nullptr, ETeleportType::TeleportPhysics);
 	LastAt = At;
 	Push(Run + Along * 0.8f + Out * Into * BodyBounce);
 	if (!Man->bIsReferee)
 	{
 		LastToucher = Man; // not Shooter: a deflected shot is still his
+		const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+		if (Mode && Shooter.IsValid() && Shooter->Team != Man->Team && !PassTarget.IsValid() && Shot > ShotSpeed)
+		{
+			Mode->Replay->MarkMoment(EReplayMoment::Block, Man, Shooter.Get());
+		}
 	}
 	PassTarget = nullptr;
-	Man->Stagger(-Out * FMath::Min(Into * 0.08f, 200.f), false);
+	const bool bHard = Into > ShotSpeed && !Man->IsDowned() && !Man->IsTackling() && !Man->GetCurrentMontage();
+	Man->Stagger(-Out * FMath::Min(Into * 0.08f, 200.f), bHard && !Man->HitByBallMontage); // the one or the other: both move the arms
+	if (bHard && Man->PlaySoccerMontage(Man->HitByBallMontage, 1.f, NAME_None, 0.f, 0.f) > 0.f)
+	{
+		Man->GetCharacterMovement()->Velocity *= FVector(0.55f, 0.55f, 1.f); // it costs him what the stumble costs the others
+	}
 	return true;
 }
 
