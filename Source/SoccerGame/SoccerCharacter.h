@@ -5,6 +5,7 @@
 #include "SoccerTypes.h"
 #include "SoccerSkill.h"
 #include "SoccerFootwork.h"
+#include "Combat/SoccerTackle.h"
 #include "SoccerCharacter.generated.h"
 
 class UAnimMontage;
@@ -227,6 +228,26 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat", meta = (ClampMin = "0"))
 	float HitFromStompStart = 0.f;
 
+	/** Falling, lying and getting up, on his front and on his back: each starts in the pose the one before it ends in (Tools/ue_loco_clips.py, LOCO=falls). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> FallFrontMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> LieFrontMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> UpFrontMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> FallBackMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> LieBackMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
+	TObjectPtr<UAnimMontage> UpBackMontage;
+
+	/** For a body without the clips above. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UAnimMontage> FallenIdleMontage;
 
@@ -315,13 +336,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
 	float TackleCooldown = 1.f;
 
-	/** For this long after the lunge starts, an opponent's ball within BallReach comes loose. */
+	/** For this long after the slide starts, his leg plays the ball or the man it meets. The clip has it out until then. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
-	float TackleWindow = 0.35f;
+	float TackleWindow = 0.6f;
 
-	/** Speed (cm/s) the ball is knocked forward when a tackle wins it. */
+	/** How wide (cm, from the middle) he is for other players while he slides. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "1"))
+	float SlideRadius = 16.f;
+
+	/** A slide turns this far (deg) at most towards where the ball will be. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
-	float TackleKnockSpeed = 800.f;
+	float MaxTackleTurn = 40.f;
 
 	/** Aggressive (slide) tackle, SEN-112: a longer lunge and window and more reach than the standing tackle, with a long recovery if it misses. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Ball", meta = (ClampMin = "0"))
@@ -351,6 +376,8 @@ public:
 	bool IsSprinting() const { return bWantsSprint && !bExhausted; }
 	/** Knocked off balance: the body swings this way (world, deg/s) and comes back up. A heavy one also costs him a few steps. */
 	void Stagger(const FVector& Push, bool bHeavy);
+	/** Up again after a fall: arms out, and no tackle, for this long (s). */
+	void FindBalance(float Seconds);
 	/** How far a bump or a tackle has him off balance (deg, world). */
 	const FVector& GetSway() const { return Sway; }
 
@@ -407,9 +434,12 @@ public:
 	/** Playback rate and start position (s) that put a clip's contact frame Delay seconds after the press, at no more than MaxRate. Pure, for the test. */
 	static void ComputeKickTiming(float ContactTime, float Delay, float MaxRate, float& OutRate, float& OutStart);
 
-	/** Standing tackle: a short lunge; an opponent's ball within reach during it comes loose. bAggressive = slide tackle (longer, harder, slower recovery). False while cooling down. */
+	/** A slide: the ball comes loose when his leg meets it. bAggressive = the flying kick (longer, harder, slower recovery). False while cooling down. */
 	UFUNCTION(BlueprintCallable, Category = "Soccer")
 	bool Tackle(bool bAggressive = false);
+
+	/** Which way (flat, unit) a slide started now meets the ball. False = his leg would not get to it. bOutClean: he is sure of it: in good time, and the man on the ball is not in the way. */
+	bool AimTackle(FVector& OutWay, bool* bOutClean = nullptr, float Elapsed = 0.f) const;
 
 	/** True while a tackle's winning window is open (for the AI and the HUD). */
 	UFUNCTION(BlueprintPure, Category = "Soccer")
@@ -516,11 +546,20 @@ private:
 	bool bExhausted = false;
 	float TackleReadyTime = 0.f;
 	float TackleWindowEnd = 0.f;
-	float ActiveKnockSpeed = 0.f;
-	float ActiveReachBonus = 0.f;
 	bool bActiveAggressive = false;
+	bool bTackleLegs = false; // his bones are kept up to date for the tackle
+	float TackleFacing = 0.f; // when he went in
+	float TackleYaw = 0.f, TackleTurnEnd = 0.f, LegOutAt = 0.f;
+	SoccerTackle::FLeg LastLegs[2];
 
-	/** An opponent (not the referee) within the rules' ContactReach of this tackle, or null. */
+	void TickTackle(float DeltaSeconds);
+	void WinBall(ASoccerCharacter* Victim, const FVector& BallVelocity, const FVector& Push);
+	/** bAfterBall: he had the ball first, so it is no foul. */
+	void HitMan(ASoccerCharacter* Victim, const FVector& Blow, bool bAfterBall);
+	bool bBallWon = false;
+	bool bHumanTackle = false; // who started it: switching to another man half way does not make it an AI's
+	bool MayFoul() const;
+	/** Flying kick: an opponent (not the referee) within the rules' ContactReach of it, or null. */
 	ASoccerCharacter* FindTackleContact() const;
 	/** Tells the foul judge about a tackle that connected with Victim (SEN-113). */
 	void ReportTackle(ASoccerCharacter* Victim, bool bTouchedBallFirst);

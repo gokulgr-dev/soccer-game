@@ -429,7 +429,7 @@ void USoccerReplayComponent::Record(UWorld* World, ELevelTick TickType, float De
 		// Behind the camera a body stands still in its last pose; the replay may look at it from the other side.
 		if (It->FormationRole != EFormationRole::Keeper || It->bIsReferee)
 		{
-			const bool bNear = FVector::DistSquared2D(It->GetActorLocation(), Ball->GetActorLocation()) < FMath::Square(SoccerReplay::NearBall);
+			const bool bNear = It->IsTackling() || FVector::DistSquared2D(It->GetActorLocation(), Ball->GetActorLocation()) < FMath::Square(SoccerReplay::NearBall); // a tackler's leg decides, wherever he is
 			Body->VisibilityBasedAnimTickOption = bNear ? EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones : EVisibilityBasedAnimTickOption::AlwaysTickPose;
 		}
 	}

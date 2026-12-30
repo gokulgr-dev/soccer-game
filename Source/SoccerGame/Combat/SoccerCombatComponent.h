@@ -8,6 +8,9 @@ class ASoccerCharacter;
 class UAnimMontage;
 class UCameraShakeBase;
 
+/** Where a man is between being knocked over and running again. */
+enum class ERecovery : uint8 { None, Falling, Lying, GettingUp, Balancing };
+
 /**
  * Combat on every ASoccerCharacter (SEN-112): the flying-kick tackle, the stomp, and the victim's hit, lie-down and get-up.
  * The montages live on ASoccerCharacter (per Cat/Duck Blueprint); this holds the state and the tuning.
@@ -69,9 +72,32 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Combat", meta = (ClampMin = "-1", ClampMax = "1"))
 	float KickSearchMinDot = 0.3f;
 
+	/** Tripped, he lies there for a random time in this range (s): shorter than after a kick. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Combat")
+	FVector2f TripDownTimeRange = FVector2f(0.2f, 0.7f);
+
+	/** A leg that meets his at this speed (cm/s, his own run included) or more takes his feet away; less only makes him stumble. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Combat", meta = (ClampMin = "0"))
+	float TripSpeed = 380.f;
+
+	/** Back on his feet he needs this long (s) to find his balance: he can walk at once and run at the end of it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Combat", meta = (ClampMin = "0"))
+	float BalanceTime = 0.6f;
+
 	/** True from the hit until the get-up has finished. Downed players cannot act and cannot be tackled again; a stomp needs it. */
 	UFUNCTION(BlueprintPure, Category = "Soccer|Combat")
 	bool IsDowned() const { return bDowned; }
+
+	ERecovery GetRecovery() const;
+	bool IsOnFront() const { return bOnFront; }
+	/** 0..1: how much of his speed he has while he finds his balance. */
+	float GetBalance() const;
+
+	/** His legs are taken from under him by a leg that moves at Blow (cm/s, world). He goes over the way his run and the blow send him, with the speed he had. */
+	void Trip(const FVector& Blow);
+
+	/** His feet go with the blow and the rest of him with his run: true = he comes down on his front. Pure, for the tests. */
+	static bool FallsForward(const FVector& Facing, const FVector& Run, const FVector& Blow);
 
 	/** The flying kick's victim: the opponent in front, preferring the ball carrier. Null if nobody is there. */
 	ASoccerCharacter* FindKickVictim() const;
@@ -114,12 +140,18 @@ public:
 private:
 	ASoccerCharacter* Self() const;
 	void FaceTowards(const FVector& Location) const;
+	/** Off his feet, from here on no other move of his counts. */
+	void GoDown();
+	void LieAfter(float Fall, const FVector2f& Range);
 	void StartLying();
 	void StartGetUp();
 	void FinishGetUp();
 	void ReleaseHitStop();
 
 	bool bDowned = false;
+	bool bOnFront = false;
+	bool bGettingUp = false;
+	float BalanceUntil = 0.f;
 	float NextStompTime = 0.f;
 	TWeakObjectPtr<ASoccerCharacter> PendingVictim;
 	TWeakObjectPtr<ASoccerCharacter> HitStopOther;

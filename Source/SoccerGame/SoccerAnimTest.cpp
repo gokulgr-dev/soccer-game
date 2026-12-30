@@ -11,6 +11,7 @@
 #include "Misc/AutomationTest.h"
 #include "SoccerBall.h"
 #include "SoccerCharacter.h"
+#include "SoccerGameState.h"
 #include "Tests/AutomationCommon.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -211,6 +212,7 @@ bool FSoccerRootMotionTest::RunTest(const FString& Parameters)
 			TestTrue(*FString::Printf(TEXT("%s %s: no snap at the end (%.1f cm in a frame)"), Side, Move.Key, Snap), Snap <= 6.f);
 		}
 
+		if (ASoccerGameState* GS = World.GetTestWorld()->GetGameState<ASoccerGameState>()) { GS->SetMatchPhase(EMatchPhase::Playing); } // a tackle counts only while play is on
 		// The same through the game's own calls: a slide of the set length, and a flying kick that ends at its man instead of in him or past him.
 		for (const bool bFlying : { false, true })
 		{

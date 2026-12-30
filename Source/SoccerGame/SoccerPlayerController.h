@@ -397,6 +397,10 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugMoments(const FString& Side = TEXT("cat"));
 
+	/** QA: "SoccerDebugTackles cat|duck": slides at a man on the run, from both sides, seen from near by, until he is up again. Film it with Soccer.MomentReplays 0. */
+	UFUNCTION(Exec)
+	void SoccerDebugTackles(const FString& Side = TEXT("cat"));
+
 	/** Cuts to a camera at Position looking at LookAt, holds Hold seconds, then blends back to the broadcast camera. */
 	UFUNCTION(BlueprintCallable, Category = "Camera")
 	void PlayCinematic(FVector Position, FVector LookAt, float Hold = 2.5f);
@@ -508,7 +512,7 @@ private:
 	// QA stages
 	void TickDebugStage(float DeltaTime);
 	void TickMomentStage(ASoccerCharacter& Me, ASoccerBall& Ball, float DeltaTime);
-	int32 StageKind = 0, StageStep = -1; // 1 = keeper, 2 = skills, 3 = drill, 4 = receive, 5 = key moments
+	int32 StageKind = 0, StageStep = -1; // 1 = keeper, 2 = skills, 3 = drill, 4 = receive, 5 = key moments, 6 = tackles
 	float StageTime = 0.f, StageSet = 0.f; // StageSet: how long the keeper has stood ready for the next shot
 	TWeakObjectPtr<ASoccerCharacter> StageActor, StageFoe;
 	/** Straight back to the camera behind the player, already in place: no blend, so it never flies through a body. */

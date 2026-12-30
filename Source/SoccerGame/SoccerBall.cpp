@@ -352,13 +352,13 @@ void ASoccerBall::Tick(float DeltaSeconds)
 	{
 		Release(); // destroyed (red card, respawn) but not yet garbage collected
 	}
+	if (Dribbler && Dribbler->IsDowned())
+	{
+		Release(); // knocked over with it, in his hands or at his feet: anybody's ball
+		return;
+	}
 	if (Dribbler && bHeld)
 	{
-		if (Dribbler->IsDowned())
-		{
-			Release(); // knocked over with it
-			return;
-		}
 		// Hands are for his own box, and not for ever: after that it is a ball at his feet, which can be won.
 		if (!SoccerKeeper::IsInBox(Dribbler->GetActorLocation(), Dribbler->HomeLocation.X)
 			|| (Dribbler->IsPlayerControlled() && !Dribbler->IsKickPending() && GetWorld()->GetTimeSeconds() - HeldSince > MaxHumanHold))

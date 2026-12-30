@@ -68,13 +68,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0.05"))
 	float DecisionInterval = 0.2f;
 
-	/** An opponent's dribbler this close (cm) gets tackled. */
+	/** An opponent's dribbler this close (cm) gets tackled, if a leg can reach the ball without going through him. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0"))
-	float TackleRange = 200.f;
+	float TackleRange = 250.f;
 
 	/** Chance (0..1) an AI in range actually lunges, rolled at most every 1.2 s. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
-	float TackleChance = 0.65f;
+	float TackleChance = 0.9f;
 
 	/** Of the AI tackles that go in, the share that is the aggressive flying kick (SEN-112). Always a foul. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|AI", meta = (ClampMin = "0", ClampMax = "1"))
