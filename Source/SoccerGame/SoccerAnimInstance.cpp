@@ -5,6 +5,7 @@
 #include "SoccerBall.h"
 #include "SoccerGameState.h"
 #include "TwoBoneIK.h"
+#include "Animation/AnimNode_AssetPlayerBase.h"
 
 void USoccerAnimInstance::MapLocomotionSpeed(float InGroundSpeed, float AnimSpeedScale, float& OutAnimSpeed, float& OutPlayRate)
 {
@@ -112,7 +113,10 @@ static FQuat RestRotation(const FPoseContext& Output, FCompactPoseBoneIndex Bone
 void FSoccerAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
 {
 	FAnimInstanceProxy::PreUpdate(InAnimInstance, DeltaSeconds);
-	const USoccerAnimInstance* Anim = CastChecked<USoccerAnimInstance>(InAnimInstance);
+	USoccerAnimInstance* Anim = CastChecked<USoccerAnimInstance>(InAnimInstance);
+	Anim->ClipLeft = ClipLeft; // of the last pose
+	Anim->ClipRight = ClipRight;
+	Seconds += DeltaSeconds;
 	Lean = Anim->Lean;
 	Hands = Anim->Hands;
 	Lift = Anim->Lift;
@@ -134,6 +138,10 @@ void FSoccerAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float De
 			{
 				return FPlant{ Body->GetComponentTransform().InverseTransformPosition(Foot.At), float(FMath::FindDeltaAngleDegrees(Me->GetActorRotation().Yaw, Foot.Yaw)), Foot.Weight, Foot.Turned };
 			};
+			Place = Body->GetComponentTransform();
+			Leg = Me->GetFootwork().Leg;
+			Run = Me->GetVelocity().Size2D() > 20.f ? Place.InverseTransformVectorNoScale(Me->GetVelocity()).GetSafeNormal2D() : FVector::ZeroVector;
+			bGrips = !Anim->IsAnyMontagePlaying() && !Me->IsDowned() && !Anim->bIsInAir && !Me->bIsReferee;
 			PlantLeft = Plant(Me->GetFootwork().Left);
 			PlantRight = Plant(Me->GetFootwork().Right);
 		}
@@ -141,6 +149,7 @@ void FSoccerAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float De
 	Crouch = Anim->Crouch;
 	Stance = Anim->Stance;
 	Look = Anim->Look;
+	Lead = Anim->Lead;
 }
 
 bool FSoccerAnimInstanceProxy::Evaluate(FPoseContext& Output)
@@ -163,11 +172,23 @@ bool FSoccerAnimInstanceProxy::Evaluate(FPoseContext& Output)
 			Output.Pose[Hips].AddToTranslation(ParentRotation(Output, Hips).UnrotateVector(FVector(0.f, 0.f, Lift * UnitsPerCm)));
 		}
 	}
-	const bool bFeet = Crouch > 0.1f || PlantLeft.Weight > 0.01f || PlantRight.Weight > 0.01f;
-	const FVector LeftAt = bFeet ? BonePosition(Output, TEXT("foot_l")) : FVector::ZeroVector, RightAt = bFeet ? BonePosition(Output, TEXT("foot_r")) : FVector::ZeroVector;
+	FVector LeftAt = BonePosition(Output, TEXT("foot_l")), RightAt = BonePosition(Output, TEXT("foot_r"));
+	ClipLeft = FVector(LeftAt.Y, -LeftAt.X, LeftAt.Z) / UnitsPerCm; // the mesh faces +Y
+	ClipRight = FVector(RightAt.Y, -RightAt.X, RightAt.Z) / UnitsPerCm;
+	Grip(Output, GripLeft, TEXT("ball_l"), LeftAt, PlantLeft, LeftAt);
+	Grip(Output, GripRight, TEXT("ball_r"), RightAt, PlantRight, RightAt);
+	Seconds = 0.f;
+	const float Far = 0.3f * UnitsPerCm;
+	const bool bFeet = Crouch > 0.1f || PlantLeft.Weight > 0.01f || PlantRight.Weight > 0.01f || GripLeft.Off.Size() > Far || GripRight.Off.Size() > Far;
 	if (!Lean.IsNearlyZero(0.1f))
 	{
 		ApplyLean(Output);
+	}
+	if (FMath::Abs(Lead) > 0.5f)
+	{
+		const FQuat Turn(FVector::ZAxisVector, FMath::DegreesToRadians(Lead * 0.5f));
+		TurnBone(Output, TEXT("spine_02"), Turn, false);
+		TurnBone(Output, TEXT("spine_04"), Turn, false);
 	}
 	if (bFeet)
 	{
@@ -221,6 +242,45 @@ bool FSoccerAnimInstanceProxy::Evaluate(FPoseContext& Output)
 		ReachLimb(Output, TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r"), Centre + Back + Apart, (Down + Right) * 30.f * UnitsPerCm, Hands);
 	}
 	return true;
+}
+
+void FSoccerAnimInstanceProxy::Grip(const FPoseContext& Output, FGrip& Is, FName Toe, const FVector& Clip, const FPlant& Plant, FVector& Ankle)
+{
+	const FCompactPoseBoneIndex Bone = FindPoseBone(Output, Toe);
+	if (!bGrips || Bone.GetInt() == INDEX_NONE || Plant.Weight > 0.99f)
+	{
+		Is = FGrip(); // the footwork has this foot, or another clip has the body
+		return;
+	}
+	const FVector Now = BonePosition(Output, Toe) + (Plant.At - Clip) * Plant.Weight; // as ApplyFeet will have it
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	FTransform Rest = FTransform::Identity;
+	for (FCompactPoseBoneIndex Up = Bone; Up.GetInt() != INDEX_NONE; Up = Bones.GetParentBoneIndex(Up)) { Rest *= Bones.GetRefPoseTransform(Up); }
+	const float High = (Now.Z - Rest.GetTranslation().Z) / UnitsPerCm;
+	// A foot that comes forward under him is on its way to the next step, however low it goes.
+	const bool bSwings = !Is.Last.IsZero() && FVector::DotProduct(Now - Is.Last, Run) > 30.f * Seconds * UnitsPerCm;
+	Is.Last = Now;
+	const float Most = 0.45f * Leg * UnitsPerCm;
+	if (!Is.bOn && High < 1.5f && !bSwings && Is.Off.Size() < 0.3f * Most) // let go because the leg was at its end: not again before it is back
+	{
+		Is.bOn = true;
+		Is.At = Place.TransformPosition(Now + Is.Off); // from where it is seen, also when it was still on its way back
+	}
+	if (Is.bOn)
+	{
+		Is.Off = (Place.InverseTransformPosition(Is.At) - Now) * FVector(1.f, 1.f, 0.f);
+		if (Is.Off.Size() > 2.f * Most)
+		{
+			Is = FGrip(); // he was put down somewhere else
+			return;
+		}
+		Is.bOn = High < 2.5f && !bSwings && Is.Off.Size() < Most; // lifted, or as far as the leg goes
+	}
+	else
+	{
+		Is.Off *= FMath::Exp(-18.f * Seconds);
+	}
+	Ankle += Is.Off / (1.f - Plant.Weight); // ApplyFeet takes that share of it
 }
 
 void FSoccerAnimInstanceProxy::ApplyLean(FPoseContext& Output) const
@@ -333,6 +393,14 @@ bool FSoccerTailAnimInstanceProxy::Evaluate(FPoseContext& Output)
 	return true;
 }
 
+void USoccerAnimInstance::SetStride(float Phase)
+{
+	for (FAnimNode_AssetPlayerBase* Node : GetMutableInstanceAssetPlayers(TEXT("AnimGraph")))
+	{
+		if (Node->GetAnimAsset() == LocomotionBlendSpace) { Node->SetAccumulatedTime(Phase); } // a blend space counts from 0 to 1
+	}
+}
+
 void USoccerAnimInstance::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
@@ -405,7 +473,10 @@ void USoccerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	const FSoccerFootwork& Feet = OwnerCharacter->GetFootwork();
 	Crouch = Feet.Leg * FMath::Max(MaxCrouch * Feet.Crouch, 0.1f * Stance);
 	const FVector2f WantLook = bOwnPose || ToBall.Size2D() > 3500.f ? FVector2f::ZeroVector : ComputeLook(ToBall, OwnerCharacter->HasBall() ? MaxLook * FVector2f(0.4f, 0.6f) : MaxLook); // on the ball he glances down but looks up the pitch
-	Look = FVector2f(FMath::Vector2DInterpTo(FVector2D(Look), FVector2D(WantLook), DeltaSeconds, 7.f));
+	const FVector Wish = OwnerCharacter->IsTurning() ? Feet.GetTo() : OwnerCharacter->GetMoveWish();
+	const float Ahead = bOwnPose || Wish.IsNearlyZero() || (GroundSpeed < 200.f && !OwnerCharacter->IsTurning()) ? 0.f : float(FMath::FindDeltaAngleDegrees(OwnerCharacter->GetActorRotation().Yaw, Wish.Rotation().Yaw));
+	Lead = FMath::FInterpTo(Lead, FMath::Abs(Ahead) > 170.f ? 0.f : FMath::Clamp(Ahead * 0.5f, -MaxLead, MaxLead), DeltaSeconds, 10.f);
+	Look = FVector2f(FMath::Vector2DInterpTo(FVector2D(Look), FVector2D(WantLook.IsZero() ? WantLook : WantLook - FVector2f(Lead, 0.f)), DeltaSeconds, 7.f));
 
 	if (DeltaSeconds > UE_KINDA_SMALL_NUMBER)
 	{

@@ -389,6 +389,10 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugDrill();
 
+	/** QA: "SoccerDebugMoves cat|duck": without the ball, close up: turns on the spot, starts, changes pace, curves, stops, side-steps, runs backwards; after the cat comes the duck. */
+	UFUNCTION(Exec)
+	void SoccerDebugMoves(const FString& Side = TEXT("cat"));
+
 	/** QA: the Cat, then the Duck, gets a normal pass standing, one on the run, a very hard one and a shot at his body, seen from the side. */
 	UFUNCTION(Exec)
 	void SoccerDebugReceive();
@@ -512,7 +516,7 @@ private:
 	// QA stages
 	void TickDebugStage(float DeltaTime);
 	void TickMomentStage(ASoccerCharacter& Me, ASoccerBall& Ball, float DeltaTime);
-	int32 StageKind = 0, StageStep = -1; // 1 = keeper, 2 = skills, 3 = drill, 4 = receive, 5 = key moments, 6 = tackles
+	int32 StageKind = 0, StageStep = -1; // 1 = keeper, 2 = skills, 3 = drill, 4 = receive, 5 = key moments, 6 = tackles, 7 = moves
 	float StageTime = 0.f, StageSet = 0.f; // StageSet: how long the keeper has stood ready for the next shot
 	TWeakObjectPtr<ASoccerCharacter> StageActor, StageFoe;
 	/** Straight back to the camera behind the player, already in place: no blend, so it never flies through a body. */

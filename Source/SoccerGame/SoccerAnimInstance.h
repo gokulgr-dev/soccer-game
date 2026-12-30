@@ -37,12 +37,26 @@ struct FSoccerAnimInstanceProxy : public FAnimInstanceProxy
 	FPlant PlantLeft, PlantRight;
 	float Stance = 0.f; // 0..1: hands off the hips, ready for the ball
 	FVector2f Look = FVector2f::ZeroVector; // deg: how far the head turns to its right, and up
+	float Lead = 0.f; // deg: how far the shoulders are round before the hips
 	TArray<FTransform> ReplayPose; // USoccerAnimInstance::ReplayPose
+
+	/** Where the clip alone has the ankles (cm, the player's axes, from the point under him). */
+	FVector ClipLeft = FVector::ZeroVector, ClipRight = FVector::ZeroVector;
 
 	virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;
 	virtual bool Evaluate(FPoseContext& Output) override;
 
 private:
+	/** A foot the clip has on the grass stays where it came down, however fast he goes: starts, changes of pace and curves do not drag it along. */
+	struct FGrip { FVector At = FVector::ZeroVector, Off = FVector::ZeroVector, Last = FVector::ZeroVector; bool bOn = false; };
+	FGrip GripLeft, GripRight;
+	FTransform Place; // the mesh in the world
+	FVector Run = FVector::ZeroVector; // which way he goes, mesh space; zero when he hardly moves
+	bool bGrips = false; // he is on his feet and no other clip has the legs
+	float Seconds = 0.f; // since the last pose
+	float Leg = 60.f;
+	/** Moves Ankle (mesh space, with the footwork's plant in it) back to where the toe is held. */
+	void Grip(const FPoseContext& Output, FGrip& Is, FName Toe, const FVector& Clip, const FPlant& Plant, FVector& Ankle);
 	void ApplyLean(FPoseContext& Output) const;
 	void ApplyFeet(FPoseContext& Output, const FVector& Left, const FVector& Right) const;
 	void ApplyLook(FPoseContext& Output) const;
@@ -143,6 +157,17 @@ public:
 	float Crouch = 0.f, Stance = 0.f;
 	FVector2f Look = FVector2f::ZeroVector;
 
+	/** deg: the shoulders turn before the hips do, to the way he wants to go. */
+	float Lead = 0.f;
+	UPROPERTY(EditDefaultsOnly, Category = "Soccer", meta = (ClampMin = "0"))
+	float MaxLead = 24.f;
+
+	/** See the proxy: the feet of the clip, one frame old. */
+	FVector ClipLeft = FVector::ZeroVector, ClipRight = FVector::ZeroVector;
+
+	/** Puts the run at this point of its two steps (0 = left foot under the hips, 0.5 = the right one). */
+	void SetStride(float Phase);
+
 	/** Furthest the head turns to the ball (deg): aside, and up or down. */
 	UPROPERTY(EditDefaultsOnly, Category = "Soccer", meta = (ClampMin = "0"))
 	FVector2f MaxLook = FVector2f(60.f, 25.f);
@@ -159,7 +184,7 @@ public:
 
 	/** Most the body banks into a turn, deg. */
 	UPROPERTY(EditDefaultsOnly, Category = "Soccer", meta = (ClampMin = "0"))
-	float MaxBank = 16.f;
+	float MaxBank = 22.f;
 
 	/** Most the body tips forward in a start and back in a stop, deg. */
 	UPROPERTY(EditDefaultsOnly, Category = "Soccer", meta = (ClampMin = "0"))

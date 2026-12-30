@@ -403,6 +403,8 @@ public:
 	const FSoccerFootwork& GetFootwork() const { return Footwork; }
 	/** In a planted turn his own footwork turns him: nobody else may. */
 	bool IsTurning() const { return Footwork.IsTurning(); }
+	/** Where he wants to go (the world, up to 1 long), zero when nobody asks him to. */
+	FVector GetMoveWish() const { return GFrameCounter - MoveFrame <= 1 ? MoveWish : FVector::ZeroVector; }
 
 	/**
 	 * Everybody runs through here: stick, AI and set pieces. A run bends as tightly as its speed allows, and one that goes back on itself plants a foot first.
@@ -521,6 +523,10 @@ private:
 	bool bThinAfterPlant = false; // whether it may skip frames again after that
 	FVector FootworkAt = FVector::ZeroVector; // where TickFootwork last saw him
 	uint64 MoveFrame = 0; // the last frame somebody asked him to move
+	FVector MoveWish = FVector::ZeroVector; // and where to: the world, up to 1 long
+	float StandYaw = 0.f; // the way he faced when he came to a stand
+	/** Out of a stand he pushes off; turned where he stands he steps round. */
+	void TickStand(const FVector& Ground, const FVector& Left, const FVector& Right, bool bWeight, bool bAsked);
 	bool RunsWithWeight() const;
 	void TickFootwork(float DeltaSeconds);
 	/** Brakes as hard as the planted feet need, or as the class says when he is not braking. */
