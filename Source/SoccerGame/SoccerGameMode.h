@@ -161,6 +161,12 @@ public:
 	/** Spawns 5 Cats and 5 Ducks on their formation slots, each with an ASoccerAIController. Once only; skipped in maps with no ball. */
 	void SpawnTeams();
 
+	/** True until the front-end flow calls BeginMatchFromMenu (automation skips straight to play). */
+	bool IsWaitingForMenu() const { return bWaitingForMenu; }
+
+	/** Applies saved settings and kicks off the clock and first whistle. */
+	void BeginMatchFromMenu();
+
 	virtual void StartPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 
@@ -314,7 +320,12 @@ protected:
 	int32 DebugShotIndex = 0;
 	bool bDebugDemoOn = false;
 	bool bTeamsSpawned = false;
+	bool bWaitingForMenu = false;
+	bool bMatchBegun = false;
 	FTimerHandle AIMatchTimer;
+	void ApplyMatchSettings();
+	void ApplyDifficulty(int32 Level);
+	void SpawnLocalTwoPlayer();
 	float AIMatchStart = 0.f;
 	float FirstGoalTime = -1.f;
 	int32 ClumpedSamples = 0;

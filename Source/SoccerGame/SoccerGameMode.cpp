@@ -31,6 +31,10 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "HAL/IConsoleManager.h"
+#include "SoccerGameInstance.h"
+#include "SoccerSaveGame.h"
+#include "AI/SoccerAIController.h"
+#include "GameFramework/PlayerState.h"
 
 ASoccerGameMode::ASoccerGameMode()
 {
@@ -296,12 +300,19 @@ void ASoccerGameMode::HandleStartingNewPlayer_Implementation(APlayerController* 
 	ASoccerCharacter* Pick = nullptr;
 	if (Ball && NewPlayer)
 	{
-		// shortcut: single player, always the Cats. Team choice comes with the menu flow.
+		ETeam Human = ETeam::Cat;
+		if (const USoccerGameInstance* GI = GetGameInstance<USoccerGameInstance>())
+		{
+			if (const USoccerSaveGame* Save = GI->GetSoccerSave())
+			{
+				Human = Save->HumanTeam;
+			}
+		}
 		float Best = TNumericLimits<float>::Max();
 		for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
 		{
 			const float Dist = FVector::DistSquared2D(It->GetActorLocation(), Ball->GetActorLocation());
-			if (It->Team == ETeam::Cat && !It->bIsReferee && Dist < Best)
+			if (It->Team == Human && !It->bIsReferee && Dist < Best)
 			{
 				Best = Dist;
 				Pick = *It;
@@ -328,6 +339,89 @@ void ASoccerGameMode::StartPlay()
 	FSoccerLook().Apply(GetWorld());
 	Super::StartPlay();
 	GetWorld()->SpawnActor<ASoccerCrowdManager>(); // before StartMatch so it hears the first Kickoff event
+	if (USoccerGameInstance::ShouldSkipMenus())
+	{
+		BeginMatchFromMenu();
+	}
+	else
+	{
+		bWaitingForMenu = true;
+		SetCharactersFrozen(true);
+		if (ASoccerPlayerController* PC = Cast<ASoccerPlayerController>(UGameplayStatics::GetPlayerController(this, 0)))
+		{
+			PC->EnsureMenuFlow();
+		}
+	}
+}
+
+void ASoccerGameMode::ApplyMatchSettings()
+{
+	const USoccerGameInstance* GI = GetGameInstance<USoccerGameInstance>();
+	const USoccerSaveGame* Save = GI ? GI->GetSoccerSave() : nullptr;
+	if (!Save)
+	{
+		return;
+	}
+	HalfLengthSeconds = Save->bPracticeMode ? 3600.f : Save->HalfLengthSeconds;
+	ApplyDifficulty(Save->Difficulty);
+	if (IConsoleVariable* Cam = IConsoleManager::Get().FindConsoleVariable(TEXT("Soccer.Camera")))
+	{
+		Cam->Set(Save->DefaultCamera);
+	}
+}
+
+void ASoccerGameMode::ApplyDifficulty(int32 Level)
+{
+	const float SkillMul = Level == 0 ? 0.55f : Level == 2 ? 1.4f : 1.f;
+	const float ReactMul = Level == 0 ? 1.35f : Level == 2 ? 0.72f : 1.f;
+	for (TActorIterator<ASoccerAIController> It(GetWorld()); It; ++It)
+	{
+		It->SkillChance = FMath::Clamp(It->SkillChance * SkillMul, 0.05f, 0.95f);
+		It->ReactionTime = FMath::Max(0.05f, It->ReactionTime * ReactMul);
+	}
+}
+
+void ASoccerGameMode::SpawnLocalTwoPlayer()
+{
+	const USoccerSaveGame* Save = GetGameInstance<USoccerGameInstance>() ? GetGameInstance<USoccerGameInstance>()->GetSoccerSave() : nullptr;
+	if (!Save || !Save->bLocalTwoPlayer || GetWorld()->GetNumPlayerControllers() > 1)
+	{
+		return;
+	}
+	if (APlayerController* PC = UGameplayStatics::CreatePlayer(const_cast<ASoccerGameMode*>(this), 1, true))
+	{
+		const ETeam Side = OtherTeam(Save->HumanTeam);
+		ASoccerCharacter* Pick = nullptr;
+		float Best = TNumericLimits<float>::Max();
+		if (const ASoccerBall* Ball = GetBall())
+		{
+			for (TActorIterator<ASoccerCharacter> It(GetWorld()); It; ++It)
+			{
+				const float Dist = FVector::DistSquared2D(It->GetActorLocation(), Ball->GetActorLocation());
+				if (It->Team == Side && !It->bIsReferee && Dist < Best)
+				{
+					Best = Dist;
+					Pick = *It;
+				}
+			}
+		}
+		if (Pick)
+		{
+			PC->Possess(Pick);
+		}
+	}
+}
+
+void ASoccerGameMode::BeginMatchFromMenu()
+{
+	if (bMatchBegun)
+	{
+		return;
+	}
+	bMatchBegun = true;
+	bWaitingForMenu = false;
+	ApplyMatchSettings();
+	SpawnLocalTwoPlayer();
 	StartMatch();
 }
 
@@ -356,7 +450,15 @@ void ASoccerGameMode::StartMatch()
 	GS->DucksScore = 0;
 	GS->OnScoreChanged.Broadcast(0, 0);
 	GS->SetMatchTime(HalfLengthSeconds);
-	StartKickoff(ETeam::Cat);
+	ETeam Kick = ETeam::Cat;
+	if (const USoccerGameInstance* GI = GetGameInstance<USoccerGameInstance>())
+	{
+		if (const USoccerSaveGame* Save = GI->GetSoccerSave())
+		{
+			Kick = Save->HumanTeam;
+		}
+	}
+	StartKickoff(Kick);
 	GetWorldTimerManager().SetTimer(ClockTimer, this, &ASoccerGameMode::TickMatchClock, 1.f, true);
 }
 

@@ -12,9 +12,11 @@
 #include "CanvasTypes.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
+#include "Kismet/GameplayStatics.h"
 #include "Engine/Font.h"
 #include "EngineUtils.h"
 #include "RenderResource.h"
+#include "SoccerMenuTypes.h"
 
 namespace
 {
@@ -212,8 +214,26 @@ void ASoccerHUD::DrawHUD()
 	{
 		return;
 	}
-	const ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
-	const ASoccerPlayerController* Viewer = Cast<ASoccerPlayerController>(GetOwningPlayerController());
+	ASoccerGameMode* Mode = GetWorld()->GetAuthGameMode<ASoccerGameMode>();
+	if (!Mode)
+	{
+		Mode = Cast<ASoccerGameMode>(UGameplayStatics::GetGameMode(GetWorld()));
+	}
+	ASoccerPlayerController* Viewer = Cast<ASoccerPlayerController>(GetOwningPlayerController());
+	if (Viewer && Mode && Mode->IsWaitingForMenu() && Viewer->NeedsFrontEndBootstrap())
+	{
+		Viewer->EnsureMenuFlow();
+	}
+	const bool bFrontEnd = Mode && Mode->IsWaitingForMenu();
+	const bool bMenuUp = Viewer && Viewer->ShouldDrawMenuOverlay();
+	if (bFrontEnd || bMenuUp)
+	{
+		DrawMenus(Now);
+		if (bFrontEnd)
+		{
+			return;
+		}
+	}
 	if ((!Mode || !Mode->IsCelebrating()) && !(Viewer && Viewer->IsCardViewOn())) // a goal and a card are watched, not played
 	{
 		DrawMinimap();
@@ -714,4 +734,111 @@ void ASoccerHUD::DrawFullTime(float Now)
 	}
 	const float Blink = 0.6f + 0.4f * FMath::Sin(Now * 4.f);
 	Label(TEXT("PRESS  ENTER  OR  (A)  TO PLAY AGAIN"), 960.f, Y + 440.f, 30.f, WithAlpha(White, In * Blink), 1);
+}
+
+void ASoccerHUD::DrawMenus(float Now)
+{
+	static const TCHAR* HalfLabels[] = { TEXT("1 MIN HALVES"), TEXT("3 MIN HALVES"), TEXT("6 MIN HALVES"), TEXT("45 MIN HALVES") };
+	static const TCHAR* DiffLabels[] = { TEXT("EASY"), TEXT("NORMAL"), TEXT("HARD") };
+	ASoccerPlayerController* PC = Cast<ASoccerPlayerController>(GetOwningPlayerController());
+	if (!PC)
+	{
+		return;
+	}
+	FSoccerMenuView View;
+	PC->BuildMenuView(View);
+	const float DH = Canvas->ClipY / S;
+	const float TextScale = View.bLargeText ? 1.18f : 1.f;
+	const FLinearColor Panel = View.bHighContrast ? FLinearColor(0.f, 0.f, 0.f, 0.92f) : Ink;
+	Slab(-OffX / S - 20.f, 0.f, 1960.f + 2.f * OffX / S, DH, 0.f, FLinearColor(0.f, 0.f, 0.02f, 0.75f), FLinearColor(0.f, 0.f, 0.02f, 0.88f));
+	Slab(360.f, 170.f, 1200.f, 740.f, 40.f, InkTop, Panel);
+	auto Row = [&](int32 Index, float Y, const FString& Line, bool bSel)
+	{
+		if (bSel)
+		{
+			Slab(400.f, Y - 8.f, 1120.f, 56.f, 12.f, Scaled(TeamColor(ETeam::Cat), 0.35f), Scaled(TeamColor(ETeam::Cat), 0.15f));
+		}
+		Label(Line, 440.f, Y, 34.f * TextScale, bSel ? White : Muted, 0);
+	};
+	auto CenterTitle = [&](const FString& Title)
+	{
+		Label(Title, 960.f, 200.f, 64.f * TextScale, White, 1);
+		const bool bSettings = Title == TEXT("SETTINGS");
+		const bool bPause = Title == TEXT("PAUSED");
+		Label(bSettings ? TEXT("UP / DOWN   LEFT / RIGHT adjust   ENTER rebind pass   ESC back")
+			            : bPause ? TEXT("UP / DOWN   ENTER   ESC resume   ESC on QUIT exits   (B) back")
+			                     : TEXT("UP / DOWN   ENTER   ESC back   ESC on QUIT exits"),
+			960.f, 880.f, 22.f, Muted, 1, false);
+	};
+	if (View.Screen == ESoccerMenuScreen::PressStart)
+	{
+		const float Blink = 0.55f + 0.45f * FMath::Sin(Now * 4.f);
+		Label(TEXT("CATSTANBUL  VS  DUBLIN DUCKS"), 960.f, 320.f, 72.f * TextScale, White, 1);
+		Label(TEXT("PRESS START"), 960.f, 500.f, 96.f * TextScale, TeamColor(View.PendingTeam), 1);
+		Label(TEXT("ENTER  /  SPACE  /  (A)"), 960.f, 620.f, 36.f * TextScale, WithAlpha(White, Blink), 1);
+		Label(TEXT("LEFT / RIGHT — team   ENTER start   ESC quit"), 960.f, 880.f, 22.f, Muted, 1, false);
+		return;
+	}
+	if (View.Screen == ESoccerMenuScreen::Main)
+	{
+		CenterTitle(TEXT("MAIN MENU"));
+		const TCHAR* Items[] = { TEXT("PLAY MATCH"), TEXT("TUTORIAL"), TEXT("SETTINGS"), TEXT("QUIT") };
+		for (int32 i = 0; i < 4; ++i) { Row(i, 310.f + 72.f * i, Items[i], i == View.MenuIndex); }
+		return;
+	}
+	if (View.Screen == ESoccerMenuScreen::PlaySetup)
+	{
+		CenterTitle(TEXT("MATCH SETUP"));
+		Row(0, 300.f, FString::Printf(TEXT("YOUR TEAM      %s"), View.PendingTeam == ETeam::Cat ? TEXT("CATSTANBUL") : TEXT("DUBLIN DUCKS")), View.MenuIndex == 0);
+		Row(1, 372.f, FString::Printf(TEXT("HALF LENGTH    %s"), HalfLabels[FMath::Clamp(View.PendingHalfIndex, 0, 3)]), View.MenuIndex == 1);
+		Row(2, 444.f, FString::Printf(TEXT("DIFFICULTY     %s"), DiffLabels[FMath::Clamp(View.PendingDifficulty, 0, 2)]), View.MenuIndex == 2);
+		Row(3, 516.f, FString::Printf(TEXT("LOCAL 2P       %s"), View.bTwoPlayer ? TEXT("ON") : TEXT("OFF")), View.MenuIndex == 3);
+		Row(4, 588.f, FString::Printf(TEXT("PRACTICE       %s"), View.bPractice ? TEXT("ON") : TEXT("OFF")), View.MenuIndex == 4);
+		Row(5, 700.f, TEXT("KICK OFF"), View.MenuIndex == 4);
+		return;
+	}
+	if (View.Screen == ESoccerMenuScreen::Pause)
+	{
+		CenterTitle(TEXT("PAUSED"));
+		const TCHAR* Items[] = { TEXT("RESUME"), TEXT("RESTART MATCH"), TEXT("CONTROLS"), TEXT("SETTINGS"), TEXT("QUIT TO DESKTOP") };
+		for (int32 i = 0; i < 5; ++i) { Row(i, 300.f + 68.f * i, Items[i], i == View.MenuIndex); }
+		return;
+	}
+	if (View.Screen == ESoccerMenuScreen::PauseControls)
+	{
+		CenterTitle(TEXT("CONTROLS"));
+		float Y = 280.f;
+		for (const FString& Line : View.ControlLines)
+		{
+			Label(Line, 500.f, Y, 28.f * TextScale, Muted, 1);
+			Y += 42.f;
+		}
+		return;
+	}
+	if (View.Screen == ESoccerMenuScreen::PauseSettings)
+	{
+		CenterTitle(TEXT("SETTINGS"));
+		const FString Cam = View.DefaultCamera == 0 ? TEXT("BEHIND PLAYER") : TEXT("BROADCAST");
+		Row(0, 280.f, FString::Printf(TEXT("MASTER VOLUME   %.0f%%"), View.MasterVolume * 100.f), View.SettingsRow == 0);
+		Row(1, 340.f, FString::Printf(TEXT("MUSIC           %.0f%%"), View.MusicVolume * 100.f), View.SettingsRow == 1);
+		Row(2, 400.f, FString::Printf(TEXT("SFX             %.0f%%"), View.SfxVolume * 100.f), View.SettingsRow == 2);
+		Row(3, 460.f, FString::Printf(TEXT("GRAPHICS        %d"), View.GraphicsQuality), View.SettingsRow == 3);
+		Row(4, 520.f, FString::Printf(TEXT("CAMERA          %s"), *Cam), View.SettingsRow == 4);
+		Row(5, 580.f, FString::Printf(TEXT("HIGH CONTRAST   %s"), View.bHighContrast ? TEXT("ON") : TEXT("OFF")), View.SettingsRow == 5);
+		Row(6, 640.f, FString::Printf(TEXT("LARGE TEXT      %s"), View.bLargeText ? TEXT("ON") : TEXT("OFF")), View.SettingsRow == 6);
+		Row(7, 720.f, TEXT("REBIND PASS KEY   ENTER"), View.SettingsRow == 7);
+		if (View.bRebindWait)
+		{
+			Label(View.RebindLabel, 960.f, 800.f, 32.f, White, 1);
+		}
+		return;
+	}
+	if (View.Screen == ESoccerMenuScreen::TutorialOverlay)
+	{
+		Slab(240.f, 780.f, 1440.f, 200.f, 30.f, InkTop, Ink);
+		static const TCHAR* Steps[] = { TEXT("MOVE with WASD or the left stick"), TEXT("PASS with E / A"), TEXT("SHOOT with Space / B (hold to charge)") };
+		const int32 Step = FMath::Clamp(View.TutorialStep, 0, 2);
+		Label(TEXT("TUTORIAL"), 960.f, 800.f, 38.f, TeamColor(ETeam::Cat), 1);
+		Label(Steps[Step], 960.f, 860.f, 30.f, White, 1);
+	}
 }
