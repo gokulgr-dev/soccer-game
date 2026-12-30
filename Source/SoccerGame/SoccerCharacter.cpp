@@ -125,13 +125,11 @@ void ASoccerCharacter::ApplyPerformanceTier(bool bControlled)
 			Skel->SetForcedLOD(bControlled ? 1 : AIForcedLOD + 1); // SetForcedLOD is 1-based, 0 = automatic
 			// URO thins the anim update by distance. Body still ticks its pose off screen (AlwaysTickPose, set in OnConstruction)
 			// because root-motion montages must finish there; every other part only ticks while rendered.
+			// Never the body: a pose left out carries a foot that is down along with him. It saved nothing (AI match: 24 pose tasks a frame with and without).
 			// A keeper's hands decide his saves, so his bones must be right in every frame, seen or not.
 			const bool bKeeper = FormationRole == EFormationRole::Keeper;
 			const bool bLegs = bTackleLegs; // so does a tackler's leg
-			const bool bThin = !bControlled && !bKeeper && !bLegs;
-			const bool bPlanted = Skel == Body && bFootPlanted; // TickFootwork thins him out again once the foot is free
-			Skel->bEnableUpdateRateOptimizations = bThin && !bPlanted;
-			if (bPlanted) { bThinAfterPlant = bThin; }
+			Skel->bEnableUpdateRateOptimizations = !bControlled && !bKeeper && !bLegs && Skel != Body;
 			if (Skel == Body)
 			{
 				Skel->VisibilityBasedAnimTickOption = bKeeper || bLegs ? EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones : EVisibilityBasedAnimTickOption::AlwaysTickPose;
@@ -607,16 +605,6 @@ void ASoccerCharacter::TickFootwork(float DeltaSeconds)
 	TickStand(Ground, Left, Right, bWeight, bAsked);
 	if (!bBegan) { Footwork.Tick(DeltaSeconds, Ground, Run, Left, Right, GetActorRotation().Yaw); } // he brakes from the next frame on, and so does its clock
 	if (Anim && !bPushed && Footwork.IsTurning() && Footwork.MayPush()) { Anim->SetStride(Footwork.StepsLeft() ? 0.9f : 0.4f); } // the inside foot is just down
-	// A pose thinned out by distance would carry a planted foot along with the body.
-	// Only as it lands and leaves: the goal replay (which stops his movement) and the tests set this switch for themselves.
-	const bool bPlanted = Footwork.Left.Weight > 0.f || Footwork.Right.Weight > 0.f;
-	if (bPlanted != bFootPlanted && Move->MovementMode != MOVE_None)
-	{
-		bFootPlanted = bPlanted;
-		USkeletalMeshComponent* Skel = GetBodyMesh();
-		if (bPlanted) { bThinAfterPlant = Skel->bEnableUpdateRateOptimizations; }
-		Skel->bEnableUpdateRateOptimizations = !bPlanted && bThinAfterPlant;
-	}
 	if (Footwork.IsTurning())
 	{
 		SetActorRotation(FRotator(0.f, Footwork.BodyYaw(), 0.f));

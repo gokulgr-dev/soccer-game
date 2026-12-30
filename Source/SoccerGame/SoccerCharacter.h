@@ -519,8 +519,6 @@ private:
 	void UpdateMaxWalkSpeed();
 
 	FSoccerFootwork Footwork;
-	bool bFootPlanted = false; // his pose is made every frame meanwhile
-	bool bThinAfterPlant = false; // whether it may skip frames again after that
 	FVector FootworkAt = FVector::ZeroVector; // where TickFootwork last saw him
 	uint64 MoveFrame = 0; // the last frame somebody asked him to move
 	FVector MoveWish = FVector::ZeroVector; // and where to: the world, up to 1 long
