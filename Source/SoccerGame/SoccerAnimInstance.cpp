@@ -141,7 +141,7 @@ void FSoccerAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float De
 			Place = Body->GetComponentTransform();
 			Leg = Me->GetFootwork().Leg;
 			Run = Me->GetVelocity().Size2D() > 20.f ? Place.InverseTransformVectorNoScale(Me->GetVelocity()).GetSafeNormal2D() : FVector::ZeroVector;
-			bGrips = !Anim->IsAnyMontagePlaying() && !Me->IsDowned() && !Anim->bIsInAir && !Me->bIsReferee;
+			bGrips = !Anim->IsLegClipPlaying() && !Me->IsDowned() && !Anim->bIsInAir && !Me->bIsReferee;
 			PlantLeft = Plant(Me->GetFootwork().Left);
 			PlantRight = Plant(Me->GetFootwork().Right);
 		}
@@ -179,7 +179,8 @@ bool FSoccerAnimInstanceProxy::Evaluate(FPoseContext& Output)
 	Grip(Output, GripRight, TEXT("ball_r"), RightAt, PlantRight, RightAt);
 	Seconds = 0.f;
 	const float Far = 0.3f * UnitsPerCm;
-	const bool bFeet = Crouch > 0.1f || PlantLeft.Weight > 0.01f || PlantRight.Weight > 0.01f || GripLeft.Off.Size() > Far || GripRight.Off.Size() > Far;
+	const bool bFeet = Crouch > 0.1f || PlantLeft.Weight > 0.01f || PlantRight.Weight > 0.01f || GripLeft.Off.Size() > Far || GripRight.Off.Size() > Far
+		|| (bGrips && !Lean.IsNearlyZero(0.1f)); // leaning, his feet stay on the grass, all the way through a curve
 	if (!Lean.IsNearlyZero(0.1f))
 	{
 		ApplyLean(Output);
@@ -247,9 +248,17 @@ bool FSoccerAnimInstanceProxy::Evaluate(FPoseContext& Output)
 void FSoccerAnimInstanceProxy::Grip(const FPoseContext& Output, FGrip& Is, FName Toe, const FVector& Clip, const FPlant& Plant, FVector& Ankle)
 {
 	const FCompactPoseBoneIndex Bone = FindPoseBone(Output, Toe);
-	if (!bGrips || Bone.GetInt() == INDEX_NONE || Plant.Weight > 0.99f)
+	if (Bone.GetInt() == INDEX_NONE || Plant.Weight > 0.99f)
 	{
-		Is = FGrip(); // the footwork has this foot, or another clip has the body
+		Is = FGrip(); // the footwork has this foot
+		return;
+	}
+	if (!bGrips)
+	{
+		Is.bOn = false; // another clip has the legs: let go, but not in one frame
+		Is.Last = FVector::ZeroVector;
+		Is.Off *= FMath::Exp(-18.f * Seconds);
+		Ankle += Is.Off / (1.f - Plant.Weight);
 		return;
 	}
 	const FVector Now = BonePosition(Output, Toe) + (Plant.At - Clip) * Plant.Weight; // as ApplyFeet will have it
@@ -393,8 +402,23 @@ bool FSoccerTailAnimInstanceProxy::Evaluate(FPoseContext& Output)
 	return true;
 }
 
+bool USoccerAnimInstance::IsLegClipPlaying() const
+{
+	for (const FAnimMontageInstance* Is : MontageInstances)
+	{
+		if (!Is || !Is->IsActive() || !Is->Montage) { continue; }
+		for (const FSlotAnimationTrack& Track : Is->Montage->SlotAnimTracks)
+		{
+			const bool bReady = OwnerCharacter && OwnerCharacter->KeeperReadyAnim && Track.AnimTrack.AnimSegments.Num() && Track.AnimTrack.AnimSegments[0].GetAnimReference() == OwnerCharacter->KeeperReadyAnim;
+			if (Track.SlotName != TEXT("UpperBody") && !bReady) { return true; }
+		}
+	}
+	return false;
+}
+
 void USoccerAnimInstance::SetStride(float Phase)
 {
+	RequestSlotGroupInertialization(FAnimSlotGroup::DefaultGroupName, 0.15f); // chest and arms get there without a jump
 	for (FAnimNode_AssetPlayerBase* Node : GetMutableInstanceAssetPlayers(TEXT("AnimGraph")))
 	{
 		if (Node->GetAnimAsset() == LocomotionBlendSpace) { Node->SetAccumulatedTime(Phase); } // a blend space counts from 0 to 1

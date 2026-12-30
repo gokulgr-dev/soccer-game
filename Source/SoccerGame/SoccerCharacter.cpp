@@ -582,25 +582,27 @@ void ASoccerCharacter::TickFootwork(float DeltaSeconds)
 	const FVector Left = Body->GetBoneLocation(TEXT("foot_l")), Right = Body->GetBoneLocation(TEXT("foot_r"));
 	bool bAsked = GFrameCounter - MoveFrame <= 1;
 	const FVector Ground = GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-	if (FVector::DistSquared2D(GetActorLocation(), FootworkAt) > FMath::Square(150.f))
+	if (FVector::Dist2D(GetActorLocation(), FootworkAt) > FMath::Max(Run.Size2D(), RunBefore) * DeltaSeconds + 35.f) // further than he can have run
 	{
 		Footwork.Reset(); // moved to a restart: the turn he was in happened somewhere else
 		StandYaw = GetActorRotation().Yaw;
 		bAsked = false; // that was before
 	}
 	FootworkAt = GetActorLocation();
+	RunBefore = Run.Size2D();
 	bool bBegan = false;
 	if ((!bWeight && Footwork.GetMove() != FSoccerFootwork::EMove::Shuffle) || (bAsked && Footwork.GetMove() == FSoccerFootwork::EMove::Stop) || Footwork.IsTwisted(GetActorRotation().Yaw))
 	{
 		Footwork.Release();
 	}
-	else if (!bAsked && (Footwork.GetMove() == FSoccerFootwork::EMove::Run || Footwork.MayChange()) && Run.Size2D() > FSoccerFootwork::MinStopSpeed)
+	else if (!bAsked && (Footwork.GetMove() == FSoccerFootwork::EMove::Run || Footwork.MayChange()) && Run.Size2D() > FSoccerFootwork::MinStopSpeed
+		&& FVector::DotProduct(Run.GetSafeNormal2D(), GetActorForwardVector()) > 0.7f) // out of side-steps he only gathers his feet (TickStand)
 	{
 		Footwork.BeginStop(Ground, Run, GetActorRotation().Yaw, FVector::DotProduct(Left - Right, Run) > 0.f);
 		bBegan = true;
 	}
 	USoccerAnimInstance* Anim = Cast<USoccerAnimInstance>(Body->GetAnimInstance());
-	if (Anim && Run.Size2D() < 5.f && !Anim->IsAnyMontagePlaying()) { Footwork.SetHome(Anim->ClipLeft, Anim->ClipRight); } // the standing clip, whatever the feet do meanwhile
+	if (Anim && Run.Size2D() < 5.f && !Anim->IsLegClipPlaying()) { Footwork.SetHome(Anim->ClipLeft, Anim->ClipRight); } // the standing clip, whatever the feet do meanwhile
 	const bool bPushed = Footwork.IsTurning() && Footwork.MayPush();
 	TickStand(Ground, Left, Right, bWeight, bAsked);
 	if (!bBegan) { Footwork.Tick(DeltaSeconds, Ground, Run, Left, Right, GetActorRotation().Yaw); } // he brakes from the next frame on, and so does its clock
@@ -632,18 +634,25 @@ void ASoccerCharacter::TickStand(const FVector& Ground, const FVector& Left, con
 {
 	using EMove = FSoccerFootwork::EMove;
 	const float Speed = GetVelocity().Size2D(), Yaw = GetActorRotation().Yaw;
-	if (bWeight && bAsked && Speed < 80.f && MoveWish.Size2D() > 0.6f && Footwork.GetMove() != EMove::Start && Footwork.GetMove() != EMove::Turn)
+	USoccerAnimInstance* Anim = Cast<USoccerAnimInstance>(GetBodyMesh()->GetAnimInstance());
+	bStarted &= bAsked && Speed < 80.f; // somebody in his way: one push-off, not one after the other
+	if (bWeight && bAsked && Speed < 80.f && !bStarted && MoveWish.Size2D() > 0.6f && Footwork.GetMove() != EMove::Start && Footwork.GetMove() != EMove::Turn)
 	{
 		// The run joins in where this first step puts him: its loops begin with the left foot under the hips.
 		const bool bLeft = Footwork.BeginStart(Ground, MoveWish, Yaw, Left, Right);
-		if (USoccerAnimInstance* Anim = Cast<USoccerAnimInstance>(GetBodyMesh()->GetAnimInstance())) { Anim->SetStride(bLeft ? 0.7f : 0.2f); }
+		if (Anim) { Anim->SetStride(bLeft ? 0.7f : 0.2f); }
+		bStarted = true;
 		return;
 	}
-	const UAnimInstance* Anim = GetBodyMesh()->GetAnimInstance();
-	const bool bStands = Speed < 40.f && !bKickPending && Skill == ESoccerSkill::None && !IsDowned() && !IsTackling() && GetCharacterMovement()->IsMovingOnGround() && Anim && !Anim->IsAnyMontagePlaying();
-	if (Footwork.GetMove() == EMove::Shuffle)
+	const bool bStands = (Speed < 40.f || !bAsked) && !bKickPending && Skill == ESoccerSkill::None && !IsDowned() && !IsTackling() && GetCharacterMovement()->IsMovingOnGround() && Anim && !Anim->IsLegClipPlaying();
+	if (Footwork.GetMove() == EMove::Shuffle || (Footwork.GetMove() == EMove::Stop && Speed < 60.f && Anim && Anim->IsLegClipPlaying()))
 	{
 		if (!bStands) { Footwork.Release(); }
+	}
+	else if (bStands && bWeight && Speed > 5.f && Speed < 230.f && Footwork.IsRunning()) // 230: as fast as a side-step gets
+	{
+		Footwork.BeginShuffle(Ground, Yaw, Left, Right); // too slow or too much aside to brake in one long step: the feet stay down, then he gathers them
+		StandYaw = Yaw;
 	}
 	else if (!bStands || Footwork.GetMove() != EMove::Run || FMath::Max(Footwork.Left.Weight, Footwork.Right.Weight) > 0.f)
 	{
@@ -684,7 +693,7 @@ void ASoccerCharacter::TickReceive()
 	}
 	const ASoccerBall* Ball = GetBall();
 	if (!Ball || Speed > MaxSpeed || Ball->GetReceiver() != this || !Ball->IsAtFeetOf(*this) || Ball->IsLockedOut(this) || bKickPending || Skill != ESoccerSkill::None || Anim->IsAnyMontagePlaying()
-		|| (Footwork.GetMove() != FSoccerFootwork::EMove::Shuffle && (!Footwork.IsRunning() || FMath::Max(Footwork.Left.Weight, Footwork.Right.Weight) > 0.1f))) // his feet are still planted from a stop
+		|| (Footwork.GetMove() != FSoccerFootwork::EMove::Shuffle && !(Footwork.GetMove() == FSoccerFootwork::EMove::Stop && Speed < 60.f) && (!Footwork.IsRunning() || FMath::Max(Footwork.Left.Weight, Footwork.Right.Weight) > 0.1f))) // his feet are still planted from a stop
 	{
 		return;
 	}

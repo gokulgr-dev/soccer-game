@@ -165,6 +165,9 @@ public:
 	/** See the proxy: the feet of the clip, one frame old. */
 	FVector ClipLeft = FVector::ZeroVector, ClipRight = FVector::ZeroVector;
 
+	/** Another clip than the run has the legs. Not one for the arms alone, and not the keeper's ready stance, in which he still turns with the ball. */
+	bool IsLegClipPlaying() const;
+
 	/** Puts the run at this point of its two steps (0 = left foot under the hips, 0.5 = the right one). */
 	void SetStride(float Phase);
 

@@ -524,6 +524,8 @@ private:
 	FVector FootworkAt = FVector::ZeroVector; // where TickFootwork last saw him
 	uint64 MoveFrame = 0; // the last frame somebody asked him to move
 	FVector MoveWish = FVector::ZeroVector; // and where to: the world, up to 1 long
+	float RunBefore = 0.f; // cm/s, a frame ago
+	bool bStarted = false; // he has pushed off and is not under way yet
 	float StandYaw = 0.f; // the way he faced when he came to a stand
 	/** Out of a stand he pushes off; turned where he stands he steps round. */
 	void TickStand(const FVector& Ground, const FVector& Left, const FVector& Right, bool bWeight, bool bAsked);
