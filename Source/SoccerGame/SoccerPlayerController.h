@@ -7,6 +7,7 @@
 #include "SoccerPlayerController.generated.h"
 
 class ACameraActor;
+class ASoccerBall;
 class ASoccerCharacter;
 class UInputAction;
 class ASoccerReferee;
@@ -184,6 +185,8 @@ public:
 
 	/** Forgets a held Shoot press: letting go of it does nothing. */
 	void DropShootCharge() { ShootPressTime = -1.f; }
+	/** Also in the very frame of the press, when there is no charge yet. */
+	bool IsShootHeld() const { return ShootPressTime >= 0.f; }
 
 	/** Shoots with this charge (0..1); if the ball is not at his feet yet, tries again for InputBufferTime. */
 	void ShootBuffered(float Charge);
@@ -390,6 +393,10 @@ public:
 	UFUNCTION(Exec)
 	void SoccerDebugReceive();
 
+	/** QA: "SoccerDebugMoments cat|duck": beats a man, wins the ball with a slide and blocks a shot, to both sides; after the cat comes the duck. Film the replays with Soccer.MomentReplays 2. */
+	UFUNCTION(Exec)
+	void SoccerDebugMoments(const FString& Side = TEXT("cat"));
+
 	/** Cuts to a camera at Position looking at LookAt, holds Hold seconds, then blends back to the broadcast camera. */
 	UFUNCTION(BlueprintCallable, Category = "Camera")
 	void PlayCinematic(FVector Position, FVector LookAt, float Hold = 2.5f);
@@ -445,6 +452,8 @@ private:
 	ASoccerCharacter* GetSoccerPawn() const;
 	/** False while the match is frozen (kickoff, celebration, half time, full time): movement and ball actions are ignored. */
 	bool IsPlayAllowed() const;
+	/** A key moment is being shown again, and the match waits for it. */
+	bool IsMatchFrozen() const;
 	FVector CameraFocus() const;
 	void UpdateCamera(float DeltaTime, bool bSnap);
 	/** True when the camera behind the player is on: Soccer.Camera 0 and a soccer player to follow. */
@@ -498,9 +507,10 @@ private:
 	TObjectPtr<UUserWidget> CardWidget;
 	// QA stages
 	void TickDebugStage(float DeltaTime);
-	int32 StageKind = 0, StageStep = -1; // 1 = keeper, 2 = skills, 3 = drill
+	void TickMomentStage(ASoccerCharacter& Me, ASoccerBall& Ball, float DeltaTime);
+	int32 StageKind = 0, StageStep = -1; // 1 = keeper, 2 = skills, 3 = drill, 4 = receive, 5 = key moments
 	float StageTime = 0.f, StageSet = 0.f; // StageSet: how long the keeper has stood ready for the next shot
-	TWeakObjectPtr<ASoccerCharacter> StageActor;
+	TWeakObjectPtr<ASoccerCharacter> StageActor, StageFoe;
 	/** Straight back to the camera behind the player, already in place: no blend, so it never flies through a body. */
 	void EndGoalShots();
 	/** The tackle buttons do skill moves while his player has the ball; the stick picks which. True if the press was used up. */

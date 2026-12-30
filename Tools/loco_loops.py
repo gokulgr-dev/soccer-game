@@ -9,6 +9,7 @@ All loops start at left mid-stance, so the blend space mixes them in step.
 
 Needs numpy; Blender's own Python has it, no Blender scene is used:
   "C:/Program Files/Blender Foundation/Blender 5.3/5.3/python/bin/python.exe" Tools/loco_loops.py [name filter ...]
+"loco_loops.py slide" makes only the slide tackles and the flinch when a ball hits him; bring those in with LOCO=slide.
 Before: ue_loco_clips.py with LOCO=dump. After: ue_loco_clips.py with LOCO=import. A filter only prints, it writes nothing.
 Units: mesh units inside, game cm and cm/s in the tables (the Cat is shown at 2.2x). Mesh space: +Y forward, -X the character's right.
 """
@@ -46,6 +47,7 @@ CHEERS = {  # celebrations: clip and seconds
     "Duck_Cheer1": ("AS_Duck_StandCheer", 0, None),
 }
 FIT = {"Cat": dict(up=3, apart=5, trunk=6, spread=40, bow=18), "Duck": dict(spread=25, bow=25)}  # see carry
+SLIDE = {"Cat": dict(hips=24, fit=dict(apart=3, bow=42, spread=55)), "Duck": dict(hips=22, fit=dict(bow=48, spread=55))}  # hips: this high at least, cm
 SIDE = ((-90, "L90", "StrafeL"), (90, "R90", "StrafeL"), (180, "B", "JogBack"), (-135, "BL", "JogBackDiag2"), (135, "BR", "JogBackDiag2"))  # right = the left one mirrored
 STRETCH = .985  # a leg is never straighter than this
 
@@ -351,6 +353,54 @@ def carry(char, clip, t0=0., t1=None, up=0., apart=0., trunk=0., spread=0., bow=
     return dict(t=ot, q=oq)
 
 
+def slide(char):
+    """The captured slide tackle, feet first, with the chest up on the back arm: in the capture he lies right down, and a big head and hat go into the grass."""
+    out, body = carry(char, "AS_Duck_SlideTackle", **SLIDE[char]["fit"]), Shot("AS_%s_Walk" % char)
+    ix, par, lt, lq, low = body.ix, body.par, out["t"], out["q"], SLIDE[char]["hips"] / body.k
+    T, Q = fk(lt, lq, par)
+    feet = {s: (T[:, ix["foot_" + s]].copy(), Q[:, ix["foot_" + s]].copy()) for s in "lr"}
+    z = T[:, body.pel, 2]
+    up = np.logaddexp(0, (low - z) * body.k / 2) * 2 / body.k  # he sits on the grass, not in it
+    lt[:, body.pel] += qrot(qinv(Q[:, body.root]), np.outer(up, Z))
+    for s in "lr":
+        solve_leg(*fk(lt, lq, par), lq, ix, par, s, *feet[s])
+    for s in "lr":  # a hand that would go into the ground stands on it
+        arm, hand = ix["upperarm_" + s], ix["hand_" + s]
+        for _ in range(4):
+            T, Q = fk(lt, lq, par)
+            reach, tips = T[:, hand] - T[:, arm], [i for i, b in enumerate(body.bones) if b.startswith(("hand_" + s, "middle_03_" + s, "index_03_" + s, "thumb_03_" + s))]
+            need = np.maximum(3 / body.k - T[:, tips, 2].min(1), 0)
+            length = np.linalg.norm(reach, axis=1)
+            flat = reach * [1, 1, 0]
+            flat /= np.maximum(np.linalg.norm(flat, axis=1, keepdims=True), 1e-6)
+            high = np.clip(reach[:, 2] + need, -length, length)
+            want = flat * np.sqrt(np.maximum(length ** 2 - high ** 2, 0))[:, None] + np.outer(high, Z)
+            turn = np.where(need[:, None] > 0, qbetween(reach, want), [0., 0, 0, 1])
+            lq[:, arm] = qmul(qinv(Q[:, par[arm]]), qmul(turn, Q[:, arm]))
+    for j in range(1, len(lq)):
+        lq[j][(lq[j] * lq[j - 1]).sum(-1) < 0] *= -1
+    return out
+
+
+def flinch(char):
+    """The arms of the captured hit to the chest; ASoccerCharacter::Stagger rocks the trunk. Not for the Cat: arms in front of his chest squeeze the jacket
+    until the skin comes through it, so he stumbles with his arms out (Stagger)."""
+    out, body = carry(char, "AS_Duck_HitFront", t1=1.3), Shot("AS_%s_Walk" % char)
+    for i, bone in enumerate(body.bones):
+        if bone.startswith(("spine_", "neck_", "head", "clavicle_")):
+            out["q"][:, i] = body.ref_q[i]
+    return out
+
+
+def write(name, made):
+    with open("%s/%s.bin" % (DATA, name), "wb") as f:
+        for _, _, out in made:
+            np.concatenate([out["t"], out["q"]], -1).astype(np.float32).tofile(f)
+    with open("%s/%s.json" % (DATA, name), "w") as f:
+        json.dump([dict(name=n, char=s.char, bones=s.bones, frames=len(o["t"]) - 1, fps=FPS) for n, s, o in made], f)
+    print("wrote %d clips" % len(made))
+
+
 def build(char, cap, speed, secs, duty, trunk, lift=1., apart=0., armout=0., turn=0., drop=0.):
     """One loop. turn: the hips and legs face this way, deg, + = right, and the chest stays forward. drop: the hips this much lower, cm."""
     body = Shot("AS_%s_Walk" % char)
@@ -543,6 +593,9 @@ def make(row):
 
 def main():
     want, made = sys.argv[1:], []
+    if want == ["slide"]:
+        write("slide", [("%s_Slide" % c, Shot("AS_%s_Walk" % c), slide(c)) for c in SLIDE] + [("Duck_Flinch", Shot("AS_Duck_Walk"), flinch("Duck"))])
+        return
     rows = [r for r in table() if not want or any(w in "%s_%s%s" % r[:3] for w in want)]
     with ProcessPoolExecutor(min(6, os.cpu_count() or 1)) as pool:
         results = list(pool.map(make, rows))
@@ -570,12 +623,7 @@ def main():
     for name, (clip, t0, t1) in CHEERS.items():
         char = name.split("_")[0]
         made.append((name, shots[char], carry(char, clip, t0, t1, **FIT[char])))
-    with open(DATA + "/loops.bin", "wb") as f:
-        for _, _, out in made:
-            np.concatenate([out["t"], out["q"]], -1).astype(np.float32).tofile(f)
-    with open(DATA + "/loops.json", "w") as f:
-        json.dump([dict(name=n, char=s.char, bones=s.bones, frames=len(o["t"]) - 1, fps=FPS) for n, s, o in made], f)
-    print("wrote %d clips" % len(made))
+    write("loops", made)
 
 
 if __name__ == "__main__":

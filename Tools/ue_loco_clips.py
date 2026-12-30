@@ -4,6 +4,7 @@
   LOCO=import  reads Saved/Loco/loops.json + .bin, writes /Game/Animations/Locomotion/AS_<Char>_<Loop> and Celebrations/AS_<Char>_<Cheer>, and lays out
                BS_<Char>_Locomotion again: rows at 0 (ready stance), 150 (walk), 380 (run) and 600 cm/s (sprint), a direction every 45 deg.
                The loops are made at those speeds on the ground, so AnimSpeedScale on the two player Blueprints becomes 1.
+  LOCO=slide   reads Saved/Loco/slide.json + .bin, writes AS_<Char>_Slide and AS_Duck_Flinch, makes the slide and hit-by-ball montages, and sets them on the player Blueprints
 Editor closed:
   set LOCO=dump && UnrealEditor-Cmd.exe SoccerGame.uproject -run=pythonscript -script=<repo>/Tools/ue_loco_clips.py -unattended -nullrhi
 Logs "LOCO done".
@@ -25,7 +26,7 @@ MIXAMO = "/Game/Animations/Mixamo/"
 CLIPS = {  # all off the Duck, whose retarget is clean; the Cat's walk is only for its reference pose
     "Cat": [MIXAMO + "Locomotion/AS_Cat_Walk"],
     "Duck": [MIXAMO + "Locomotion/AS_Duck_" + c for c in ("Walk", "Jog", "Sprint", "StrafeL", "JogBack", "JogBackDiag2", "OffensiveIdle")]
-    + [MIXAMO + "Celebrations/AS_Duck_Victory", MIXAMO + "Crowd/AS_Duck_StandCheer",
+    + [MIXAMO + "Combat/AS_Duck_SlideTackle", MIXAMO + "Combat/AS_Duck_HitFront", MIXAMO + "Celebrations/AS_Duck_Victory", MIXAMO + "Crowd/AS_Duck_StandCheer",
        "/Game/Animations/03_AA_Soccer_Player_Celebration_04_Anim"],
 }
 ROWS = {150.0: "Walk", 380.0: "Run", 600.0: "Sprint"}
@@ -81,7 +82,7 @@ def write_loop(name, char, bones, frames, fps, data):
     if anim is None:
         # A copy of this character's own clip, for its retarget source: without it the engine rescales the bones from the human-sized skeleton.
         anim = unreal.AssetToolsHelpers.get_asset_tools().duplicate_asset("AS_" + name, out, unreal.load_asset("/Game/Animations/Mixamo/Locomotion/AS_%s_Jog" % char))
-    unreal.AnimationLibrary.set_root_motion_enabled(anim, name.endswith("CheerRun"))
+    unreal.AnimationLibrary.set_root_motion_enabled(anim, name.endswith(("CheerRun", "Slide")))
     ctl, n, one = anim.controller, len(bones), unreal.Vector(1, 1, 1)
     ctl.open_bracket("locomotion loop")
     ctl.set_frame_rate(unreal.FrameRate(fps, 1))
@@ -115,14 +116,49 @@ def sample(anim, x, y):
     return s
 
 
-def import_loops():
-    with open(DATA + "/loops.json") as f:
+def write_all(name):
+    with open("%s/%s.json" % (DATA, name)) as f:
         table = json.load(f)
-    with open(DATA + "/loops.bin", "rb") as f:
+    with open("%s/%s.bin" % (DATA, name), "rb") as f:
         for c in table:
             data = array.array("f")
             data.fromfile(f, (c["frames"] + 1) * len(c["bones"]) * 7)
             write_loop(c["name"], c["char"], c["bones"], c["frames"], c["fps"], data)
+
+
+def import_slides():
+    write_all("slide")
+    for ch, move, clip, slot, prop, first in [(ch, *row) for ch in MESH for row in (
+            ("Slide", OUT + "/AS_%s_Slide", "FullBody", "slide_tackle_montage", None), ("HitByBall", OUT + "/AS_%s_Flinch", "UpperBody", "hit_by_ball_montage", .75)) if (ch, row[0]) != ("Cat", "HitByBall")]:  # the last one: only so many seconds of it, then it blends out
+        seq, name, folder = unreal.load_asset(clip % ch), "AM_%s_%s" % (ch, move), "/Game/Characters/Montages"
+        m = unreal.load_asset(folder + "/" + name) if EAL.does_asset_exist(folder + "/" + name) else None
+        if m is None:
+            f = unreal.AnimMontageFactory()
+            f.set_editor_property("source_animation", seq)
+            f.set_editor_property("target_skeleton", seq.get_editor_property("skeleton"))
+            m = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, folder, unreal.AnimMontage, f)
+        tracks = m.get_editor_property("slot_anim_tracks")
+        track = tracks[0]
+        assert track.anim_track.anim_segments[0].anim_reference == seq, "%s plays another clip: delete it (editor closed) and rerun" % name
+        track.set_editor_property("slot_name", slot)
+        tracks[0] = track
+        m.set_editor_property("slot_anim_tracks", tracks)
+        m.set_editor_property("blend_mode_in", unreal.MontageBlendMode.INERTIALIZATION)
+        m.set_editor_property("blend_mode_out", unreal.MontageBlendMode.INERTIALIZATION)
+        if first:
+            m.set_editor_property("blend_out_trigger_time", m.get_play_length() - first)
+            fade = m.get_editor_property("blend_out")
+            fade.set_editor_property("blend_time", .4)
+            m.set_editor_property("blend_out", fade)
+        save(m)
+        bp = unreal.load_asset("/Game/Characters/Player/BP_%s_Player" % ch)
+        unreal.get_default_object(bp.generated_class()).set_editor_property(prop, m)
+        save(bp)
+        log("%s: %.2f s, on the Blueprint" % (name, m.get_play_length()))
+
+
+def import_loops():
+    write_all("loops")
     for ch in MESH:
         bs = unreal.load_asset("/Game/Characters/Locomotion/BS_%s_Locomotion" % ch)
         clip = lambda n: unreal.load_asset("%s/AS_%s_%s" % (OUT, ch, n))
@@ -143,7 +179,7 @@ def import_loops():
         log("BS_%s_Locomotion: %d samples" % (ch, len(samples)))
 
 
-JOBS = {"dump": dump, "import": import_loops}  # import overwrites clips and Blueprints, so it has to be asked for
-assert os.environ.get("LOCO") in JOBS, "set LOCO to dump or import"
+JOBS = {"dump": dump, "import": import_loops, "slide": import_slides}  # import overwrites clips and Blueprints, so it has to be asked for
+assert os.environ.get("LOCO") in JOBS, "set LOCO to dump, import or slide"
 JOBS[os.environ["LOCO"]]()
 log("done")

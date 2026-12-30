@@ -65,6 +65,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Soccer|Ball")
 	float BodyBounce = 0.25f;
 
+	/** Blocked or saved at more than this (cm/s) it was a shot, and worth a replay. */
+	static constexpr float ShotSpeed = 1300.f;
+
 	/** Standing, turning on the spot: the ball lies this far in front of him (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Soccer|Dribble", meta = (ClampMin = "0"))
 	float DribbleLead = 62.f;

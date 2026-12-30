@@ -180,6 +180,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Kick")
 	TObjectPtr<UAnimMontage> ReceiveMontage;
 
+	/** A hard ball hits him: his arms come up, the legs go on (upper body slot; Tools/ue_loco_clips.py, LOCO=slide). Unset: he stumbles. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Movement")
+	TObjectPtr<UAnimMontage> HitByBallMontage;
+
 	/** The plain (clean) tackle: a real slide along the grass. Falls back to the barge if unset. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Soccer|Combat")
 	TObjectPtr<UAnimMontage> SlideTackleMontage;

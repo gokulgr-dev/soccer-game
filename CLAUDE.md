@@ -84,6 +84,22 @@ Before calling a change done, check it at close camera in a real match:
 After every fix you can see on screen, add an entry here, newest first: what was wrong, what changed, and what the film showed, right or not right.
 Film the running game, cut close-ups frame by frame, look at both teams and at left against right. A passing test is not a visual check.
 
+### 2026-12-30: key moments shown again at once (dribble, slide, block, save)
+
+Film: `SoccerDebugMoments cat` and `duck` with `Soccer.MomentReplays 2` (dribble, slide, block, each to both sides), `SoccerDebugKeeper cat` for saves. First camera and close-up of each, frame by frame.
+
+| What was wrong | What changed | What the film shows now |
+|---|---|---|
+| Dribbles, tackles, blocks and saves were over before you saw them | The match stops, the moment is shown twice: a low camera as in the client's pictures, then a slow close-up of the face; one press skips it | Right for both teams |
+| The Cat's head went into the grass in a slide | Slide made again from the capture: feet first, chest up (`Tools/loco_loops.py`) | Right |
+| Nobody reacted to a hard ball | The Duck's hands come up, the Cat stumbles with his arms out | Right. **Not perfect:** nobody throws himself in front of the ball |
+| Pink skin came through the Cat's jacket in dives, slides and blocks | It was the bust of his MetaHuman head; inside the collar it is white now (`Tools/ue_cat_under.py`) | Right, face unchanged |
+| No grass in a slide | `ASoccerTurf` throws up blades, the same ones in the replay | Right. First tries were too thin to see, then looked like confetti |
+| Full dives got no replay: the ball was a little too slow | A dive counts by itself | Right |
+
+Films were made small (640x360) with little texture memory: do not judge sharpness from them.
+Still to look at: the Duck keeper's save replay, 1080p speed, a packaged build. The crowd stands still while a key moment is shown. The Duck's leg pokes through the raincoat in a slide.
+
 ### 2026-12-30: a full house of different people
 
 Film: `Soccer.CrowdReel 23 7` (Cat goal, camera in the stand), `Soccer.CrowdReel 22 -6` (Duck goal), `Soccer.CrowdShots`, `Soccer.CrowdLook` from three metres. Both ends, North close up, all stands from afar.
