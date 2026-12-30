@@ -15,3 +15,4 @@ Content/Cinematics/
 spec/
 tasks/
 Build/Windows/FileOpenOrder/
+__pycache__/

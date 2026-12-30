@@ -84,6 +84,39 @@ Before calling a change done, check it at close camera in a real match:
 After every fix you can see on screen, add an entry here, newest first: what was wrong, what changed, and what the film showed, right or not right.
 Film the running game, cut close-ups frame by frame, look at both teams and at left against right. A passing test is not a visual check.
 
+### 2026-12-30: a full house of different people
+
+Film: `Soccer.CrowdReel 23 7` (Cat goal, camera in the stand), `Soccer.CrowdReel 22 -6` (Duck goal), `Soccer.CrowdShots`, `Soccer.CrowdLook` from three metres. Both ends, North close up, all stands from afar.
+
+| What was wrong | What changed | What the film shows now |
+|---|---|---|
+| Every fan was the same man, with a bodybuilder's back, a bent left arm and holes for eyes | Twelve people built in Blender from him (`Tools/crowd_people.py`): men and women, hair, beards, caps, scarves, five skin tones | Right: no two neighbours alike |
+| Skin and dark specks through the shirts | The hidden body is deleted instead of tucked in | Right, also with arms up |
+| Seats 2 m apart, blocks for chairs | Gaps closed to 67 cm, a moulded seat, 5% left empty: 2,358 fans | Right: full stands |
+| Cat and Duck shirts mixed everywhere, seats in four colours | Cats fill the East end, Ducks the West, the touchlines fade from one to the other; seats red or green | Right |
+| Football shirts were plain | Stripes, hoops, sleeves, bands, a badge; one in three wears everyday clothes | Right. **Not perfect:** the badge and chest hoops bend when the arms go up |
+
+Speed (AMD 860M laptop on a low battery, 1066x666, fixed cameras, back to back; GPU time of the crowd alone): match camera 1.4 ms, the map's old crowd 2.4 ms. Zoomed in on the stands (lens 38) about 3.9 ms, the old crowd 0.5 ms.
+Do not compare fps from SoccerDebugAIMatch runs: every match is another one, and the same build gave 29 to 40 fps.
+The first start after the material changes shows black fans for some seconds while the shaders compile; later starts do not.
+Still to look at: 1080p speed, a packaged build, aisles and stairs between the blocks.
+
+### 2026-12-29: one fan to a seat, and a crowd that moves
+
+Film: `Soccer.CrowdReel 23 7` (goal reaction until they sit again), plus `Soccer.CrowdShots` and `Soccer.CrowdLook` stills. North stand close up, all four stands from afar.
+
+| What was wrong | What changed | What the film shows now |
+|---|---|---|
+| Two overlapping fans and two chairs on every seat | `ASoccerCrowdManager::FillBowl` keeps one of each at match start (960 of 1,984 fans); the locked art map is not edited | Right: one man, one chair |
+| Chairs stood sideways with the seat on the floor, feet hung over the next row | Chairs face the pitch at sitting height, fans sit back on their own step | Right |
+| Fans sat like statues and tilted their heads together | 15 new motions baked in Blender, a different one for each man, heads follow the ball | Right |
+| Fans snapped from sitting to cheering | They stand up, cheer, and sit down again, each at his own moment | Right, both ways |
+| First version: arms stretched while two motions mixed | The shader puts the arms together joint by joint | Right |
+| Skin and dark spots on the shirts | Sleeves follow the arms, body tucked in, dents in the shirt lifted | **Not perfect:** very close up, a dark speck or a thin line of skin on the left sleeve of some cheering fans, and a sliver behind the shoulder of a leaning one |
+
+Speed (AMD 860M laptop on battery, 1066x666): 38.6 fps, was 35.5 with the old crowd. Tests: `SoccerGame.Camera.CrowdOnePerSeat`, `CrowdSwitch`, `CrowdMood`, `CrowdSeats`.
+Still to look at: 1080p speed, and whether seats 2 m apart look too empty. All fans still share one face and body.
+
 ### 2026-12-29: goalkeeper saves and the goal net
 
 Film: `SoccerDebugKeeper cat` and `SoccerDebugKeeper duck` (twelve shots: ten he can reach, two rockets into the corners he cannot).

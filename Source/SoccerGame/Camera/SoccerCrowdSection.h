@@ -21,10 +21,11 @@ struct FCrowdSeat
 };
 
 /*
- * One stand of baked-animation fans (SEN-178). Every fan is an instance of SM_DudeFan on one HISM. M_CrowdFan_VAT reads its
- * clip from per-instance custom data, so the whole stand is one draw and no fan owns an anim instance:
- *   0 phase seconds, 1 mood change time, 2 previous clip, 3 current clip, 4 team 0..3 (Cat red/white, Duck green/brown), 5 look 0..15
- * The section follows ASoccerCrowdManager::OnCrowdMood. Fans start the new clip a random 0..0.6 s apart and blend from the old one.
+ * One stand of baked-animation fans (SEN-178). Every fan is an instance of one SM_Fan mesh on one HISM. M_CrowdFan (Tools/ue_crowd_motion.py)
+ * poses his bones from per-instance custom data, so the whole stand is one draw and no fan owns an anim instance:
+ *   0 seed, 1 when his clip starts, 2 the clip before it, 3 his clip, 4 team 0..3 (Cat red/white, Duck green/brown), 5 look 0..15,
+ *   6 when the clip before started. A clip + FromOtherPosture stands up or sits down first.
+ * The section follows ASoccerCrowdManager::OnCrowdMood. Fans take up a mood one after the other.
  */
 DECLARE_MULTICAST_DELEGATE_TwoParams(FSoccerSectionMood, EStand, ECrowdMood);
 
@@ -53,13 +54,25 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Crowd", meta = (ClampMin = "500"))
 	float CullDistance = 9000.f;
 
-	/** Clip numbers in the VAT texture (Tools/blender_build_fan.py). */
-	enum EClip : int32 { IdleA, IdleB, Clap, Boo, CheerA, CheerB, ClipCount };
+	/** The baked motions, in the order of Tools/crowd_clips.py. Seated first, then standing. */
+	enum EClip : int32
+	{
+		SitWatch, SitLean, SitFolded, SitTalk, SitTalkR, SitClap, SitAngry, SitAngryR, SitDespair,
+		CheerJump, CheerArms, CheerVictory, CheerFist, StandClap, StandAngry, ClipCount
+	};
+	static constexpr int32 FromOtherPosture = 32;
+	static constexpr int32 CustomFloats = 7;
+	static constexpr float StandUpSeconds = 33.f / 30.f; // SitToStand and StandToSit; ue_crowd_motion.py checks both
+	static constexpr float SitDownSeconds = 42.f / 30.f;
+	static bool IsStanding(int32 Clip) { return Clip % FromOtherPosture >= CheerJump; }
 
 	/** The clip a fan with this salt plays in a mood. Pure, for the automation test. */
 	static int32 ClipFor(ECrowdMood Mood, int32 Salt);
 
-	/** One fan (an instance with the custom data above) starts the clip of a mood. Mark the render state dirty after the last one. */
+	/** One fan sits down for the match, with custom data of his own. */
+	static void Seat(UInstancedStaticMeshComponent& Crowd, int32 Fan, int32 Salt, int32 Team, int32 Look);
+
+	/** One fan starts the clip of a mood, a moment of his own later. Mark the render state dirty after the last one. */
 	static void React(UInstancedStaticMeshComponent& Crowd, int32 Fan, int32 Salt, ECrowdMood Mood);
 
 	/** Seats of one stand. Pure, for the automation test. 7 tiers: 34 fans on the touchline stands, 20 on the goal-line stands. */

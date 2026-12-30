@@ -134,11 +134,13 @@ bool FSoccerCrowdSeatsTest::RunTest(const FString& Parameters)
 	for (int32 Salt = 0; Salt < 200; ++Salt)
 	{
 		const int32 Idle = ASoccerCrowdSection::ClipFor(ECrowdMood::Idle, Salt);
-		TestTrue(TEXT("Idle is a seated idle"), Idle == ASoccerCrowdSection::IdleA || Idle == ASoccerCrowdSection::IdleB);
-		TestEqual(TEXT("Boo is the boo clip"), ASoccerCrowdSection::ClipFor(ECrowdMood::Boo, Salt), static_cast<int32>(ASoccerCrowdSection::Boo));
+		TestTrue(TEXT("Idle is a seated idle"), Idle >= ASoccerCrowdSection::SitWatch && Idle <= ASoccerCrowdSection::SitTalkR);
+		const int32 Boo = ASoccerCrowdSection::ClipFor(ECrowdMood::Boo, Salt);
+		TestTrue(TEXT("A boo is anger, despair or a shrug"), Boo == Idle || Boo == ASoccerCrowdSection::StandAngry
+			|| (Boo >= ASoccerCrowdSection::SitAngry && Boo <= ASoccerCrowdSection::SitDespair));
 		const int32 Cheer = ASoccerCrowdSection::ClipFor(ECrowdMood::Cheer, Salt);
-		TestTrue(TEXT("Cheer is a clap or a stand cheer"), Cheer == ASoccerCrowdSection::Clap || Cheer >= ASoccerCrowdSection::CheerA);
-		TestTrue(TEXT("Taunted is a stand cheer"), ASoccerCrowdSection::ClipFor(ECrowdMood::Taunted, Salt) >= ASoccerCrowdSection::CheerA);
+		TestTrue(TEXT("A goal brings everyone to his feet"), ASoccerCrowdSection::IsStanding(Cheer) && Cheer != ASoccerCrowdSection::StandAngry);
+		TestTrue(TEXT("Taunted is a stand cheer"), ASoccerCrowdSection::IsStanding(ASoccerCrowdSection::ClipFor(ECrowdMood::Taunted, Salt)));
 	}
 	return true;
 }
@@ -188,6 +190,23 @@ bool FSoccerBehindCameraTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// The map puts a second fan 18 cm beside every seated one, and corner rows 25 cm apart.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerCrowdOnePerSeatTest, "SoccerGame.Camera.CrowdOnePerSeat",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerCrowdOnePerSeatTest::RunTest(const FString& Parameters)
+{
+	const TArray<FVector> Seats = { { 0.f, 0.f, 50.f }, { 18.f, 0.f, 50.f }, { 200.f, 0.f, 50.f }, { 218.f, 0.f, 50.f }, { 0.f, 80.f, 90.f } };
+	TestEqual(TEXT("The first man keeps the seat"), ASoccerCrowdManager::OnePerSeat(Seats, 60.f), TArray<int32>{ 0, 2, 4 });
+	const TArray<FTransform> Full = ASoccerCrowdManager::CloseGaps({ FTransform(FVector(0.f, 0.f, 50.f)), FTransform(FVector(200.f, 0.f, 50.f)), FTransform(FVector(900.f, 0.f, 50.f)), FTransform(FVector(0.f, 80.f, 90.f)) }, 67.f);
+	TestEqual(TEXT("Two more people between two seats, nobody across the aisle or on another step"), Full.Num(), 6);
+	for (const FTransform& A : Full) { for (const FTransform& B : Full)
+	{
+		if (&A != &B) { TestTrue(TEXT("Everyone has room"), FVector::Dist(A.GetLocation(), B.GetLocation()) > 60.f); }
+	} }
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerCrowdSwitchTest, "SoccerGame.Camera.CrowdSwitch",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -212,20 +231,74 @@ bool FSoccerCrowdSwitchTest::RunTest(const FString& Parameters)
 		Bowl->RegisterComponent();
 		Holder->AddInstanceComponent(Bowl);
 		Bowl->AddInstance(FTransform(FVector(SoccerPitch::HalfLength + 600.f, 0.f, 90.f)), true);
+		Bowl->AddInstance(FTransform(FVector(SoccerPitch::HalfLength + 600.f, 18.f, 90.f)), true); // the second fan on the first one's seat
 		Bowl->AddInstance(FTransform(FVector(-SoccerPitch::HalfLength - 600.f, 0.f, 90.f)), true);
+		Bowl->AddInstance(FTransform(FVector(SoccerPitch::HalfLength + 600.f, 80.f, 90.f)), true); // his neighbour
+		for (int32 Fan = 0; Fan < 3; ++Fan) { Bowl->SetCustomDataValue(Fan, 4, float(Fan + 1), false); }
+		AActor* Row = World.GetTestWorld()->SpawnActor<AStaticMeshActor>();
+		UHierarchicalInstancedStaticMeshComponent* Chairs = NewObject<UHierarchicalInstancedStaticMeshComponent>(Row);
+		Chairs->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Environments/Stadium/SM_StadiumSeat.SM_StadiumSeat")));
+		Chairs->RegisterComponent();
+		Row->AddInstanceComponent(Chairs);
+		for (const FVector& At : { FVector(600.f, 0.f, 82.f), FVector(600.f, 18.f, 82.f) }) { Chairs->AddInstance(FTransform(At + FVector(SoccerPitch::HalfLength, 0.f, 0.f)), true); }
 		const int32 Sat = ASoccerCrowdSection::ClipFor(ECrowdMood::Idle, 0);
-		Bowl->SetCustomDataValue(0, 3, float(Sat), false);
-		ASoccerCrowdManager* Manager = World.GetTestWorld()->SpawnActor<ASoccerCrowdManager>();
-		TestEqual(TEXT("So is the bowl"), Bowl->bHiddenInGame != 0, On == 0);
+		Bowl->SetCustomDataValue(0, 3, float(Sat == 0), false); // the map saved another idle
+		ASoccerCrowdManager* Manager = World.GetTestWorld()->SpawnActorDeferred<ASoccerCrowdManager>(ASoccerCrowdManager::StaticClass(), FTransform::Identity);
+		Manager->EmptySeats = 0.f;
+		Manager->FinishSpawning(FTransform::Identity);
+		TestEqual(TEXT("One fan on each seat"), Manager->NumFans(), 3);
+		TestTrue(TEXT("The map's own fans and chairs are put away"), !Bowl->IsVisible() && !Chairs->IsVisible());
+		// the man behind the +X goal, and the one behind the -X goal
+		UHierarchicalInstancedStaticMeshComponent* Folk[2] = {};
+		int32 At[2] = {}, Salt[2] = {};
+		for (int32 Person = 0; Person < Manager->GetPeople().Num(); ++Person)
+		{
+			for (int32 Fan = 0; Fan < Manager->GetPeople()[Person]->GetInstanceCount(); ++Fan)
+			{
+				FTransform Seat;
+				Manager->GetPeople()[Person]->GetInstanceTransform(Fan, Seat, true);
+				const int32 End = Seat.GetLocation().X > 0.f ? 0 : 1;
+				Folk[End] = Manager->GetPeople()[Person];
+				At[End] = Fan;
+				Salt[End] = ASoccerCrowdManager::SaltOf(Person, Fan);
+			}
+		}
+		if (!TestTrue(TEXT("Both ends have a fan"), Folk[0] && Folk[1])) { break; }
+		for (const UHierarchicalInstancedStaticMeshComponent* Person : Manager->GetPeople())
+		{
+			int32 Here = 0;
+			for (int32 Fan = 0; Fan < Person->GetInstanceCount(); ++Fan)
+			{
+				FTransform Seat;
+				Person->GetInstanceTransform(Fan, Seat, true);
+				Here += Seat.GetLocation().X > 0.f;
+			}
+			TestTrue(TEXT("Nobody sits next to his double"), Here <= 1);
+		}
+		const auto Value = [&](int32 End, int32 Channel) { return Folk[End]->PerInstanceSMCustomData[At[End] * ASoccerCrowdSection::CustomFloats + Channel]; };
+		const auto Data = [&](int32 Channel, int32 End = 0) { return int32(Value(End, Channel)); };
+		TestTrue(TEXT("A Cat fan sits behind the +X goal"), Data(4) <= 1);
+		TestTrue(TEXT("A Duck fan sits behind the -X goal"), Data(4, 1) >= 2);
+		TestEqual(TEXT("He opens in the idle the code picks, not the one saved in the map"), Data(3), ASoccerCrowdSection::ClipFor(ECrowdMood::Idle, Salt[0]));
+		TestEqual(TEXT("So is the bowl"), Folk[0]->bHiddenInGame != 0, On == 0);
 		ASoccerGameState* GS = World.GetTestWorld()->GetGameState<ASoccerGameState>();
 		if (!TestNotNull(TEXT("a match state"), GS)) { break; }
 		GS->OnMatchEvent.Broadcast(EMatchEvent::Goal, FVector(SoccerPitch::HalfLength, 0.f, 50.f));
-		TestEqual(TEXT("Cat goal: the Cat end cheers"), int32(Bowl->PerInstanceSMCustomData[3]), ASoccerCrowdSection::ClipFor(ECrowdMood::Cheer, 0));
-		TestEqual(TEXT("they come out of the clip they were in"), int32(Bowl->PerInstanceSMCustomData[2]), Sat);
-		TestTrue(TEXT("within a second"), FMath::IsWithin(Bowl->PerInstanceSMCustomData[1], World.GetTestWorld()->GetTimeSeconds(), World.GetTestWorld()->GetTimeSeconds() + 1.f));
-		TestEqual(TEXT("Cat goal: the Duck end boos"), int32(Bowl->PerInstanceSMCustomData[9]), int32(ASoccerCrowdSection::Boo));
-		for (float Time = 0.f; Time < Manager->MoodHoldSeconds + 0.3f; Time += 0.1f) { World.TickTestWorld(0.1f); }
-		TestEqual(TEXT("and later they sit again"), int32(Bowl->PerInstanceSMCustomData[3]), Sat);
+		TestEqual(TEXT("Cat goal: the Cat end stands up and cheers"), Data(3), ASoccerCrowdSection::ClipFor(ECrowdMood::Cheer, Salt[0]) + ASoccerCrowdSection::FromOtherPosture);
+		TestEqual(TEXT("they come out of the clip they were in"), Data(2), ASoccerCrowdSection::ClipFor(ECrowdMood::Idle, Salt[0]));
+		TestTrue(TEXT("within a second"), FMath::IsWithin(Value(0, 1), World.GetTestWorld()->GetTimeSeconds(), World.GetTestWorld()->GetTimeSeconds() + 1.f));
+		TestEqual(TEXT("Cat goal: the Duck end boos"), Data(3, 1) % ASoccerCrowdSection::FromOtherPosture, ASoccerCrowdSection::ClipFor(ECrowdMood::Boo, Salt[1]));
+		// The whistle comes while he waits to jump up: he never left his seat, so he does not sit down either.
+		ASoccerCrowdSection::React(*Folk[0], At[0], Salt[0], ECrowdMood::Idle);
+		TestEqual(TEXT("A cheer called off in time leaves him seated"), Data(3), ASoccerCrowdSection::ClipFor(ECrowdMood::Idle, Salt[0]));
+		ASoccerCrowdSection::React(*Folk[0], At[0], Salt[0], ECrowdMood::Cheer);
+		const float Up = Value(0, 1);
+		while (World.GetTestWorld()->GetTimeSeconds() < Up + 0.1f) { World.TickTestWorld(0.1f); }
+		ASoccerCrowdSection::React(*Folk[0], At[0], Salt[0], ECrowdMood::Idle);
+		TestTrue(TEXT("Called off half way up, he stands up before he sits down"), Value(0, 1) >= Up + ASoccerCrowdSection::StandUpSeconds - 0.001f);
+		ASoccerCrowdSection::React(*Folk[0], At[0], Salt[0], ECrowdMood::Cheer);
+		for (float Time = 0.f; Time < Manager->GoalHoldSeconds + 0.3f; Time += 0.1f) { World.TickTestWorld(0.1f); }
+		TestFalse(TEXT("and later they sit again"), ASoccerCrowdSection::IsStanding(Data(3)));
 	}
 	TestEqual(TEXT("The game is played with a crowd"), Before, 1);
 	for (const TCHAR* Name : { TEXT("SW_CrowdCalm"), TEXT("SW_CrowdAttack") })
