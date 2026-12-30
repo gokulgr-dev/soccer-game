@@ -223,6 +223,10 @@ bool FSoccerFootworkTest::RunTest(const FString& Parameters)
 			Me->SetActorLocationAndRotation(FVector(0.f, 1000.f, Me->GetActorLocation().Z), FRotator(0.f, 90.f, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
 			Frame(FVector::ZeroVector);
 			TestTrue(Name + TEXT("put down at a restart: he faces the way he was put, on his own feet"), Me->GetActorForwardVector().Y > 0.95f && !Me->IsTurning() && Me->GetFootwork().Left.Weight < 0.01f);
+			for (int32 i = 0; i < 2; ++i) { Frame(FVector::ZeroVector); }
+			float Reach = 0.f; // a foot held at the old place would pull the leg out from under him
+			for (const TCHAR* Bone : { TEXT("foot_l"), TEXT("foot_r") }) { Reach = FMath::Max(Reach, float(FVector::Dist2D(Body->GetBoneLocation(Bone), Me->GetActorLocation()))); }
+			TestTrue(FString::Printf(TEXT("%sand they are under him (%.0f cm off)"), *Name, Reach), Reach < 30.f);
 			for (int32 i = 0; i < Fps; ++i) { Frame(FVector::ZeroVector); }
 			TestTrue(Name + TEXT("and he is free again"), Me->GetFootwork().GetMove() == FSoccerFootwork::EMove::Run && Me->GetFootwork().Left.Weight < 0.01f);
 		}
@@ -287,6 +291,120 @@ bool FSoccerBumpTest::RunTest(const FString& Parameters)
 		for (int32 Frame = 0; Frame < 1.5f * Fps; ++Frame) { Tip = FMath::Max(Tip, float(Men[0]->GetSway().Y)); Men[0]->AddMovementInput(FVector::ForwardVector, 1.f); World.TickTestWorld(1.f / Fps); }
 		TestTrue(FString::Printf(TEXT("a tackled man stumbles: %.0f to %.0f cm/s, %.0f degrees over"), Before, After, Tip), After < 0.75f * Before && Tip > 12.f && Tip < 35.f);
 		TestTrue(TEXT("...and runs on"), Men[0]->GetVelocity().Size2D() > 0.9f * Before && Men[0]->GetSway().Size() < 0.5f);
+	}
+	return true;
+}
+
+
+// Feet on the grass in every move, both teams. Slip = how far a toe that is down gets from where it came down (cm), until it lifts or comes forward under him to the next step.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerFeetGripTest, "SoccerGame.Movement.FeetGrip",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerFeetGripTest::RunTest(const FString& Parameters)
+{
+	// Up to four parts: seconds, which way he runs (deg, the world), how hard (0 = stands), sprinting; Face: he is turned to look that way (deg), else he turns into his run.
+	struct FPart { float Seconds; float Way; float Push; bool bSprint; float Face = NAN; };
+	struct FMove { const TCHAR* Name; TArray<FPart> Before, Watched; float Limit; };
+	const FMove Moves[] = {
+		{ TEXT("start to a run"), { { 0.5f, 0.f, 0.f, false } }, { { 0.7f, 0.f, 1.f, false } }, 5.f },
+		{ TEXT("start to a sprint"), { { 0.5f, 0.f, 0.f, false } }, { { 0.8f, 0.f, 1.f, true } }, 5.f },
+		{ TEXT("start to the side"), { { 0.5f, 0.f, 0.f, false } }, { { 0.8f, 90.f, 1.f, false } }, 5.f },
+		{ TEXT("start backwards"), { { 0.5f, 0.f, 0.f, false } }, { { 0.9f, 180.f, 1.f, false } }, 10.f },
+		{ TEXT("walk"), { { 1.f, 0.f, 0.4f, false } }, { { 1.5f, 0.f, 0.4f, false } }, 5.f },
+		{ TEXT("run"), { { 1.f, 0.f, 1.f, false } }, { { 1.5f, 0.f, 1.f, false } }, 5.f },
+		{ TEXT("sprint"), { { 1.2f, 0.f, 1.f, true } }, { { 1.f, 0.f, 1.f, true } }, 5.f },
+		{ TEXT("sprint to run"), { { 1.2f, 0.f, 1.f, true } }, { { 0.8f, 0.f, 1.f, false } }, 5.f },
+		{ TEXT("run to walk"), { { 1.f, 0.f, 1.f, false } }, { { 0.8f, 0.f, 0.4f, false } }, 5.f },
+		{ TEXT("quarter turn at a run"), { { 1.f, 0.f, 1.f, false } }, { { 0.8f, 90.f, 1.f, false } }, 5.f },
+		{ TEXT("quarter turn at a sprint"), { { 1.2f, 0.f, 1.f, true } }, { { 0.9f, 90.f, 1.f, true } }, 5.f },
+		{ TEXT("back out of a sprint"), { { 1.2f, 0.f, 1.f, true } }, { { 1.2f, 180.f, 1.f, true } }, 5.f },
+		{ TEXT("stop out of a sprint"), { { 1.2f, 0.f, 1.f, true } }, { { 1.2f, 0.f, 0.f, false } }, 5.f },
+		{ TEXT("stop out of a walk"), { { 1.f, 0.f, 0.4f, false } }, { { 0.8f, 0.f, 0.f, false } }, 5.f },
+		{ TEXT("side-steps"), { { 0.6f, 90.f, 0.45f, false, 0.f } }, { { 1.2f, 90.f, 0.45f, false, 0.f } }, 5.f },
+		{ TEXT("backwards"), { { 0.6f, 180.f, 0.45f, false, 0.f } }, { { 1.2f, 180.f, 0.45f, false, 0.f } }, 5.f },
+		{ TEXT("stop out of side-steps"), { { 0.8f, 90.f, 0.5f, false, 0.f } }, { { 1.f, 0.f, 0.f, false, 0.f } }, 5.f },
+		{ TEXT("stop out of steps back"), { { 0.8f, 180.f, 0.5f, false, 0.f } }, { { 1.f, 0.f, 0.f, false, 0.f } }, 5.f },
+		{ TEXT("round on the spot, 60"), { { 0.6f, 0.f, 0.f, false, 0.f } }, { { 1.f, 0.f, 0.f, false, 60.f } }, 5.f },
+		{ TEXT("round on the spot, 150"), { { 0.6f, 0.f, 0.f, false, 0.f } }, { { 1.4f, 0.f, 0.f, false, -150.f } }, 5.f },
+	};
+	for (const TCHAR* Side : { TEXT("Cat"), TEXT("Duck") })
+	{
+		UClass* Class = LoadClass<ASoccerCharacter>(nullptr, *FString::Printf(TEXT("/Game/Characters/Player/BP_%s_Player.BP_%s_Player_C"), Side, Side));
+		for (int32 Run = 0; Run < 2 * UE_ARRAY_COUNT(Moves); ++Run)
+		{
+			const FMove& Move = Moves[Run / 2];
+			const float Fps = Run % 2 ? 30.f : 60.f, Dt = 1.f / Fps;
+			const FString Name = FString::Printf(TEXT("%s, %s, %.0f fps"), Side, Move.Name, Fps);
+			FTestWorldWrapper World;
+			if (!TestNotNull(Side, Class) || !TestTrue(TEXT("world starts"), World.CreateTestWorld(EWorldType::Game) && World.BeginPlayInTestWorld()))
+			{
+				World.ForwardErrorMessages(this);
+				return false;
+			}
+			AStaticMeshActor* Floor = World.GetTestWorld()->SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass(), FTransform(FRotator::ZeroRotator, FVector(0.f, 0.f, -50.f)));
+			Floor->SetMobility(EComponentMobility::Movable);
+			Floor->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+			Floor->SetActorScale3D(FVector(200.f, 200.f, 1.f));
+			ASoccerCharacter* Me = World.GetTestWorld()->SpawnActor<ASoccerCharacter>(Class, FTransform(FVector(0.f, 0.f, 92.f)));
+			if (!TestNotNull(TEXT("player"), Me)) { return false; }
+			Me->SpawnDefaultController();
+			if (Me->GetController()) { Me->GetController()->SetActorTickEnabled(false); }
+			USkeletalMeshComponent* Body = Me->GetBodyMesh();
+			Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+			Body->bEnableUpdateRateOptimizations = false;
+			const TCHAR* Toes[] = { TEXT("ball_l"), TEXT("ball_r") };
+			for (int32 i = 0; i < Fps / 3; ++i) { World.TickTestWorld(Dt); }
+			const float Rest[] = { float(Body->GetBoneLocation(Toes[0]).Z), float(Body->GetBoneLocation(Toes[1]).Z) };
+			FVector Down[2] = { FVector::ZeroVector, FVector::ZeroVector }, Under[2] = { FVector::ZeroVector, FVector::ZeroVector }; // where it came down; the toe seen from the body in the last frame
+			float Slip[2] = { 0.f, 0.f }, Worst = 0.f, Total = 0.f;
+			int32 Contacts = 0;
+			float Twist = 0.f, Skate = 0.f; // deg: toes off the way the body faces; cm a toe goes in one frame while it all but touches the grass, whichever way
+			FVector LastToe[2] = { FVector::ZeroVector, FVector::ZeroVector };
+			auto Play = [&](const TArray<FPart>& Parts, bool bWatch)
+			{
+				for (const FPart& Part : Parts)
+				{
+					Me->SetSprinting(Part.bSprint);
+					Me->GetCharacterMovement()->bOrientRotationToMovement = FMath::IsNaN(Part.Face);
+					for (float T = 0.f; T < Part.Seconds; T += Dt)
+					{
+						if (Part.Push > 0.f) { Me->AddMovementInput(FRotator(0.f, Part.Way, 0.f).Vector(), Part.Push); }
+						if (!FMath::IsNaN(Part.Face) && !Me->IsTurning()) // as the AI turns a man (TurnTo)
+						{
+							Me->SetActorRotation(FMath::RInterpConstantTo(Me->GetActorRotation(), FRotator(0.f, Part.Face, 0.f), Dt, 300.f));
+						}
+						World.TickTestWorld(Dt);
+						for (int32 i = 0; i < 2 && bWatch; ++i)
+						{
+							const FVector Toe = Body->GetBoneLocation(Toes[i]);
+							const FVector Seen = Toe - Me->GetActorLocation(), Way = Me->GetVelocity().Size2D() > 20.f ? Me->GetVelocity().GetSafeNormal2D() : FVector::ZeroVector;
+							const bool bSwings = !Under[i].IsZero() && FVector::DotProduct(Seen - Under[i], Way) > 30.f * Dt;
+							Under[i] = Seen;
+							const FVector Points = Toe - Body->GetBoneLocation(i ? TEXT("foot_r") : TEXT("foot_l"));
+							if (Toe.Z < Rest[i] + 1.5f && Points.Size2D() > 5.f) Twist = FMath::Max(Twist, FMath::Abs(FMath::FindDeltaAngleDegrees(float(Me->GetActorRotation().Yaw), float(Points.Rotation().Yaw))));
+							if (Toe.Z < Rest[i] + 1.f && !LastToe[i].IsZero()) { Skate += FVector::Dist2D(Toe, LastToe[i]); }
+							LastToe[i] = Toe;
+							if (Toe.Z < Rest[i] + 1.5f && !bSwings)
+							{
+								if (Down[i].IsZero()) { Down[i] = Toe; Slip[i] = 0.f; ++Contacts; }
+								Total -= Slip[i];
+								Slip[i] = FMath::Max(Slip[i], float(FVector::Dist2D(Toe, Down[i])));
+								Total += Slip[i];
+								Worst = FMath::Max(Worst, Slip[i]);
+							}
+							else if (Toe.Z > Rest[i] + 2.5f || bSwings) { Down[i] = FVector::ZeroVector; Slip[i] = 0.f; }
+						}
+					}
+				}
+			};
+			Play(Move.Before, false);
+			Play(Move.Watched, true);
+			const float Mean = Contacts ? Total / Contacts : 0.f;
+			AddInfo(FString::Printf(TEXT("FeetGrip %s: %d steps, a toe slips %.0f cm at worst, %.1f on average; skates %.0f cm a step; toes %.0f deg off the body"), *Name, Contacts, Worst, Mean, Skate / FMath::Max(Contacts, 1), Twist));
+			TestTrue(FString::Printf(TEXT("%s: the feet grip (%.0f cm at worst, limit %.0f)"), *Name, Worst, Move.Limit), Worst <= Move.Limit);
+			TestTrue(FString::Printf(TEXT("%s: his feet do come down (%d steps)"), *Name, Contacts), Contacts >= 2);
+			if (FCString::Strstr(Move.Name, TEXT("stop"))) { TestTrue(FString::Printf(TEXT("%s: his legs are not twisted (%.0f deg)"), *Name, Twist), Twist < 60.f); }
+		}
 	}
 	return true;
 }

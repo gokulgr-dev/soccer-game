@@ -84,6 +84,26 @@ Before calling a change done, check it at close camera in a real match:
 After every fix you can see on screen, add an entry here, newest first: what was wrong, what changed, and what the film showed, right or not right.
 Film the running game, cut close-ups frame by frame, look at both teams and at left against right. A passing test is not a visual check.
 
+### 2026-12-30: feet that grip, real starts, turning on the spot
+
+Film: `SoccerDebugMoves cat` and `duck` (new: on the spot, starts, changes of pace, curves, stops out of every kind of step), and an AI match.
+
+| What was wrong | What changed | What the film shows now |
+|---|---|---|
+| A standing man who was turned spun like a statue | He steps round, one foot at a time (`FSoccerFootwork`, Shuffle) | Right for the Duck, both ways |
+| He glided out of a stand | One foot pushes off, the other takes the first step, and the run joins in on the right foot (Start) | Right for both teams |
+| Feet dragged while the speed changed | A foot that is down stays where it came down (`FSoccerAnimInstanceProxy::Grip`) | Right |
+| After a stop the feet slid together | He gathers them in small steps | Right |
+| Head, shoulders and hips turned as one | The shoulders go first | Right |
+| First version: out of side-steps and steps back his legs twisted up to 150 degrees (found in review, not on film) | He only brakes in one long step when he runs the way he faces; else his feet stay down and he gathers them | Right for both teams |
+| Curves run upright | Bank 22 degrees, was 16 | Right for both teams |
+| At 30 fps a slide went blind for its last 33 ms of aiming and missed a ball just touched on | The last frame counts too (`TickTackle`) | Not filmed; tested |
+
+`SoccerGame.Movement.FeetGrip`, 20 moves, both teams, 60 and 30 fps, same rule for both: the old code is over the limit in 53 of 80, the new code in none; the worst slip was 45 cm and is 8 cm (starting backwards).
+The body's pose is made every frame for everybody now: thinning it out by distance saved nothing (24 pose tasks a frame, 15.1 ms of worker time, both ways).
+Lesson: with all numbers good the Duck stood with his feet pulled up for a second after he was put somewhere else. Only the film showed it.
+Still to look at: starting backwards, walking keepers in their ready stance close up, a human at the controls.
+
 ### 2026-12-30: slide tackles by the leg, and falls that fit together
 
 Film: `SoccerDebugTackles cat` with `Soccer.MomentReplays 0` (the Duck follows by itself), slides from both sides at a man on the run, at 15 frames a second.

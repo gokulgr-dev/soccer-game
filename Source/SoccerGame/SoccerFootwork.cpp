@@ -51,6 +51,12 @@ void FSoccerFootwork::Step(FFoot& Foot, const FVector& Ankle0, const FVector& La
 	Foot.LandAt = FMath::Max(LandAt, Time + 0.05f);
 }
 
+void FSoccerFootwork::Hold(FFoot& Foot, const FVector& Ankle0, float Yaw)
+{
+	Step(Foot, Ankle0, Ankle0, Yaw, Time + 0.1f);
+	Foot.Land = Ankle0; // no way to go: only the toes settle
+}
+
 float FSoccerFootwork::FirstLanding() const
 {
 	// He can put it down once the rest of the way and the stride are within the leg's reach.
@@ -84,6 +90,65 @@ void FSoccerFootwork::BeginStop(const FVector& Ground, const FVector& Velocity, 
 	Facing0 = Facing;
 	bLeftFirst = !bLeftAhead; // the foot behind swings through and lands in front
 	Spot = Ground + From * (Speed * Brake * 0.5f);
+}
+
+bool FSoccerFootwork::BeginStart(const FVector& Ground, const FVector& Wanted, float Facing, const FVector& LeftAnkle, const FVector& RightAnkle)
+{
+	Release();
+	Move = EMove::Start;
+	Time = 0.f;
+	Speed = 0.f;
+	Steps = 1;
+	From = To = Wanted.GetSafeNormal2D();
+	Facing0 = Facing;
+	Spot = Ground;
+	// Round to the right he opens with the right foot; straight on, the foot behind pushes. Backwards he goes the short way.
+	const float Off = FMath::FindDeltaAngleDegrees(Facing, float(To.Rotation().Yaw));
+	bLeftFirst = FMath::Abs(Off) > 25.f ? Off < 0.f : FVector::DotProduct(LeftAnkle - RightAnkle, To) > 0.f;
+	FFoot& Push = bLeftFirst ? Right : Left;
+	Hold(Push, bLeftFirst ? RightAnkle : LeftAnkle, Facing + FMath::Clamp(Off, -45.f, 45.f) * 0.5f);
+	Step(bLeftFirst ? Left : Right, bLeftFirst ? LeftAnkle : RightAnkle, Ground, To.Rotation().Yaw, FirstStepSeconds); // Tick says where to
+	return bLeftFirst;
+}
+
+void FSoccerFootwork::BeginShuffle(const FVector& Ground, float Facing, const FVector& LeftAnkle, const FVector& RightAnkle)
+{
+	Release();
+	Move = EMove::Shuffle;
+	Time = Still = 0.f;
+	Speed = 0.f;
+	Spot = Ground;
+	LastFacing = Facing;
+	Hold(Left, LeftAnkle, Facing);
+	Hold(Right, RightAnkle, Facing);
+}
+
+void FSoccerFootwork::TickShuffle(float DeltaSeconds, const FVector& Ground, float Facing)
+{
+	Spot = Ground;
+	const float Rate = FMath::FindDeltaAngleDegrees(LastFacing, Facing) / FMath::Max(DeltaSeconds, 0.001f);
+	LastFacing = Facing;
+	Still = FMath::Abs(Rate) > 5.f ? 0.f : Still + DeltaSeconds;
+	if (Time < FMath::Max(Left.LandAt, Right.LandAt))
+	{
+		return; // one foot at a time
+	}
+	const float OffLeft = FMath::FindDeltaAngleDegrees(Left.LandYaw, Facing), OffRight = FMath::FindDeltaAngleDegrees(Right.LandYaw, Facing);
+	auto Home = [&](const FVector& Seat, float Yaw) { return Ground + FRotator(0.f, Yaw, 0.f).RotateVector(Seat); };
+	const float FarLeft = FVector::Dist2D(Left.Land, Home(HomeLeft, Facing)), FarRight = FVector::Dist2D(Right.Land, Home(HomeRight, Facing));
+	// In degrees: a foot out of its place, or still in the air, counts like one that points the wrong way. Even, and he opens with the foot on the side he turns to.
+	const float BadLeft = FMath::Abs(OffLeft) + 2.f * FarLeft + 4.f * float(Left.Land.Z - Ground.Z - Ankle) + (OffLeft < 0.f ? 1.f : 0.f), BadRight = FMath::Abs(OffRight) + 2.f * FarRight + 4.f * float(Right.Land.Z - Ground.Z - Ankle) + (OffRight > 0.f ? 1.f : 0.f);
+	const bool bLeft = BadLeft > BadRight;
+	if (FMath::Max(BadLeft, BadRight) > (Still > 0.1f ? 12.f : 25.f)) // done turning: the last small step puts his feet right
+	{
+		constexpr float StepSeconds = 0.17f;
+		const float Yaw = Facing + FMath::Clamp(Rate * StepSeconds, -50.f, 50.f); // where the body will face, or the foot would always be late
+		Step(bLeft ? Left : Right, bLeft ? Left.Land : Right.Land, Home(bLeft ? HomeLeft : HomeRight, Yaw), Yaw, Time + StepSeconds);
+	}
+	else if (Still > 0.15f)
+	{
+		Release(); // both feet are where the clip has them
+	}
 }
 
 void FSoccerFootwork::Release()
@@ -129,11 +194,12 @@ float FSoccerFootwork::BodyYaw() const
 	return Facing0 + Turn * FMath::SmoothStep(0.f, 1.f, (Time - Start) / (Brake + TurnSeconds - Start));
 }
 
-void FSoccerFootwork::Tick(float DeltaSeconds, const FVector& Ground, const FVector& Velocity, const FVector& LeftAnkle, const FVector& RightAnkle)
+void FSoccerFootwork::Tick(float DeltaSeconds, const FVector& Ground, const FVector& Velocity, const FVector& LeftAnkle, const FVector& RightAnkle, float Facing)
 {
 	Time += DeltaSeconds;
-	const float Stride = Leg * 0.3f, Hip = Leg * 0.2f, Down = FirstLanding();
-	if (Move != EMove::Run && Time < Brake)
+	const float Hard = Move == EMove::Stop ? FMath::GetMappedRangeValueClamped(FVector2f(110.f, 400.f), FVector2f(0.35f, 1.f), Speed) : 1.f; // out of a walk he hardly has to brake
+	const float Stride = Leg * 0.3f * Hard, Hip = Leg * 0.2f, Down = Move == EMove::Stop ? FMath::Max(FirstLanding(), 0.15f) : FirstLanding();
+	if ((Move == EMove::Stop || Move == EMove::Turn) && Time < Brake)
 	{
 		// Where he comes to a stand, from where he is now. The movement goes in steps, so he gets half a frame less far than the curve.
 		const float Now = FMath::Min(Speed * (1.f - Time / Brake), float(FVector::DotProduct(Velocity, From)));
@@ -181,20 +247,44 @@ void FSoccerFootwork::Tick(float DeltaSeconds, const FVector& Ground, const FVec
 			++Steps;
 			Step(Second, bLeftFirst ? RightAnkle : LeftAnkle, Spot - From * Stride * 0.4f - RightOf(From) * FirstSide * Hip, From.Rotation().Yaw - FirstSide * 25.f, Down + 0.17f);
 		}
-		WantCrouch = 0.7f * FMath::SmoothStep(0.f, Brake * 0.6f, Time) * (1.f - FMath::SmoothStep(Brake, Brake + 0.35f, Time));
-		if (Time >= Brake + 0.3f)
+		WantCrouch = 0.7f * Hard * FMath::SmoothStep(0.f, Brake * 0.6f, Time) * (1.f - FMath::SmoothStep(Brake, Brake + 0.35f, Time));
+		if (Time >= Brake + 0.2f)
 		{
-			First.bHeld = false;
+			Move = EMove::Shuffle; // from the wide stance of the braking back to standing at ease, in small steps
+			LastFacing = Facing;
+			Still = 1.f;
+			First.bHeld = Second.bHeld = true;
 		}
-		if (Time >= Brake + 0.45f)
+	}
+	else if (Move == EMove::Start)
+	{
+		FFoot& First = bLeftFirst ? Left : Right;
+		if (Time < First.LandAt)
+		{
+			// Down where the body will be by then, a little ahead of the hips: he falls into his run.
+			const float Rest = First.LandAt - Time;
+			const FVector There = Ground + To * (FMath::Max(0.f, float(FVector::DotProduct(Velocity, To))) * Rest + 500.f * Rest * Rest + Leg * 0.15f);
+			First.Land = FVector(There.X, There.Y, Ground.Z + Ankle) + RightOf(To) * (bLeftFirst ? -1.f : 1.f) * Hip * 0.7f;
+		}
+		WantCrouch = 0.6f * FMath::SmoothStep(0.f, 0.1f, Time) * (1.f - FMath::SmoothStep(0.15f, 0.4f, Time));
+		if (Time > FirstStepSeconds && !Left.bHeld && !Right.bHeld)
 		{
 			Release();
 		}
+		else if (Time > 0.6f)
+		{
+			Release(); // held up by somebody
+		}
+	}
+	else if (Move == EMove::Shuffle)
+	{
+		TickShuffle(DeltaSeconds, Ground, Facing);
+		WantCrouch = Move == EMove::Shuffle ? 0.2f : 0.f;
 	}
 	// One move can take over from another half-way down: the hips go on from where they are.
 	Crouch = Move == EMove::Run ? FMath::FInterpTo(Crouch, 0.f, DeltaSeconds, 8.f) : FMath::FInterpConstantTo(Crouch, WantCrouch, DeltaSeconds, 8.f);
 	// How far the body may get from a planted foot before the heel comes up: less in the push-off, when the hips rise again.
-	const float Reach = (IsTurning() && MayPush() ? 0.5f : 0.64f) * Leg;
+	const float Reach = ((IsTurning() && MayPush()) || Move == EMove::Start ? 0.5f : 0.64f) * Leg;
 	for (FFoot* Foot : { &Left, &Right })
 	{
 		Foot->bHeld &= Time < Foot->LandAt || FVector::Dist2D(Foot->Land, Ground) < Reach;
@@ -204,11 +294,12 @@ void FSoccerFootwork::Tick(float DeltaSeconds, const FVector& Ground, const FVec
 			const float Way = FMath::SmoothStep(0.f, 1.f, U);
 			Foot->Yaw = Foot->TakeYaw + FMath::FindDeltaAngleDegrees(Foot->TakeYaw, Foot->LandYaw) * Way;
 			Foot->Turned = FMath::Max(Foot->Turned, Way);
-			Foot->At = FMath::Lerp(Foot->Take, Foot->Land, Way) + FVector(0.f, 0.f, Leg * 0.12f * FMath::Sin(PI * U));
+			Foot->At = FMath::Lerp(Foot->Take, Foot->Land, Way) + FVector(0.f, 0.f, FMath::Min(Leg * 0.12f, 1.5f * float(FVector::Dist2D(Foot->Take, Foot->Land)) + (Foot->TakeYaw != Foot->LandYaw ? Leg * 0.05f : 0.f)) * FMath::Sin(PI * U)); // a foot that stays is not lifted
 			Foot->Weight = 1.f;
 		}
 		else
 		{
+			if (Velocity.Size2D() > 100.f) { Foot->At.Z += 80.f * DeltaSeconds; } // he takes it off the grass, he does not drag it
 			Foot->Weight = FMath::Max(0.f, Foot->Weight - DeltaSeconds / 0.16f);
 			Foot->Turned = FMath::Min(Foot->Turned, Foot->Weight);
 		}

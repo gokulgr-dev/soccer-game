@@ -149,7 +149,7 @@ void ASoccerBall::TickDribble(float DeltaSeconds)
 		Velocity.Z = Now3.Z; // gravity and bounces stay physical
 		Push(Velocity + Nudge);
 	};
-	const bool bRuns = Speed > 150.f && Dribbler->GetFootwork().GetMove() == FSoccerFootwork::EMove::Run && !Dribbler->IsKickPending();
+	const bool bRuns = Speed > 150.f && Dribbler->GetFootwork().IsRunning() && !Dribbler->IsKickPending();
 	if (!bRuns)
 	{
 		bRolling = false;

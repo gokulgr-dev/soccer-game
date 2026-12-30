@@ -1150,6 +1150,15 @@ void ASoccerPlayerController::SoccerDebugDrill()
 #endif
 }
 
+void ASoccerPlayerController::SoccerDebugMoves(const FString& Side)
+{
+#if !UE_BUILD_SHIPPING
+	StageKind = Side.ToLower() == TEXT("cat") ? -7 : 7;
+	StageStep = -1;
+	StageTime = 0.f;
+#endif
+}
+
 void ASoccerPlayerController::SoccerDebugReceive()
 {
 #if !UE_BUILD_SHIPPING
@@ -1277,7 +1286,7 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 	StageTime += DeltaTime;
 	const bool bDrill = FMath::Abs(StageKind) == 3, bReceive = FMath::Abs(StageKind) == 4;
 	const bool bMoments = FMath::Abs(StageKind) == 5 || FMath::Abs(StageKind) == 6;
-	if (StageTime > (bKeeper ? 900.f : (bDrill ? 11.7f : (bReceive ? 10.4f : (bMoments ? 24.f : 32.f))))) // twelve shots, every move four times, one run through the drill, or three passes and a shot at him
+	if (StageTime > (bKeeper ? 900.f : (bDrill ? 11.7f : FMath::Abs(StageKind) == 7 ? 27.f : (bReceive ? 10.4f : (bMoments ? 24.f : 32.f))))) // twelve shots, every move four times, one run through the drill, or three passes and a shot at him
 	{
 		StageKind = StageKind < -2 ? -StageKind : 0;
 		StageStep = -1;
@@ -1326,6 +1335,41 @@ void ASoccerPlayerController::TickDebugStage(float DeltaTime)
 		Ball->SetActorLocation(From, false, nullptr, ETeleportType::TeleportPhysics);
 		Ball->Kick((To - From).GetSafeNormal2D() * Shots[Step].Z + FVector(0.f, 0.f, (To.Z - From.Z) / Flight + 0.5f * Gravity * Flight), Shooter);
 		UE_LOG(LogSoccerInput, Display, TEXT("Stage: shot %d, %.0f aside, %.0f high"), Step, Shots[Step].X, Shots[Step].Y);
+		return;
+	}
+	if (FMath::Abs(StageKind) == 7)
+	{
+		constexpr float Free = 1000.f; // he turns into his run
+		struct FPart { const TCHAR* Name; float Seconds, Way, Push; bool bSprint; float Face; };
+		static const FPart Parts[] = { { TEXT("stands"), 1.f, 0.f, 0.f, false, 0.f }, { TEXT("round to 70"), 1.2f, 0.f, 0.f, false, 70.f }, { TEXT("round to -80"), 1.5f, 0.f, 0.f, false, -80.f },
+			{ TEXT("round to 0"), 1.2f, 0.f, 0.f, false, 0.f }, { TEXT("start to a sprint"), 1.8f, 0.f, 1.f, true, Free }, { TEXT("down to a run"), 1.f, 0.f, 1.f, false, Free },
+			{ TEXT("down to a walk"), 1.2f, 0.f, 0.4f, false, Free }, { TEXT("up to a run"), 0.8f, 0.f, 1.f, false, Free }, { TEXT("curve to 90"), 1.f, 90.f, 1.f, false, Free },
+			{ TEXT("sprint back to -90"), 1.8f, -90.f, 1.f, true, Free }, { TEXT("curve to 180"), 1.4f, 180.f, 1.f, true, Free }, { TEXT("stop"), 1.2f, 0.f, 0.f, false, Free },
+			{ TEXT("start the other way"), 1.2f, 0.f, 1.f, false, Free }, { TEXT("stop"), 1.f, 0.f, 0.f, false, Free }, { TEXT("walk"), 1.f, 0.f, 0.4f, false, Free }, { TEXT("stop out of the walk"), 0.9f, 0.f, 0.f, false, Free },
+			{ TEXT("side-steps right"), 1.4f, 90.f, 0.45f, false, 0.f }, { TEXT("stands"), 0.8f, 0.f, 0.f, false, 0.f }, { TEXT("side-steps left"), 1.4f, -90.f, 0.45f, false, 0.f }, { TEXT("stands"), 0.8f, 0.f, 0.f, false, 0.f },
+			{ TEXT("backwards"), 1.5f, 180.f, 0.45f, false, 0.f }, { TEXT("stands"), 1.f, 0.f, 0.f, false, 0.f } };
+		int32 Part = 0;
+		float In = StageTime;
+		while (Part < UE_ARRAY_COUNT(Parts) - 1 && In >= Parts[Part].Seconds) { In -= Parts[Part++].Seconds; }
+		const FPart& Is = Parts[Part];
+		UCharacterMovementComponent* Legs = Me->GetCharacterMovement();
+		if (StageStep < 0)
+		{
+			Me->SetActorLocationAndRotation(FVector(-900.f, 0.f, Me->GetActorLocation().Z), FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+			Legs->RotationRate = GetDefault<ASoccerCharacter>(Me->GetClass())->GetCharacterMovement()->RotationRate; // as under a human
+			Ball->Release();
+			Ball->SetActorLocation(FVector(0.f, 1500.f, SoccerPitch::BallRestZ), false, nullptr, ETeleportType::TeleportPhysics);
+		}
+		if (Part != StageStep)
+		{
+			UE_LOG(LogSoccerInput, Display, TEXT("Stage: %s, %s at %.2f"), Me->Team == ETeam::Cat ? TEXT("cat") : TEXT("duck"), Is.Name, StageTime);
+			StageStep = Part;
+		}
+		Me->SetSprinting(Is.bSprint);
+		Legs->bOrientRotationToMovement = Is.Face == Free;
+		if (Is.Push > 0.f) { Me->AddMovementInput(FRotator(0.f, Is.Way, 0.f).Vector(), Is.Push); }
+		if (Is.Face != Free) { Me->SetActorRotation(FMath::RInterpConstantTo(Me->GetActorRotation(), FRotator(0.f, Is.Face, 0.f), DeltaTime, 300.f)); }
+		ParkedCamera = FTransform(FRotator(-8.f, 90.f, 0.f), Me->GetActorLocation() + FVector(0.f, -430.f, 50.f));
 		return;
 	}
 	if (bDrill)
