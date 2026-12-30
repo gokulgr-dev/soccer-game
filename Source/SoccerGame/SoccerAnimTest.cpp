@@ -367,4 +367,83 @@ bool FSoccerTailTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// SEN-191: on a straight line the feet should carry the capsule, not skate (see SoccerAnimProbe). Turns and stops are SoccerGame.Movement.Footwork.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSoccerLocomotionStrideTest, "SoccerGame.Anim.LocomotionStride",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSoccerLocomotionStrideTest::RunTest(const FString& Parameters)
+{
+	constexpr float Step = 1.f / 60.f;
+	constexpr float Warmup = 1.2f;
+	constexpr float Sample = 2.f;
+	for (const TCHAR* Side : { TEXT("Cat"), TEXT("Duck") })
+	{
+		for (const bool bSprint : { false, true })
+		{
+			const FString Name = FString::Printf(TEXT("%s %s: "), Side, bSprint ? TEXT("sprint") : TEXT("run"));
+			UClass* Class = LoadClass<ASoccerCharacter>(nullptr, *FString::Printf(TEXT("/Game/Characters/Player/BP_%s_Player.BP_%s_Player_C"), Side, Side));
+			FTestWorldWrapper World;
+			if (!TestNotNull(Side, Class) || !TestTrue(TEXT("world starts"), World.CreateTestWorld(EWorldType::Game) && World.BeginPlayInTestWorld()))
+			{
+				World.ForwardErrorMessages(this);
+				continue;
+			}
+			AStaticMeshActor* Floor = World.GetTestWorld()->SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass(), FTransform(FRotator::ZeroRotator, FVector(0.f, 0.f, -50.f)));
+			Floor->SetMobility(EComponentMobility::Movable);
+			Floor->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+			Floor->SetActorScale3D(FVector(200.f, 200.f, 1.f));
+			ASoccerCharacter* Player = World.GetTestWorld()->SpawnActor<ASoccerCharacter>(Class, FTransform(FVector(0.f, 0.f, 92.f)));
+			if (!TestNotNull(TEXT("player"), Player)) { continue; }
+			Player->SpawnDefaultController();
+			if (Player->GetController()) { Player->GetController()->SetActorTickEnabled(false); }
+			USkeletalMeshComponent* Body = Player->GetBodyMesh();
+			Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+			Body->bEnableUpdateRateOptimizations = false;
+			Player->SetSprinting(bSprint);
+			TMap<FName, FVector> PrevFoot;
+			TArray<float> BackSpeeds;
+			float Ground = 0.f;
+			int32 Frames = 0;
+			float FootTravelMin = FLT_MAX, FootTravelMax = -FLT_MAX;
+			float Seconds = 0.f;
+			while (Seconds < Warmup + Sample)
+			{
+				Player->AddMovementInput(FVector::ForwardVector, 1.f);
+				World.TickTestWorld(Step);
+				Seconds += Step;
+				if (Seconds < Warmup)
+				{
+					continue;
+				}
+				const FTransform ActorT = Player->GetActorTransform();
+				const FVector Fwd = Player->GetVelocity().GetSafeNormal2D();
+				for (const FName Bone : { FName(TEXT("ball_l")), FName(TEXT("ball_r")) })
+				{
+					const FVector Local = ActorT.InverseTransformPositionNoScale(Body->GetBoneLocation(Bone));
+					if (const FVector* Prev = PrevFoot.Find(Bone))
+					{
+						BackSpeeds.Add(-FVector::DotProduct(ActorT.GetRotation().RotateVector((Local - *Prev) / Step), Fwd));
+					}
+					PrevFoot.Add(Bone, Local);
+				}
+				const FVector Foot = Body->GetSocketTransform(FName(TEXT("ball_l")), RTS_Component).GetLocation();
+				FootTravelMin = FMath::Min(FootTravelMin, Foot.X + Foot.Z);
+				FootTravelMax = FMath::Max(FootTravelMax, Foot.X + Foot.Z);
+				Ground += Player->GetVelocity().Size2D();
+				++Frames;
+			}
+			BackSpeeds.Sort();
+			const float AvgGround = Ground / FMath::Max(Frames, 1);
+			const float Stance = BackSpeeds.Num() ? BackSpeeds[FMath::Min(BackSpeeds.Num() - 1, int32(BackSpeeds.Num() * 0.9f))] : 0.f;
+			const float Ratio = Stance / FMath::Max(AvgGround, 1.f);
+			const float Travel = FootTravelMax - FootTravelMin;
+			AddInfo(FString::Printf(TEXT("%sground %.0f cm/s, foot %.0f cm/s, ratio %.2f, travel %.1f cm"), *Name, AvgGround, Stance, Ratio, Travel));
+			TestTrue(Name + TEXT("the clip is not frozen"), Travel > 1.f);
+			TestTrue(FString::Printf(TEXT("%sfoot matches ground (ratio %.2f)"), *Name, Ratio), Ratio >= 0.85f && Ratio <= 1.15f);
+			TestTrue(FString::Printf(TEXT("%sat a steady pace (%.0f cm/s)"), *Name, AvgGround), AvgGround > (bSprint ? 420.f : 140.f));
+		}
+	}
+	return true;
+}
+
 #endif
